@@ -13,7 +13,7 @@ import type { BlobStore } from "@cb/blobs";
 import { CheckpointStore, CLASSIFICATIONS, exportVault, importVault, isMassChange, PageStore, PERSONAL, serializeDocument } from "@cb/brain";
 import type { Sql } from "@cb/db";
 import { mergePages, MergeVisibilityError } from "@cb/hive";
-import { gpuSnapshot, hostSnapshot, type Agg, type MetricsService } from "@cb/metrics";
+import { gpuSnapshot, hostInfo, type Agg, type MetricsService } from "@cb/metrics";
 import { metrics as registry } from "@cb/shared";
 import type { TaskEngine } from "@cb/tasks";
 import { meta, requireAction, requireAuth, sameSecret } from "../http.ts";
@@ -156,9 +156,9 @@ export function opsRoutes(app: FastifyInstance, d: OpsDeps): void {
       order by 4 desc limit 30`,
     coverage: () => sql`
       select v.slug, v.name, v.kind, count(*) filter (where s.level = 0)::int as "i0", count(*) filter (where s.level = 1)::int as "i1",
-             count(*) filter (where s.level = 2)::int as "i2", count(*) filter (where s.level = 3)::int as "i3", count(*)::int as total
+             count(*) filter (where s.level = 2)::int as "i2", count(*) filter (where s.level = 3)::int as "i3", count(s.id)::int as total
       from vaults v left join sources s on s.vault_id = v.id and s.parent_id is null
-      group by v.id order by total desc limit 50`,
+      group by v.id order by total desc, v.slug limit 50`,
     "ingest-errors": () => sql`
       select coalesce(split_part(parser_version, '@', 1), mime) as parser, status, left(coalesce(error, ''), 120) as error, count(*)::int as n
       from sources where status in ('failed', 'unsupported') group by 1, 2, 3 order by n desc limit 20`,
@@ -213,7 +213,8 @@ export function opsRoutes(app: FastifyInstance, d: OpsDeps): void {
     }),
     /** The machine of this server process, as label/value rows (Host dashboard). */
     host: async () => {
-      const h = hostSnapshot(d.dataDir);
+      // hostInfo, not hostSnapshot: a dashboard read must not move the CPU/network deltas of the collector
+      const h = hostInfo(d.dataDir);
       const g = await gpuSnapshot();
       const gib = (b: number) => `${(b / 1024 ** 3).toFixed(1).replace(".", ",")} GB`;
       const days = Math.floor(h.uptime / 86400);

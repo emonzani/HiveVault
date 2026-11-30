@@ -87,8 +87,20 @@ const run = (cmd: string, args: string[]) =>
     execFile(cmd, args, { timeout: 4000, maxBuffer: 1024 * 1024, windowsHide: true }, (e, out) => (e ? reject(e) : resolve(out))),
   );
 
-/** The first GPU, or null when no tool answers. The tool is detected once. */
-export async function gpuSnapshot(): Promise<GpuSnapshot | null> {
+const GPU_TTL_MS = 5000;
+let gpuCache: { at: number; value: Promise<GpuSnapshot | null> } | null = null;
+
+/**
+ * The first GPU, or null when no tool answers. The tool is detected once. Calls within
+ * GPU_TTL_MS share one run of the tool, so dashboard refreshes do not start one process each.
+ */
+export function gpuSnapshot(): Promise<GpuSnapshot | null> {
+  const now = Date.now();
+  if (!gpuCache || now - gpuCache.at >= GPU_TTL_MS) gpuCache = { at: now, value: sampleGpu() };
+  return gpuCache.value;
+}
+
+async function sampleGpu(): Promise<GpuSnapshot | null> {
   if (gpuTool === null) {
     gpuTool = "none";
     for (const [tool, args] of [["rocm-smi", ["--version"]], ["nvidia-smi", ["-L"]]] as const) {
@@ -149,7 +161,43 @@ export interface HostSnapshot {
   cpuTemp: number | null;
 }
 
-/** One sample. CPU and network are deltas since the previous call (0 the first time). */
+export interface HostInfo {
+  hostname: string;
+  platform: string;
+  cpuModel: string;
+  cores: number;
+  memTotal: number;
+  disk: HostSnapshot["disk"];
+  uptime: number;
+}
+
+function diskOf(dataDir: string): HostSnapshot["disk"] {
+  try {
+    const s = fs.statfsSync(dataDir);
+    return { path: dataDir, total: s.blocks * s.bsize, used: (s.blocks - s.bavail) * s.bsize };
+  } catch {
+    return null; // not available on this platform
+  }
+}
+
+/** The machine description, without the CPU and network deltas: reading it does not disturb hostSnapshot. */
+export function hostInfo(dataDir: string): HostInfo {
+  const cpus = os.cpus();
+  return {
+    hostname: os.hostname(),
+    platform: `${os.type()} ${os.release()}`,
+    cpuModel: cpus[0]?.model?.trim() || "CPU",
+    cores: cpus.length,
+    memTotal: memory().total,
+    disk: diskOf(dataDir),
+    uptime: os.uptime(),
+  };
+}
+
+/**
+ * One sample. CPU and network are deltas since the previous call (0 the first time), so only
+ * the periodic collector calls it: other readers use hostInfo.
+ */
 export function hostSnapshot(dataDir: string): HostSnapshot {
   const now = cpuTimes();
   const cpu = prevCpu ? Math.max(0, Math.min(100, (1 - (now.idle - prevCpu.idle) / Math.max(1, now.total - prevCpu.total)) * 100)) : 0;
@@ -164,13 +212,7 @@ export function hostSnapshot(dataDir: string): HostSnapshot {
     tx = Math.max(0, (net.tx - prevNet.tx) / dt);
   }
   if (net) prevNet = { ...net, t };
-  let disk: HostSnapshot["disk"] = null;
-  try {
-    const s = fs.statfsSync(dataDir);
-    disk = { path: dataDir, total: s.blocks * s.bsize, used: (s.blocks - s.bavail) * s.bsize };
-  } catch {
-    /* not available on this platform */
-  }
+  const disk = diskOf(dataDir);
   const mem = memory();
   const cpus = os.cpus();
   return {

@@ -11,6 +11,21 @@ export function testDatabaseUrl(): string {
   return u.toString();
 }
 
+/**
+ * Drops `brain_test` so that the next setupTestDb starts from an empty database. Tests never
+ * delete their vaults: across runs the chunk partitions pile up (thousands), and planning a
+ * query on `chunks` then takes seconds. Called once per run by the vitest global setup.
+ */
+export async function resetTestDb(): Promise<void> {
+  if (!(await isDbReachable(ADMIN_URL))) return;
+  const admin = postgres(ADMIN_URL, { max: 1, onnotice: () => {} });
+  try {
+    await admin.unsafe(`drop database if exists ${TEST_DB} with (force)`);
+  } finally {
+    await admin.end();
+  }
+}
+
 /** Returns undefined (and says why) when Postgres is not reachable: tests then skip. */
 export async function setupTestDb(): Promise<Sql | undefined> {
   if (!(await isDbReachable(ADMIN_URL))) {

@@ -62,11 +62,22 @@ export function cut(page: Page, opts: ReadOptions, backlinks = 0): ReadResult {
   const budget = opts.maxTokens ?? 2000;
   const body = page.body;
   const secs = sections(body);
-  const pieces = secs.map((s, order) => {
-    const text = body.slice(s.headingStart, s.end).trimEnd();
-    return { s, order, text, tokens: estimateTokens(text) };
-  });
-  const header = `# ${page.title}\n\n> ${page.tldr}\n`;
+  // The header below already carries the title: a body H1 equal to it is not repeated, and
+  // the piece is dropped when nothing stands under that H1 before the next heading.
+  const title = page.title.trim().toLowerCase();
+  const pieces = secs
+    .map((s) => {
+      let text = body.slice(s.headingStart, s.end).trimEnd();
+      if (s.level === 1 && s.title.trim().toLowerCase() === title) {
+        const nl = text.indexOf("\n");
+        text = nl < 0 ? "" : text.slice(nl + 1).trim();
+      }
+      return { s, text };
+    })
+    .filter((pc) => pc.text !== "")
+    .map((pc, order) => ({ ...pc, order, tokens: estimateTokens(pc.text) }));
+  const tldr = page.tldr.trim();
+  const header = tldr ? `# ${page.title}\n\n> ${tldr}\n` : `# ${page.title}\n`;
   let used = estimateTokens(header);
   const chosen = new Set<number>();
   const partial = new Map<number, string>();

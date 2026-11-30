@@ -73,7 +73,11 @@ export function installHttp(app: FastifyInstance, auth: AuthService, o: HttpOpti
   });
 
   app.addHook("onRequest", async (req, reply) => {
-    const isLogin = req.url.startsWith("/api/auth/");
+    // Login routes share a strict per-IP bucket against brute force. /api/auth/me and
+    // /api/auth/logout act on an existing session: they count per principal like the rest,
+    // or many users behind one NAT exhaust the login bucket by loading the app.
+    const path = req.url.split("?")[0]!;
+    const isLogin = path.startsWith("/api/auth/") && path !== "/api/auth/me" && path !== "/api/auth/logout";
     // 1. who is calling
     const header = req.headers.authorization;
     const bearer = header?.startsWith("Bearer ") ? header.slice(7).trim() : undefined;
@@ -94,8 +98,8 @@ export function installHttp(app: FastifyInstance, auth: AuthService, o: HttpOpti
 
     // 3. CSRF: state-changing calls authenticated by cookie must echo the session's token
     // Login routes do not act on the current session (SameSite=Strict covers login CSRF);
-    // logout does, so it stays protected.
-    const csrfExempt = isLogin && !req.url.startsWith("/api/auth/logout");
+    // logout does, so it stays protected (it is not in isLogin).
+    const csrfExempt = isLogin;
     if (req.auth?.via === "session" && !csrfExempt && !["GET", "HEAD", "OPTIONS"].includes(req.method)) {
       const sent = req.headers[CSRF_HEADER];
       if (typeof sent !== "string" || sent !== req.auth.session!.csrf) {

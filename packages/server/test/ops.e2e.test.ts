@@ -104,6 +104,14 @@ describe("ops API", () => {
     expect((await admin.call("GET", "/api/admin/stats/nope")).statusCode).toBe(404);
   });
 
+  db()("coverage counts no source for an empty vault", async () => {
+    const admin = await user("admin");
+    await vaults!.create({ kind: "space", slug: `empty-${run}`, name: `Empty ${run}` });
+    const rows = (await admin.call("GET", "/api/admin/stats/coverage")).json() as { i0: number; i1: number; i2: number; i3: number; total: number }[];
+    expect(rows.length).toBeGreaterThan(0);
+    for (const r of rows) expect(r.total).toBe(r.i0 + r.i1 + r.i2 + r.i3);
+  });
+
   db()("metrics query and Prometheus scrape", async () => {
     const admin = await user("admin");
     metrics.inc(`ops_test_${run}`, { k: "a" }, 3);

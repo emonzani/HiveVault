@@ -271,4 +271,23 @@ describe("rate limiting", () => {
     expect(codes[4]).toBe(429);
     await limited.close();
   });
+
+  db()("session calls to /api/auth/me and /api/auth/logout are not login attempts", async () => {
+    const limited = await buildApp({ sql: sql!, auth: auth!, vaults: vaults!, search: new SearchEngine(sql!, dispatcher, { dims: DIMS, embedModel: MOCK_EMBED_MODEL }), secureCookies: false, loginRateLimitPerMin: 2 });
+    const p = await auth!.principals.createUser({ username: `rlme-${run}`, displayName: "Rl", role: "member", clearance: 1 });
+    const { code } = await auth!.totp.createEnrollment(p.id, null);
+    const st = await auth!.totp.startEnrollment(code);
+    const { session } = await auth!.enrollConfirm(code, totp(base32Decode(st.secretBase32)));
+    const ip = "10.9.9.8";
+    const cookie = `cb_session=${session.token}`;
+    for (let i = 0; i < 5; i++) {
+      expect((await limited.inject({ method: "GET", url: "/api/auth/me", headers: { cookie }, remoteAddress: ip })).statusCode).toBe(200);
+    }
+    // the login bucket of this IP is untouched
+    expect((await limited.inject({ method: "GET", url: `/api/auth/challenge?username=rlme-${run}`, remoteAddress: ip })).statusCode).toBe(200);
+    // logout still needs the CSRF token
+    expect((await limited.inject({ method: "POST", url: "/api/auth/logout", headers: { cookie }, remoteAddress: ip })).statusCode).toBe(403);
+    expect((await limited.inject({ method: "POST", url: "/api/auth/logout", headers: { cookie, "x-cb-csrf": session.csrf }, remoteAddress: ip })).statusCode).toBe(200);
+    await limited.close();
+  });
 });

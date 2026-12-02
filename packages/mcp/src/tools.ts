@@ -339,7 +339,7 @@ async function readSource(ctx: ToolContext, p: Principal, id: string, budget: nu
     const chunks = query
       ? await tx<{ id: string; ord: number; heading: string | null; text: string; tokens: number }[]>`
           select id, ord, heading, text, tokens from chunks where vault_id = any(${p.vaults}) and source_id = ${id}
-          order by ts_rank_cd(tsv, websearch_to_tsquery('italian', ${query}) || websearch_to_tsquery('english', ${query})) desc, ord limit 200`
+          order by ts_rank_cd(tsv, websearch_to_tsquery('italian', ${query}) || websearch_to_tsquery('english', ${query}) || websearch_to_tsquery('simple', ${query})) desc, ord limit 200`
       : await tx<{ id: string; ord: number; heading: string | null; text: string; tokens: number }[]>`
           select id, ord, heading, text, tokens from chunks where vault_id = any(${p.vaults}) and source_id = ${id} order by ord limit 200`;
     return { s, chunks };

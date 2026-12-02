@@ -120,6 +120,14 @@ describe("SearchEngine", () => {
     expect(r.hits[0]!.id).toBe(ids[0]);
   });
 
+  db()("finds by full-text a chunk indexed without a language (short text, 'simple')", async () => {
+    const { v, ids } = await vaultWith("s7", [ACME]);
+    await sql!`update chunks set lang = 'simple' where vault_id = ${v.id}`;
+    const noModel = new SearchEngine(sql!, undefined, { dims: DIMS, embedModel: MOCK_EMBED_MODEL });
+    const r = await noModel.search({ id: "u", vaults: [v.id], clearance: 1 }, "referente");
+    expect(r.hits.map((h) => h.id)).toEqual([ids[0]]);
+  });
+
   db()("caches results and invalidates them when the vault changes", async () => {
     const { v, ps } = await vaultWith("s4", [ACME]);
     const p: Principal = { id: "u", vaults: [v.id], clearance: 1 };

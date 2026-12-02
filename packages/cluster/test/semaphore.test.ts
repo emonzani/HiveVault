@@ -1,6 +1,6 @@
 // Needs a Redis server: REDIS_TEST_URL=redis://127.0.0.1:6379 (skipped without it).
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { connectRedis, RedisRateCounter, RedisSemaphore, type Redis } from "../src/index.ts";
+import { ACQUIRE_SCRIPT, connectRedis, RedisRateCounter, RedisSemaphore, type Redis } from "../src/index.ts";
 
 const url = process.env.REDIS_TEST_URL;
 const d = url ? describe : describe.skip;
@@ -57,6 +57,43 @@ d("Redis semaphore and rate counter", () => {
     held();
     const again = await sem.acquire(k);
     again();
+  });
+
+  it("a retry of the same lease after a lost reply gets its slot, not a wait behind itself", async () => {
+    const set = `cb:sem:test-${Math.random().toString(36).slice(2)}`;
+    // the first attempt added the lease, but its reply did not arrive: the caller tries again
+    expect(await redis.eval(ACQUIRE_SCRIPT, 1, set, "lease-1", "1", "5000")).toBe(1);
+    expect(await redis.eval(ACQUIRE_SCRIPT, 1, set, "lease-1", "1", "5000")).toBe(1);
+    expect(await redis.eval(ACQUIRE_SCRIPT, 1, set, "lease-2", "1", "5000")).toBe(0);
+    expect(await redis.zcard(set)).toBe(1);
+    await redis.del(set);
+  });
+
+  // a stalled Redis (network partition, overload) answers nothing: CLIENT PAUSE simulates it
+  const stall = async (ms: number) => {
+    const admin = await connectRedis(url!);
+    await admin.call("CLIENT", "PAUSE", String(ms), "ALL");
+    admin.disconnect();
+  };
+
+  it("a cancelled wait stops while Redis stalls and leaves no lease behind", async () => {
+    const sem = new RedisSemaphore(redis, { limit: () => 1, ttlMs: 5_000 });
+    const k = key();
+    const set = `cb:sem:${(await import("node:crypto")).createHash("sha1").update(k).digest("hex")}`;
+    await stall(1500);
+    const t0 = Date.now();
+    await expect(sem.acquire(k, AbortSignal.timeout(300))).rejects.toThrow();
+    expect(Date.now() - t0).toBeLessThan(1000);
+    await new Promise((r) => setTimeout(r, 1700)); // the stalled ACQUIRE runs when the pause ends
+    expect(await redis.zcard(set)).toBe(0);
+  });
+
+  it("the rate counter fails within the command timeout while Redis stalls", async () => {
+    await stall(3000);
+    const t0 = Date.now();
+    await expect(new RedisRateCounter(redis).hit(`t-${Math.random()}`, 60)).rejects.toThrow();
+    expect(Date.now() - t0).toBeLessThan(2500);
+    await new Promise((r) => setTimeout(r, 2200));
   });
 
   it("counts requests of one window across clients", async () => {

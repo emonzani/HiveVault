@@ -261,11 +261,11 @@ export class SearchEngine {
         -- the tsquery must be written inline: taken from a joined subquery it is not an index
         -- condition, and Postgres scans every partition sequentially (phase 1 benchmark: 0.9 s)
         select c.vault_id, c.id,
-               row_number() over (order by ts_rank_cd(c.tsv, websearch_to_tsquery('italian', $1) || websearch_to_tsquery('english', $1), 32) desc) as r
+               row_number() over (order by ts_rank_cd(c.tsv, websearch_to_tsquery('italian', $1) || websearch_to_tsquery('english', $1) || websearch_to_tsquery('simple', $1), 32) desc) as r
         from chunks c
         where c.vault_id = any($3)
-          and c.tsv @@ (websearch_to_tsquery('italian', $1) || websearch_to_tsquery('english', $1))
-        order by ts_rank_cd(c.tsv, websearch_to_tsquery('italian', $1) || websearch_to_tsquery('english', $1), 32) desc
+          and c.tsv @@ (websearch_to_tsquery('italian', $1) || websearch_to_tsquery('english', $1) || websearch_to_tsquery('simple', $1))
+        order by ts_rank_cd(c.tsv, websearch_to_tsquery('italian', $1) || websearch_to_tsquery('english', $1) || websearch_to_tsquery('simple', $1), 32) desc
         limit $6
       ),
       vbin as (

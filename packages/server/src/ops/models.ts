@@ -10,6 +10,10 @@ import type { LocalModelSettings, RemoteEndpointSetting, Settings } from "./sett
 
 export class ModelsAdminError extends Error {}
 
+/** Ids of the endpoints added from the console (the others come from .env or are local). */
+const CONSOLE_PREFIX = "console-";
+const trimUrl = (url: string): string => url.replace(/\/+$/, "");
+
 export class ModelsAdmin {
   constructor(
     private readonly runtime: ModelsRuntime,
@@ -20,10 +24,32 @@ export class ModelsAdmin {
     private readonly cfg?: ModelsConfig,
   ) {}
 
-  /** Applies the stored settings at startup: remote endpoints and local process settings. */
-  async applyStored(): Promise<void> {
-    for (const r of this.settings.get("models.remote")) this.attachRemote(r);
-    for (const [id, url] of Object.entries(this.settings.get("models.overrides"))) this.replaceEnvEndpoint(id, url);
+  /**
+   * Brings the dispatcher in line with the stored settings: at startup, after a change made here,
+   * and when the console of another node of the cluster changed them (`Settings.onChange`). It
+   * touches only the endpoints that differ, so it can run any number of times.
+   */
+  async sync(): Promise<void> {
+    const dispatcher = this.runtime.dispatcher;
+    const eps = dispatcher.snapshot().endpoints;
+    const remote = this.settings.get("models.remote");
+    for (const r of remote) {
+      const cur = eps.find((e) => e.id === r.id);
+      if (cur && trimUrl(cur.url) === trimUrl(r.url)) continue;
+      if (cur) dispatcher.removeEndpoint(r.id);
+      this.attachRemote(r);
+    }
+    for (const e of eps) {
+      if (e.id.startsWith(CONSOLE_PREFIX) && !remote.some((r) => r.id === e.id)) dispatcher.removeEndpoint(e.id);
+    }
+    // endpoints of .env: the override of the console, else the address of .env
+    const overrides = this.settings.get("models.overrides");
+    for (const e of eps) {
+      const envUrl = e.origin === "remote" ? this.envUrl(e.id) : undefined;
+      if (envUrl === undefined) continue;
+      const want = trimUrl(overrides[e.id] ?? envUrl);
+      if (trimUrl(e.url) !== want) this.replaceEnvEndpoint(e.id, want);
+    }
     const local = this.settings.get("models.local");
     if (this.runtime.supervisors.some((s) => s.spec.threads !== local.threads || s.spec.schedule !== local.schedule || s.spec.offHours !== local.offHours)) {
       await this.replaceSupervisors(local);
@@ -90,9 +116,9 @@ export class ModelsAdmin {
     const list = this.settings.get("models.remote");
     if (list.some((r) => r.url === clean && r.kind === kind)) throw new ModelsAdminError("Endpoint già presente.");
     const n = list.filter((r) => r.kind === kind).length + 1;
-    const r: RemoteEndpointSetting = { id: `console-${kind}-${n}-${Date.now().toString(36).slice(-4)}`, kind, url: clean };
+    const r: RemoteEndpointSetting = { id: `${CONSOLE_PREFIX}${kind}-${n}-${Date.now().toString(36).slice(-4)}`, kind, url: clean };
     await this.settings.set("models.remote", [...list, r], by);
-    this.attachRemote(r);
+    await this.sync();
     return r;
   }
 
@@ -149,19 +175,18 @@ export class ModelsAdmin {
       }
       const clean = await this.checkUrl(url);
       const overrides = { ...this.settings.get("models.overrides") };
-      if (clean === this.envUrl(id)?.replace(/\/+$/, "")) delete overrides[id];
+      if (clean === trimUrl(this.envUrl(id) ?? "")) delete overrides[id];
       else overrides[id] = clean;
       // replace the whole object: Settings merges objects over their defaults, not over the old value
       await this.settings.set("models.overrides", overrides, by);
-      this.replaceEnvEndpoint(id, clean);
+      await this.sync();
       return { id, kind: ep.kind as RemoteEndpointSetting["kind"], url: clean };
     }
     const clean = await this.checkUrl(url);
     if (list.some((r) => r.id !== id && r.url === clean && r.kind === cur.kind)) throw new ModelsAdminError("Endpoint già presente.");
     const next = { ...cur, url: clean };
     await this.settings.set("models.remote", list.map((r) => (r.id === id ? next : r)), by);
-    this.runtime.dispatcher.removeEndpoint(id);
-    this.attachRemote(next);
+    await this.sync();
     return next;
   }
 
@@ -192,7 +217,7 @@ export class ModelsAdmin {
     const list = this.settings.get("models.remote");
     if (!list.some((r) => r.id === id)) throw new ModelsAdminError("Solo gli endpoint aggiunti dalla console si rimuovono qui; gli altri sono nel file .env.");
     await this.settings.set("models.remote", list.filter((r) => r.id !== id), by);
-    this.runtime.dispatcher.removeEndpoint(id);
+    await this.sync();
   }
 
   test(id: string) {

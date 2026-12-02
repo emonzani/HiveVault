@@ -475,8 +475,9 @@ export class ModelDispatcher {
     job.attempts++;
     let release: (() => void) | undefined;
     try {
-      // the shared slot is held only while the request runs (not while the job waits in the queue)
-      if (this.opts.gate) release = await this.opts.gate.acquire(slot.ep.url, job.signal);
+      // the shared slot is held only while the request runs (not while the job waits in the queue);
+      // fallback endpoints (mock) are in-process and have no server to protect
+      if (this.opts.gate && !slot.fallback) release = await this.opts.gate.acquire(slot.ep.url, job.signal);
       const started = performance.now();
       const result = await job.run(slot.ep, job.signal);
       this.verifyResultModel(slot, result);

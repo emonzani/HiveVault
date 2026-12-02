@@ -10,7 +10,7 @@ import { Compiler, defineIdleCompileTask, defineImportTask, defineIngestTask, Im
 import { MetricsService } from "@cb/metrics";
 import { createModelsRuntime, EXTRACT_POOL, type ModelsRuntime } from "@cb/models";
 import { PARSER_VERSIONS, ParserPool } from "@cb/parsers";
-import { databaseUrl, EgressGuard, loadModelsConfig, metrics as registry } from "@cb/shared";
+import { createLogger, databaseUrl, EgressGuard, loadModelsConfig, metrics as registry } from "@cb/shared";
 import { TaskEngine } from "@cb/tasks";
 import type { ServerConfig } from "./config.ts";
 import { registerCollectors } from "./ops/collectors.ts";
@@ -44,6 +44,8 @@ export interface Services {
   modelsAdmin: ModelsAdmin;
   stop(): Promise<void>;
 }
+
+const log = createLogger("services");
 
 /**
  * Wires the long-lived services. The server runs the task workers (`workers: true`); the
@@ -89,6 +91,8 @@ export async function createServices(cfg: ServerConfig, o: { models?: boolean; w
     "models.overrides": {},
   });
   await settings.load();
+  // the console of any node changes the settings: every node follows them
+  await settings.watch();
   // with Redis, every request to a model server takes one of its slots, shared by all the nodes
   const semaphore = redis ? new RedisSemaphore(redis, { limit: (url) => limitFor(clusterCfg, url) }) : null;
   const gate = semaphore ? { acquire: (url: string, signal?: AbortSignal) => semaphore.acquire(serverKey(url), signal) } : undefined;
@@ -172,7 +176,11 @@ export async function createServices(cfg: ServerConfig, o: { models?: boolean; w
   const metricsService = new MetricsService(sql);
   registerCollectors(metricsService, { sql, models, dataDir: cfg.dataDir });
   if (o.workers) {
-    await modelsAdmin.applyStored();
+    await modelsAdmin.sync();
+    // an endpoint changed in the console of another node: this dispatcher follows it
+    settings.onChange((key) => {
+      if (key === "*" || key.startsWith("models.")) void modelsAdmin.sync().catch((e) => log.warn("models settings not applied", { error: String((e as Error).message ?? e) }));
+    });
     // the server writes metrics; the leader among the processes also samples and rolls up
     metricsService.start();
     await engine.start();
@@ -210,6 +218,7 @@ export async function createServices(cfg: ServerConfig, o: { models?: boolean; w
       await pool.close();
       await auth!.stop();
       await models.stop();
+      await settings.stop();
       redis?.disconnect();
       await workerSql.end({ timeout: 5 });
       await sql.end({ timeout: 5 });

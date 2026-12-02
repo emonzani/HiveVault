@@ -275,6 +275,15 @@ describe("ModelDispatcher pools (M4)", () => {
       b.stop();
     });
 
+    it("fallback endpoints (mock) do not wait for the shared gate", async () => {
+      const closed = { acquire: () => new Promise<() => void>(() => {}) };
+      const d = new ModelDispatcher({ expected: {}, gate: closed, offlineMode: "mock" });
+      await d.addEndpoint(new MockEndpoint({ kind: "chat", id: "mock-chat" }), { fallback: true });
+      const r = await d.chat({ messages: [{ role: "user", content: "x" }] });
+      expect(r.content.length).toBeGreaterThan(0);
+      d.stop();
+    });
+
     it("a cancelled job that waits for the gate is rejected and holds no slot", async () => {
       const gate = memoryGate(1);
       const d = new ModelDispatcher({ expected: {}, gate });

@@ -6,14 +6,16 @@ const log = createLogger("cluster.semaphore");
 
 /**
  * Takes a free slot (score = expiry in ms, Redis clock): expired leases of crashed nodes are
- * removed first. Returns 1 when the lease was added, 0 when every slot is taken.
+ * removed first. Returns 1 when the lease was added, 0 when every slot is taken. A lease that
+ * already exists is this caller's own: an earlier attempt added it and its reply was lost, so it
+ * counts as taken (else the caller would wait behind its own lease until it expires).
  */
-const ACQUIRE = `
+export const ACQUIRE_SCRIPT = `
 local t = redis.call('TIME')
 local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
 local ttl = tonumber(ARGV[3])
 redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now)
-if redis.call('ZCARD', KEYS[1]) < tonumber(ARGV[2]) then
+if redis.call('ZSCORE', KEYS[1], ARGV[1]) or redis.call('ZCARD', KEYS[1]) < tonumber(ARGV[2]) then
   redis.call('ZADD', KEYS[1], now + ttl, ARGV[1])
   redis.call('PEXPIRE', KEYS[1], ttl * 2)
   return 1
@@ -55,6 +57,18 @@ const sleep = (ms: number, signal?: AbortSignal) =>
     signal?.addEventListener("abort", onAbort, { once: true });
   });
 
+/** Rejects when `signal` aborts, without waiting for `p` (a Redis reply that may never come). */
+const abortable = <T>(p: Promise<T>, signal?: AbortSignal): Promise<T> => {
+  if (!signal) return p;
+  p.catch(() => {}); // a late failure after the abort is not unhandled
+  return new Promise<T>((resolve, reject) => {
+    if (signal.aborted) return reject(signal.reason);
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    p.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+  });
+};
+
 /**
  * Counting semaphore on Redis, one per model server, shared by every node of the cluster
  * (`ConcurrencyGate` of the model dispatcher). A held slot is a lease: a heartbeat renews it,
@@ -80,21 +94,31 @@ export class RedisSemaphore {
 
   async acquire(key: string, signal?: AbortSignal): Promise<() => void> {
     const set = this.setKey(key);
+    // one id for every attempt: a retry after a lost reply finds its own lease (ACQUIRE_SCRIPT)
     const id = `${process.pid}:${randomBytes(8).toString("hex")}`;
     let step = 25;
-    for (;;) {
-      if (signal?.aborted) throw signal.reason;
-      try {
-        const ok = await this.redis.eval(ACQUIRE, 1, set, id, String(Math.max(1, this.o.limit(key))), String(this.ttlMs));
-        if (ok === 1) return this.lease(set, id, key);
-      } catch (e) {
-        if (Date.now() - this.lastWarn > 60_000) {
-          this.lastWarn = Date.now();
-          log.warn("model slot: Redis does not answer, waiting", { error: String((e as Error).message ?? e) });
+    try {
+      for (;;) {
+        if (signal?.aborted) throw signal.reason;
+        try {
+          const ok = await abortable(this.redis.eval(ACQUIRE_SCRIPT, 1, set, id, String(Math.max(1, this.o.limit(key))), String(this.ttlMs)), signal);
+          if (ok === 1) return this.lease(set, id, key);
+        } catch (e) {
+          if (signal?.aborted) throw signal.reason;
+          if (Date.now() - this.lastWarn > 60_000) {
+            this.lastWarn = Date.now();
+            log.warn("model slot: Redis does not answer, waiting", { error: String((e as Error).message ?? e) });
+          }
         }
+        await sleep(step + Math.floor(Math.random() * step), signal);
+        step = Math.min(step * 2, this.maxStep);
       }
-      await sleep(step + Math.floor(Math.random() * step), signal);
-      step = Math.min(step * 2, this.maxStep);
+    } catch (e) {
+      // an attempt without a reply may still add the lease: remove it, or the slot stays taken
+      // until the lease expires. Redis runs the commands of one connection in order, so this
+      // ZREM comes after that attempt.
+      this.redis.zrem(set, id).catch(() => {});
+      throw e;
     }
   }
 

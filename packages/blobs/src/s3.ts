@@ -16,7 +16,7 @@ import { Readable } from "node:stream";
 import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { boolEnv, strEnv } from "@cb/shared";
 import type { BlobStore, FsBlobStore, PutResult } from "./index.ts";
-import { BlobKeys, decryptStream, encryptToFile, keyedPath } from "./keys.ts";
+import { BlobKeys, decryptStream, encryptToFile, keyedPath, VAULT_RE } from "./keys.ts";
 
 /** The part of the S3 client the store uses (an `S3Client`, or a fake in tests). */
 export interface S3Like {
@@ -106,7 +106,7 @@ export class S3BlobStore implements BlobStore {
    * plaintext, known only at the end, and the upload needs its length. The file never holds plaintext.
    */
   async put(vaultId: string, data: Readable | Buffer | string): Promise<PutResult> {
-    if (!/^[\w-]+$/.test(vaultId)) throw new Error(`invalid vault id: ${vaultId}`);
+    if (!VAULT_RE.test(vaultId)) throw new Error(`invalid vault id: ${vaultId}`);
     const source = typeof data === "string" || Buffer.isBuffer(data) ? Readable.from([Buffer.from(data)]) : data;
     await mkdir(this.tmpDir, { recursive: true });
     const tmp = path.join(this.tmpDir, `${process.pid}-${randomBytes(8).toString("hex")}`);

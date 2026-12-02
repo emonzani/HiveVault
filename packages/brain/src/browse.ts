@@ -240,7 +240,7 @@ export async function backlinks(sql: Sql, p: Principal, id: string, limit = 100)
         select distinct on (s.id) s.id, s.title, s.type, s.vault_id as "vaultId", left(c.text, 240) as context
         from chunks c join pages s on s.id = c.page_id
         where c.vault_id = any(${p.vaults}) and c.page_id is not null
-          and c.tsv @@ (websearch_to_tsquery('italian', ${q}) || websearch_to_tsquery('english', ${q}))
+          and c.tsv @@ (websearch_to_tsquery('italian', ${q}) || websearch_to_tsquery('english', ${q}) || websearch_to_tsquery('simple', ${q}))
           and c.page_id <> all(${exclude})
         order by s.id limit 30`;
     }

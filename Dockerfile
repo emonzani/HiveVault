@@ -31,6 +31,7 @@ USER node
 # exports and temporary files; with BLOB_STORE=fs also the original documents (then a shared volume)
 VOLUME /data
 EXPOSE 3700
+# With TLS the certificate names the public host, not 127.0.0.1: the loopback check does not verify it
 HEALTHCHECK --interval=15s --timeout=5s --start-period=60s --retries=4 \
-  CMD node -e "const s=process.env.TLS_CERT_FILE?'https':'http';fetch(s+'://127.0.0.1:'+(process.env.PORT||3700)+'/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
+  CMD node -e "require(process.env.TLS_CERT_FILE?'https':'http').get({host:'127.0.0.1',port:process.env.PORT||3700,path:'/api/health',rejectUnauthorized:false,timeout:4000},r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1)).on('timeout',()=>process.exit(1))"
 CMD ["node", "node_modules/tsx/dist/cli.mjs", "packages/server/src/index.ts"]

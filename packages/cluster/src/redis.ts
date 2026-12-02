@@ -4,8 +4,10 @@ export type { Redis };
 
 /**
  * Connects to Redis and waits for the first connection: a cluster node does not start without it.
- * Commands fail at once while the connection is down (no offline queue), so callers can fall back
- * instead of waiting. The client reconnects by itself.
+ * Commands fail at once while the connection is down (no offline queue), and after
+ * `commandTimeout` when Redis stalls (network partition, overload): every request of the node
+ * waits for the rate counter, so callers must be able to fall back quickly. No blocking command
+ * (BLPOP, SUBSCRIBE) may use this client. The client reconnects by itself.
  */
 export async function connectRedis(url: string): Promise<Redis> {
   const redis = new Redis(url, {
@@ -13,6 +15,7 @@ export async function connectRedis(url: string): Promise<Redis> {
     enableOfflineQueue: false,
     maxRetriesPerRequest: 1,
     connectTimeout: 5_000,
+    commandTimeout: 1_000,
     retryStrategy: (n) => Math.min(n * 200, 2_000),
   });
   // errors are reported by the commands that fail; without a listener ioredis prints them

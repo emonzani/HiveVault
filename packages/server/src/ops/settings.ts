@@ -50,6 +50,8 @@ export interface SettingsShape {
 export class Settings {
   private cache = new Map<string, unknown>();
   private loaded = false;
+  private unlisten: (() => Promise<void>) | undefined;
+  private readonly listeners: ((key: string) => void)[] = [];
 
   constructor(
     private readonly sql: Sql,
@@ -60,6 +62,32 @@ export class Settings {
     const rows = await this.sql<{ key: string; value: unknown }[]>`select key, value from settings`;
     this.cache = new Map(rows.map((r) => [r.key, r.value]));
     this.loaded = true;
+  }
+
+  /**
+   * Reloads the values when another node of the cluster changes one (`set` notifies on
+   * `cb_settings`), and after every reconnection of the listener (a notification sent while it
+   * was down is lost). The `onChange` callbacks then get the key, or "*" after a reconnection.
+   */
+  async watch(): Promise<void> {
+    const reload = (key: string) =>
+      void this.load()
+        .then(() => {
+          for (const f of this.listeners) f(key);
+        })
+        .catch(() => {});
+    const listener = await this.sql.listen("cb_settings", (key) => reload(key), () => reload("*"));
+    this.unlisten = () => listener.unlisten();
+  }
+
+  /** Called after the values were reloaded because a node changed `key` ("*": maybe any key). */
+  onChange(f: (key: string) => void): void {
+    this.listeners.push(f);
+  }
+
+  async stop(): Promise<void> {
+    await this.unlisten?.().catch(() => {});
+    this.unlisten = undefined;
   }
 
   /** The value (stored or default). Synchronous after `load`: the dream cycle reads it at every step. */
@@ -80,6 +108,7 @@ export class Settings {
       insert into settings (key, value, updated_by) values (${key}, ${this.sql.json(value as never)}, ${by})
       on conflict (key) do update set value = excluded.value, updated_by = excluded.updated_by, updated_at = now()`;
     this.cache.set(key, value);
+    await this.sql`select pg_notify('cb_settings', ${key})`;
     return this.get(key);
   }
 }

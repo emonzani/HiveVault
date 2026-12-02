@@ -93,8 +93,9 @@ async function user(perm: "read" | "write" | "curate" | null, vaultId: string, c
 async function waitLevel(c: Client, id: string, level: number) {
   for (let i = 0; i < 200; i++) {
     const s = (await c.call("GET", `/api/sources/${id}`)).json();
-    // the level is saved before the task ends: a source is still "busy" until its task stops running
-    if (s.level >= level && s.task?.status !== "running") return s;
+    // the level is saved before the task ends, and a reingest keeps the level while its new task
+    // is queued: a source is still "busy" until its task is neither queued nor running
+    if (s.level >= level && s.task?.status !== "running" && s.task?.status !== "queued") return s;
     await new Promise((r) => setTimeout(r, 100));
   }
   throw new Error("timeout");

@@ -358,4 +358,40 @@ Vedi.^[${id}#c1]` });
     expect(got.every((e) => e.vault === v.id)).toBe(true); // only the caller's vaults
     expect(got.map((e) => e.status)).toEqual(expect.arrayContaining(["stored", "indexed", "embedded"]));
   });
+
+  db()("an upload refuses a classification sent after the file (it would not apply to it)", async () => {
+    const v = await vaults!.create({ kind: "space", slug: `srcorder-${run}`, name: "Ordine" });
+    const writer = await user("write", v.id, 3);
+    const b = "----cbord" + randomBytes(4).toString("hex");
+    const body = Buffer.concat([
+      Buffer.from(`--${b}\r\nContent-Disposition: form-data; name="file"; filename="dopo.txt"\r\nContent-Type: text/plain\r\n\r\n`),
+      Buffer.from(`riservato ${run}`),
+      Buffer.from(`\r\n--${b}\r\nContent-Disposition: form-data; name="classification"\r\n\r\n3\r\n--${b}--\r\n`),
+    ]);
+    const r = await writer.call("POST", `/api/vaults/${v.id}/sources`, body as unknown as string, { "content-type": `multipart/form-data; boundary=${b}` });
+    expect(r.statusCode).toBe(400);
+    expect(r.json().error.message).toMatch(/prima dei file/);
+  });
+
+  db()("server-sent events never announce a source above the caller's clearance", async () => {
+    const v = await vaults!.create({ kind: "space", slug: `srcsse2-${run}`, name: "SSE2" });
+    const writer = await user("write", v.id, 3);
+    const reader = await user("read", v.id, 1);
+    await app!.listen({ port: 0, host: "127.0.0.1" }).catch(() => {}); // already listening after the test above
+    const port = (app!.server.address() as { port: number }).port;
+    let raw = "";
+    const req = http.get({ host: "127.0.0.1", port, path: "/api/events", headers: { cookie: reader.cookie } }, (res) => {
+      res.setEncoding("utf8");
+      res.on("data", (d: string) => (raw += d));
+    });
+    await new Promise((r) => setTimeout(r, 300));
+    const secret = (await writer.upload(v.id, [{ name: "segreto.txt", data: Buffer.from("riservato " + run) }], { classification: "3" })).json().sources[0].id;
+    const open = (await writer.upload(v.id, [{ name: "aperto.txt", data: Buffer.from("interno " + run) }])).json().sources[0].id;
+    const ids = () => raw.split("\n\n").filter((b) => b.startsWith("event: source")).map((b) => (JSON.parse(b.split("\ndata: ")[1]!) as { id: string }).id);
+    for (let i = 0; i < 100 && !ids().includes(open); i++) await new Promise((r) => setTimeout(r, 100));
+    await waitLevel(writer, secret, 2);
+    req.destroy();
+    expect(ids()).toContain(open);
+    expect(ids()).not.toContain(secret);
+  });
 });

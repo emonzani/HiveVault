@@ -11,6 +11,8 @@ import { meta, requireAction, requireAuth } from "../http.ts";
 
 const INLINE_TYPES = /^(application\/pdf|image\/(png|jpeg|gif|webp)|text\/(plain|csv|markdown))$/;
 const str = (max = 200) => ({ type: "string", minLength: 1, maxLength: max }) as const;
+/** An event stream ends after this time; the browser opens a new one with the current permissions. */
+const EVENTS_MAX_MS = 10 * 60_000;
 const notOwner = () => new AuthError("forbidden", "Solo il proprietario del vault personale può usare la classificazione «personale».");
 
 export function sourceRoutes(app: FastifyInstance, sql: Sql, auth: AuthService, ingest: IngestService, o: { uploadMaxBytes: number }): void {
@@ -31,6 +33,11 @@ export function sourceRoutes(app: FastifyInstance, sql: Sql, auth: AuthService, 
     let classification: number | undefined;
     for await (const part of req.parts({ limits: { fileSize: o.uploadMaxBytes, files: 50 } })) {
       if (part.type === "field") {
+        // a field applies to the files after it: one after a file would be ignored for that file,
+        // which would keep the (lower) default classification of the vault without saying so
+        if (results.length && (part.fieldname === "classification" || part.fieldname === "compile")) {
+          throw new AuthError("invalid_request", `Invia «${part.fieldname}» prima dei file: i ${results.length} file già ricevuti hanno le impostazioni predefinite del vault.`);
+        }
         if (part.fieldname === "compile") compile = String(part.value) === "true";
         if (part.fieldname === "classification" && /^[0-4]$/.test(String(part.value))) classification = Number(part.value);
         if (classification === PERSONAL && !Access.ownsPersonal(a.ctx, req.params.vaultId)) throw notOwner();
@@ -270,22 +277,39 @@ export function sourceRoutes(app: FastifyInstance, sql: Sql, auth: AuthService, 
   /** Server-sent events: status changes of the sources in the caller's vaults. */
   app.get("/api/events", async (req, reply) => {
     const a = requireAuth(req);
-    const vaults = new Set(a.ctx.vaults.keys());
+    // the same filter as a read: readable vaults, the clearance, "personale" only in own vaults
+    const r = Access.toReader(a.ctx);
+    const vaults = new Set(r.vaults);
+    const personal = new Set(r.personal);
+    const visible = (e: { vault: string; classification?: number }) =>
+      vaults.has(e.vault) && typeof e.classification === "number" && (e.classification === PERSONAL ? personal.has(e.vault) : e.classification <= r.clearance);
     reply.hijack();
     reply.raw.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache, no-transform", connection: "keep-alive", "x-accel-buffering": "no" });
     reply.raw.write(`retry: 3000\n\n`);
+    // the client may leave while LISTEN starts: the close handler must exist before the await
+    let closed = false;
+    let stop = () => {};
+    req.raw.on("close", () => {
+      closed = true;
+      stop();
+    });
     const listener = await sql.listen("cb_source", (payload) => {
       try {
-        const e = JSON.parse(payload) as { vault: string };
-        if (vaults.has(e.vault)) reply.raw.write(`event: source\ndata: ${payload}\n\n`);
+        const e = JSON.parse(payload) as { id: string; vault: string; status: string; level: number; classification?: number };
+        if (visible(e)) reply.raw.write(`event: source\ndata: ${JSON.stringify({ id: e.id, vault: e.vault, status: e.status, level: e.level })}\n\n`);
       } catch {
         /* ignore malformed notifications */
       }
     });
     const ping = setInterval(() => reply.raw.write(`: ping\n\n`), 25_000);
-    req.raw.on("close", () => {
+    // the permissions were read when the stream opened: the browser reconnects (retry) and a
+    // revoked session or access no longer gets a stream
+    const renew = setTimeout(() => reply.raw.end(), EVENTS_MAX_MS);
+    stop = () => {
       clearInterval(ping);
+      clearTimeout(renew);
       void listener.unlisten();
-    });
+    };
+    if (closed) stop();
   });
 }

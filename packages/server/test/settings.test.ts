@@ -20,6 +20,22 @@ const defaults = (): SettingsShape => ({
 });
 
 describe("Settings", () => {
+  it("keeps the newest values when an older reload answers last", async () => {
+    // a fake client: the first select answers late with old values, the second at once
+    const answers = [
+      { delay: 80, rows: [{ key: "notice", value: { text: "vecchio" } }] },
+      { delay: 0, rows: [{ key: "notice", value: { text: "nuovo" } }] },
+    ];
+    let i = 0;
+    const fake = (() => {
+      const a = answers[i++]!;
+      return new Promise((r) => setTimeout(() => r(a.rows), a.delay));
+    }) as unknown as Sql;
+    const s = new Settings(fake, defaults());
+    await Promise.all([s.load(), s.load()]);
+    expect(s.get("notice").text).toBe("nuovo");
+  });
+
   db()("a change made on one node reaches the other nodes of the cluster", async () => {
     const a = new Settings(sql!, defaults());
     const b = new Settings(sql!, defaults());

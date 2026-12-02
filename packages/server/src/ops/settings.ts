@@ -52,6 +52,9 @@ export class Settings {
   private loaded = false;
   private unlisten: (() => Promise<void>) | undefined;
   private readonly listeners: ((key: string) => void)[] = [];
+  /** Order of reads and writes: a reload that started before the last applied one is dropped. */
+  private seq = 0;
+  private applied = 0;
 
   constructor(
     private readonly sql: Sql,
@@ -59,7 +62,11 @@ export class Settings {
   ) {}
 
   async load(): Promise<void> {
+    const seq = ++this.seq;
     const rows = await this.sql<{ key: string; value: unknown }[]>`select key, value from settings`;
+    // reloads run concurrently (one per notification): an older answer must not win
+    if (seq < this.applied) return;
+    this.applied = seq;
     this.cache = new Map(rows.map((r) => [r.key, r.value]));
     this.loaded = true;
   }
@@ -108,6 +115,7 @@ export class Settings {
       insert into settings (key, value, updated_by) values (${key}, ${this.sql.json(value as never)}, ${by})
       on conflict (key) do update set value = excluded.value, updated_by = excluded.updated_by, updated_at = now()`;
     this.cache.set(key, value);
+    this.applied = ++this.seq; // a reload that started before this write would bring the old value back
     await this.sql`select pg_notify('cb_settings', ${key})`;
     return this.get(key);
   }

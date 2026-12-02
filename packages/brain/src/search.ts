@@ -260,12 +260,14 @@ export class SearchEngine {
       with fts as (
         -- the tsquery must be written inline: taken from a joined subquery it is not an index
         -- condition, and Postgres scans every partition sequentially (phase 1 benchmark: 0.9 s)
+        -- equal scores are common: the id orders them, or the plan would (and results would
+        -- change with the statistics of the partition and from node to node)
         select c.vault_id, c.id,
-               row_number() over (order by ts_rank_cd(c.tsv, websearch_to_tsquery('italian', $1) || websearch_to_tsquery('english', $1) || websearch_to_tsquery('simple', $1), 32) desc) as r
+               row_number() over (order by ts_rank_cd(c.tsv, websearch_to_tsquery('italian', $1) || websearch_to_tsquery('english', $1) || websearch_to_tsquery('simple', $1), 32) desc, c.id) as r
         from chunks c
         where c.vault_id = any($3)
           and c.tsv @@ (websearch_to_tsquery('italian', $1) || websearch_to_tsquery('english', $1) || websearch_to_tsquery('simple', $1))
-        order by ts_rank_cd(c.tsv, websearch_to_tsquery('italian', $1) || websearch_to_tsquery('english', $1) || websearch_to_tsquery('simple', $1), 32) desc
+        order by ts_rank_cd(c.tsv, websearch_to_tsquery('italian', $1) || websearch_to_tsquery('english', $1) || websearch_to_tsquery('simple', $1), 32) desc, c.id
         limit $6
       ),
       vbin as (
@@ -283,17 +285,17 @@ export class SearchEngine {
         limit $6
       ),
       vec as (
-        select vault_id, id, row_number() over (order by d) as r
+        select vault_id, id, row_number() over (order by d, id) as r
         from (select * from vbin union all select * from vfull) v
         where d <= $12
-        order by d limit $6
+        order by d, id limit $6
       ),
       titles as (
         select a.vault_id, a.page_id, max(similarity(a.alias_norm, $7)) as s
         from aliases a
         where a.vault_id = any($3) and a.alias_norm % $7
         group by a.vault_id, a.page_id
-        order by s desc limit 20
+        order by s desc, a.page_id limit 20
       ),
       fused as (
         select vault_id, id, sum(1.0 / (${RRF_K} + r)) as score, bool_or(src = 'v') as has_vec
@@ -303,7 +305,7 @@ export class SearchEngine {
       ranked as (
         select f.*, c.page_id, c.source_id, c.heading, c.block_id, c.text
         from fused f join chunks c on c.vault_id = f.vault_id and c.id = f.id
-        order by f.score desc
+        order by f.score desc, f.id
         limit $8
       )
       select r.vault_id, r.id, r.page_id, r.source_id, r.heading, r.block_id, r.text,
@@ -325,7 +327,10 @@ export class SearchEngine {
              (t.s * 0.05)::float8 as score, false, p.title, p.type, p.tldr, p.tokens, p.classification, true
       from titles t join pages p on p.id = t.page_id
       where not exists (select 1 from ranked r where r.page_id = t.page_id)
-        and ($9::text[] is null or p.type like any($9))`;
+        and ($9::text[] is null or p.type like any($9))
+      -- group() adds the chunks of a page in this order: without it the score of a page
+      -- would depend on the plan
+      order by score desc, id`;
     return tx.unsafe<Row[]>((explain ? "explain (analyze, costs off, summary on) " : "") + sqlText, [
       a.q,
       a.qvec,

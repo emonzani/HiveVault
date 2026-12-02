@@ -30,15 +30,21 @@ const log = createLogger("http");
 export class RateLimiter {
   private readonly hits = new Map<string, { window: number; n: number }>();
   private lastWarn = 0;
+  /** Until this time the shared counter is not asked: it failed (a stalled Redis costs a timeout). */
+  private sharedDownUntil = 0;
 
-  constructor(private readonly shared?: RateCounter) {}
+  constructor(
+    private readonly shared?: RateCounter,
+    private readonly o: { retryAfterMs?: number } = {},
+  ) {}
 
   async check(key: string, perMin: number): Promise<{ ok: boolean; retryAfterS: number }> {
     let n: number;
-    if (this.shared) {
+    if (this.shared && Date.now() >= this.sharedDownUntil) {
       try {
         n = await this.shared.hit(key, 60);
       } catch (e) {
+        this.sharedDownUntil = Date.now() + (this.o.retryAfterMs ?? 10_000);
         if (Date.now() - this.lastWarn > 60_000) {
           this.lastWarn = Date.now();
           log.warn("shared rate limit unavailable: counting on this node", { error: String((e as Error).message ?? e) });

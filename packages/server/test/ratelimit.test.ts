@@ -27,4 +27,16 @@ describe("RateLimiter", () => {
     expect((await l.check("k", 1)).ok).toBe(true);
     expect((await l.check("k", 1)).ok).toBe(false);
   });
+
+  it("after a failure it counts on this node for a while, without asking the shared counter", async () => {
+    let calls = 0;
+    const l = new RateLimiter({ hit: async () => (calls++, Promise.reject(new Error("command timed out"))) }, { retryAfterMs: 100 });
+    await l.check("k", 10);
+    await l.check("k", 10);
+    await l.check("k", 10);
+    expect(calls).toBe(1); // a stalled Redis costs one timeout, not one per request
+    await new Promise((r) => setTimeout(r, 150));
+    await l.check("k", 10);
+    expect(calls).toBe(2);
+  });
 });

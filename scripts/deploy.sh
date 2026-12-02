@@ -4,6 +4,7 @@
 #
 #   bash scripts/deploy.sh                          update the server to the current commit
 #   bash scripts/deploy.sh --install --host <name>  first installation (runs scripts/install.sh)
+#                          [--external-db]           ... with a database managed elsewhere (shared/.env first)
 #   bash scripts/deploy.sh --rollback               back to the previous release
 #   bash scripts/deploy.sh --status                 releases on the server and service state
 #   bash scripts/deploy.sh --tls <cert> <key>       HTTPS: install (or renew) the certificate
@@ -38,7 +39,9 @@ while [ $# -gt 0 ]; do
     --status) MODE=status; shift ;;
     --tls) MODE=tls; TLS_CERT="$2"; TLS_KEY="$3"; shift 3 ;;
     --host|--port|--tls-cert|--tls-key|--systemd) INSTALL_ARGS+=("$1" "$2"); shift 2 ;;
-    -h|--help) sed -n 2,22p "$0"; exit 0 ;;
+    # the .env with DATABASE_URL must already be in <dir>/shared/.env on the server (docs/guides/cluster.md)
+    --external-db) INSTALL_ARGS+=("$1"); shift ;;
+    -h|--help) sed -n 2,23p "$0"; exit 0 ;;
     *) echo "Opzione sconosciuta: $1" >&2; exit 2 ;;
   esac
 done

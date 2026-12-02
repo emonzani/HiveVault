@@ -1,6 +1,6 @@
 import path from "node:path";
 import { createLogger, type ModelsConfig } from "@cb/shared";
-import { ModelDispatcher } from "./dispatcher.ts";
+import { ModelDispatcher, type ConcurrencyGate } from "./dispatcher.ts";
 import { LlamaEndpoint } from "./llama.ts";
 import { MockEndpoint } from "./mock.ts";
 import { LocalModelSupervisor } from "./supervisor.ts";
@@ -25,9 +25,10 @@ export const EXTRACT_POOL = "extract";
 /**
  * Builds the dispatcher from the configuration (plan §2.4):
  * chat endpoint, local supervised processes, remote endpoints,
- * and mock fallbacks for development.
+ * and mock fallbacks for development. With `gate` (cluster mode) every request also takes a slot
+ * of its model server shared by all the nodes.
  */
-export function createModelsRuntime(cfg: ModelsConfig): ModelsRuntime {
+export function createModelsRuntime(cfg: ModelsConfig, o: { gate?: ConcurrencyGate } = {}): ModelsRuntime {
   const dispatcher = new ModelDispatcher({
     expected: {
       embed: { model: cfg.embed.modelId, dimensions: cfg.embed.dimensions },
@@ -35,6 +36,7 @@ export function createModelsRuntime(cfg: ModelsConfig): ModelsRuntime {
     },
     agingMs: cfg.chat.agingMs,
     offlineMode: cfg.offlineMode,
+    ...(o.gate ? { gate: o.gate } : {}),
   }).start();
 
   const add = (ep: LlamaEndpoint | MockEndpoint, fallback = false, pool?: string) =>

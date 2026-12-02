@@ -261,7 +261,8 @@ In production, the server serves the compiled web bundle (`npm run web:build`, `
 | Command | Purpose |
 |---|---|
 | `bash scripts/deploy.sh [--install --host <name>] [--status] [--rollback]` | Install or update a remote server over SSH (`--target user@host` or `DEPLOY_TARGET` required): release folders, backup, migrations, health check with automatic rollback ([operator guide §4](docs/guides/operator.md#4-updates)) |
-| `bash scripts/install.sh --host <name>` | Production install on Linux: `.env` with random secrets, build, database, backups, systemd service and timers ([installation guide](docs/guides/installation.md)) |
+| `bash scripts/install.sh --host <name>` | Production install on Linux: `.env` with random secrets, build, database, backups, systemd service and timers ([installation guide](docs/guides/installation.md)); `--external-db` for a database managed elsewhere |
+| `docker build -t hivevault/server .` | Server image for a cluster of containers: Redis, S3-compatible store and external database ([cluster guide](docs/guides/cluster.md)) |
 | `npm start` | Start the HTTP/MCP server |
 | `npm run cb -- <command>` | CLI: `admin create`, `enroll`, `key gen`, `login --key`, `api create`, `audit verify`, `dream` |
 | `npm run lint` | Type-check all Node packages |

@@ -121,6 +121,8 @@ case "$MODE" in
     prev=$(current_id)
     link_shared "$ID"
     new="$REL/$ID"
+    # database managed elsewhere (cluster): no container to update, backups done by its owner
+    EXT=0; [ "$(env_get EXTERNAL_DB)" = true ] && EXT=1
 
     # 1. build the new release while the old one serves
     say "Dipendenze e build di $ID (la versione $prev resta in servizio)"
@@ -128,17 +130,21 @@ case "$MODE" in
     npm ci --no-audit --no-fund
     npm run web:build
 
-    # 2. a restore point before the migrations
-    say "Backup differenziale prima dell'aggiornamento"
-    cd "$BASE/current"
-    npm run backup -- diff
+    if [ "$EXT" = 0 ]; then
+      # 2. a restore point before the migrations
+      say "Backup differenziale prima dell'aggiornamento"
+      cd "$BASE/current"
+      npm run backup -- diff
 
-    # 3. database image and settings of the new release (recreated only if they changed)
-    say "Database"
-    cd "$new"
-    docker compose build postgres
-    docker compose up -d postgres pgbouncer
-    for _ in $(seq 1 60); do docker compose exec -T postgres pg_isready -U brain -d brain >/dev/null 2>&1 && break; sleep 2; done
+      # 3. database image and settings of the new release (recreated only if they changed)
+      say "Database"
+      cd "$new"
+      docker compose build postgres
+      docker compose up -d postgres pgbouncer
+      for _ in $(seq 1 60); do docker compose exec -T postgres pg_isready -U brain -d brain >/dev/null 2>&1 && break; sleep 2; done
+    else
+      echo "Database esterno: nessun backup qui. Prima di un aggiornamento con migrazioni chiedi un punto di ripristino a chi gestisce il database."
+    fi
 
     # 4. switch: stop, migrate, start
     say "Passaggio da $prev a $ID"
@@ -147,7 +153,7 @@ case "$MODE" in
     if ! (cd "$BASE/current" && npm run db:migrate); then
       echo "Migrazione non riuscita: torno a $prev"
       switch_to "$prev"; svc start hivevault || true
-      fail "migrazione non riuscita (il database è al punto del backup appena fatto se serve ripristinarlo)"
+      fail "migrazione non riuscita$([ "$EXT" = 0 ] && echo " (il database è al punto del backup appena fatto se serve ripristinarlo)")"
     fi
     svc start hivevault || true
 

@@ -12,9 +12,16 @@
  * after (it must not). It touches only a temporary container and a temporary volume.
  */
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
 const [cmd = "info"] = process.argv.slice(2);
+
+// a database managed elsewhere (EXTERNAL_DB=true, cluster): its owner makes the backups
+const external = process.env.EXTERNAL_DB === "true" || (existsSync(".env") && /^EXTERNAL_DB=true\s*$/m.test(readFileSync(".env", "utf8")));
+if (external) {
+  console.log("EXTERNAL_DB=true: il database è gestito fuori da questo server e i suoi backup sono compito di chi lo gestisce. Qui non c'è nulla da fare.");
+  process.exit(0);
+}
 const sh = (args: string[], o: { input?: string; quiet?: boolean; env?: NodeJS.ProcessEnv } = {}) => {
   const r = spawnSync("docker", args, { encoding: "utf8", input: o.input, env: o.env, maxBuffer: 64 * 1024 * 1024 });
   if (r.status !== 0) throw new Error(`docker ${args.slice(0, 4).join(" ")}… non riuscito:\n${(r.stderr || r.stdout).trim().slice(-2000)}`);

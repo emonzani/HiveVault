@@ -10,6 +10,7 @@
   "dependencies": {
     "@cb/auth": "0.0.1",
     "@cb/blobs": "0.0.1",
+    "@cb/cluster": "0.0.1",
     "@cb/brain": "0.0.1",
     "@cb/db": "0.0.1",
     "@cb/hive": "0.0.1",

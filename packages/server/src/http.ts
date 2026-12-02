@@ -3,6 +3,7 @@
  */
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { RateCounter } from "@cb/cluster";
 import { Access, AuthError, type Action, type Authenticated, type AuthService } from "@cb/auth";
 import { createLogger, metrics } from "@cb/shared";
 
@@ -21,19 +22,42 @@ declare module "fastify" {
 
 const log = createLogger("http");
 
-/** Fixed-window counter per key. One process; good enough until the server runs replicated. */
+/**
+ * Fixed-window counter per key (one minute). With a shared counter (Redis, cluster mode) every
+ * node counts the same requests. When the shared counter fails, the node counts alone: requests
+ * never wait for Redis, and the limit still holds per node.
+ */
 export class RateLimiter {
   private readonly hits = new Map<string, { window: number; n: number }>();
-  check(key: string, perMin: number): { ok: boolean; retryAfterS: number } {
+  private lastWarn = 0;
+
+  constructor(private readonly shared?: RateCounter) {}
+
+  async check(key: string, perMin: number): Promise<{ ok: boolean; retryAfterS: number }> {
+    let n: number;
+    if (this.shared) {
+      try {
+        n = await this.shared.hit(key, 60);
+      } catch (e) {
+        if (Date.now() - this.lastWarn > 60_000) {
+          this.lastWarn = Date.now();
+          log.warn("shared rate limit unavailable: counting on this node", { error: String((e as Error).message ?? e) });
+        }
+        n = this.local(key);
+      }
+    } else n = this.local(key);
+    return { ok: n <= perMin, retryAfterS: n <= perMin ? 0 : 60 - Math.floor((Date.now() / 1000) % 60) };
+  }
+
+  private local(key: string): number {
     const window = Math.floor(Date.now() / 60_000);
     const h = this.hits.get(key);
     if (!h || h.window !== window) {
       this.hits.set(key, { window, n: 1 });
       if (this.hits.size > 50_000) for (const [k, v] of this.hits) if (v.window !== window) this.hits.delete(k);
-      return { ok: true, retryAfterS: 0 };
+      return 1;
     }
-    h.n++;
-    return { ok: h.n <= perMin, retryAfterS: 60 - Math.floor((Date.now() / 1000) % 60) };
+    return ++h.n;
   }
 }
 
@@ -50,10 +74,12 @@ export interface HttpOptions {
   spa?: boolean;
   /** Bearer token of the Prometheus scraper: accepted only at GET /metrics. */
   metricsToken?: string;
+  /** Request counter shared by the nodes of a cluster (Redis); absent = per process. */
+  rateCounter?: RateCounter;
 }
 
 export function installHttp(app: FastifyInstance, auth: AuthService, o: HttpOptions): void {
-  const limiter = new RateLimiter();
+  const limiter = new RateLimiter(o.rateCounter);
   app.decorateRequest("auth", null);
 
   // Security headers on every response
@@ -90,7 +116,7 @@ export function installHttp(app: FastifyInstance, auth: AuthService, o: HttpOpti
     // 2. rate limit (logins per IP, the rest per principal or IP)
     const key = isLogin ? `login:${req.ip}` : req.auth ? `p:${req.auth.principal.id}` : `ip:${req.ip}`;
     const limit = isLogin ? o.loginRateLimitPerMin : (req.auth?.principal.ratePerMin ?? o.rateLimitPerMin);
-    const rl = limiter.check(key, limit);
+    const rl = await limiter.check(key, limit);
     if (!rl.ok) {
       reply.header("retry-after", String(rl.retryAfterS));
       throw new AuthError("locked", "Troppe richieste: attendi qualche secondo.", rl.retryAfterS * 1000);

@@ -226,4 +226,67 @@ describe("ModelDispatcher pools (M4)", () => {
     expect(await Promise.all([slow, queued])).toEqual(["small", "small"]);
     d.stop();
   });
+
+  describe("shared gate (cluster)", () => {
+    /** In-memory gate with a limit per key: stands for the Redis semaphore of a cluster. */
+    function memoryGate(limit: number) {
+      const held = new Map<string, number>();
+      const waiters: (() => void)[] = [];
+      let peak = 0;
+      const gate = {
+        get peak() {
+          return peak;
+        },
+        held: (k: string) => held.get(k) ?? 0,
+        async acquire(key: string, signal?: AbortSignal): Promise<() => void> {
+          while ((held.get(key) ?? 0) >= limit) {
+            await new Promise<void>((resolve, reject) => {
+              const w = () => resolve();
+              waiters.push(w);
+              signal?.addEventListener("abort", () => {
+                waiters.splice(waiters.indexOf(w), 1);
+                reject(signal.reason);
+              }, { once: true });
+            });
+          }
+          held.set(key, (held.get(key) ?? 0) + 1);
+          peak = Math.max(peak, held.get(key)!);
+          return () => {
+            held.set(key, held.get(key)! - 1);
+            waiters.splice(0).forEach((w) => w());
+          };
+        },
+      };
+      return gate;
+    }
+
+    it("two processes never send more requests to one server than the shared limit", async () => {
+      const gate = memoryGate(1);
+      const a = new ModelDispatcher({ expected: {}, gate });
+      const b = new ModelDispatcher({ expected: {}, gate });
+      // the same model server seen by two nodes, each with 2 local slots
+      await a.addEndpoint(new MockEndpoint({ kind: "chat", id: "llama", slots: 2, latencyMs: 20 }));
+      await b.addEndpoint(new MockEndpoint({ kind: "chat", id: "llama", slots: 2, latencyMs: 20 }));
+      const ask = (d: ModelDispatcher) => d.chat({ messages: [{ role: "user", content: "x" }] });
+      await Promise.all([ask(a), ask(a), ask(b), ask(b)]);
+      expect(gate.peak).toBe(1);
+      expect(gate.held("mock://llama")).toBe(0);
+      a.stop();
+      b.stop();
+    });
+
+    it("a cancelled job that waits for the gate is rejected and holds no slot", async () => {
+      const gate = memoryGate(1);
+      const d = new ModelDispatcher({ expected: {}, gate });
+      await d.addEndpoint(new MockEndpoint({ kind: "chat", id: "llama", slots: 2, latencyMs: 80 }));
+      const busy = d.chat({ messages: [{ role: "user", content: "x" }] });
+      const ac = new AbortController();
+      const waiting = d.chat({ messages: [{ role: "user", content: "y" }] }, { signal: ac.signal });
+      setTimeout(() => ac.abort(new Error("cancelled")), 20);
+      await expect(waiting).rejects.toThrow("cancelled");
+      await busy;
+      expect(gate.held("mock://llama")).toBe(0);
+      d.stop();
+    });
+  });
 });

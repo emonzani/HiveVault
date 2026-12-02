@@ -72,6 +72,18 @@ export interface DispatcherOptions {
    * request -> query p95 4.2 s during a backfill; 2 texts -> 0.64 s, same tokens/s.
    */
   backgroundItemsPerRequest?: number;
+  /**
+   * Limit shared with other processes (cluster mode): a request takes a slot of its model server
+   * (key = endpoint URL) before it is sent, and gives it back when it ends. The local queue,
+   * priorities and aging stay in this process. Absent: only the local slots count.
+   */
+  gate?: ConcurrencyGate;
+}
+
+/** Slots of a model server shared by many processes (e.g. a Redis semaphore). */
+export interface ConcurrencyGate {
+  /** Waits for a slot of `key`; the returned function frees it. Rejects only when `signal` aborts. */
+  acquire(key: string, signal?: AbortSignal): Promise<() => void>;
 }
 
 export interface CallOptions {
@@ -127,7 +139,7 @@ export class NoEndpointError extends Error {
 export class ModelDispatcher {
   private readonly slots = new Map<string, Slot>();
   private readonly queues: Record<ModelKind, Job[]> = { chat: [], embed: [], rerank: [], ocr: [] };
-  private readonly opts: Required<Omit<DispatcherOptions, "expected" | "reserveInteractive">> & Pick<DispatcherOptions, "expected">;
+  private readonly opts: Required<Omit<DispatcherOptions, "expected" | "reserveInteractive" | "gate">> & Pick<DispatcherOptions, "expected" | "gate">;
   private readonly reserve: Record<ModelKind, number>;
   private timer: NodeJS.Timeout | undefined;
   private seq = 0;
@@ -141,6 +153,7 @@ export class ModelDispatcher {
       offlineMode: opts.offlineMode ?? "mock",
       maxAttempts: opts.maxAttempts ?? 3,
       backgroundItemsPerRequest: opts.backgroundItemsPerRequest ?? 2,
+      gate: opts.gate,
     };
     this.reserve = { chat: 0, embed: 1, rerank: 1, ocr: 0, ...opts.reserveInteractive };
   }
@@ -460,8 +473,11 @@ export class ModelDispatcher {
     slot.inflight++;
     slot.requests++;
     job.attempts++;
-    const started = performance.now();
+    let release: (() => void) | undefined;
     try {
+      // the shared slot is held only while the request runs (not while the job waits in the queue)
+      if (this.opts.gate) release = await this.opts.gate.acquire(slot.ep.url, job.signal);
+      const started = performance.now();
       const result = await job.run(slot.ep, job.signal);
       this.verifyResultModel(slot, result);
       const ms = performance.now() - started;
@@ -498,6 +514,7 @@ export class ModelDispatcher {
         }
       }
     } finally {
+      release?.();
       slot.inflight--;
       this.pump(job.kind);
     }

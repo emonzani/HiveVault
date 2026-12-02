@@ -9,12 +9,16 @@
 //                                                     so it can go straight to a file (`> key`), never to a screen
 //   dream <vault...> | --all [--full]                 starts the dream cycle now (vault id or slug); --full also looks at old pages
 //   audit verify                                      checks the hash chain of the audit log; exit code 1 when it is broken
+//   blobs copy-to-s3                                  copies the original documents of DATA_DIR/blobs to the S3 store
+//                                                     of S3_* as they are (encrypted, same names); it can run again
 import "../../db/src/env.ts";
 import { generateKeyPairSync } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import QRCode from "qrcode";
+import { copyFsToS3, createS3Client, FsBlobStore, loadBlobConfig, loadMasterKey, S3BlobStore } from "@cb/blobs";
+import { EgressGuard } from "@cb/shared";
 import { SCOPES, signatureOrigin, signLogin, verifyAuditChain, type Scope } from "@cb/auth";
 import { startDream } from "@cb/hive";
 import { loadServerConfig } from "./config.ts";
@@ -35,7 +39,8 @@ function usage(): never {
   npm run cb -- login --user <username> --key <chiave-privata.pem> [--url ${cfg.publicUrl}]
   npm run cb -- api create <nome> --scopes ${SCOPES.join(",")} [--clearance 0-3] [--user <utente>]   (stampa solo la chiave; --user lega la chiave ai permessi di un utente)
   npm run cb -- dream <id-o-slug-vault...> | --all [--full]   (--full: anche le pagine non modificate)
-  npm run cb -- audit verify   (controlla la catena di hash del registro di audit)`);
+  npm run cb -- audit verify   (controlla la catena di hash del registro di audit)
+  npm run cb -- blobs copy-to-s3   (copia i documenti originali di DATA_DIR/blobs nello store S3 di S3_*)`);
   process.exit(2);
 }
 
@@ -50,6 +55,24 @@ async function ask(q: string): Promise<string> {
 
 const [cmd, sub] = args;
 try {
+  if (cmd === "blobs" && sub === "copy-to-s3") {
+    // S3_* is read even while BLOB_STORE=fs: the copy comes before the switch
+    const s3cfg = loadBlobConfig().s3;
+    if (!s3cfg.endpoint || !s3cfg.bucket || !s3cfg.accessKeyId || !s3cfg.secretAccessKey) {
+      console.error("Imposta S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY_ID e S3_SECRET_ACCESS_KEY.");
+      process.exit(2);
+    }
+    // the object store must be inside the company network (invariant 1)
+    const egress = new EgressGuard({ allow: [] });
+    egress.allowUrls([s3cfg.endpoint], { privateOnly: true });
+    egress.install();
+    const key = loadMasterKey(cfg.dataDir, { required: true });
+    const fs = new FsBlobStore(path.join(cfg.dataDir, "blobs"), key);
+    const s3 = new S3BlobStore(createS3Client(s3cfg), s3cfg.bucket, key, { prefix: s3cfg.prefix });
+    const r = await copyFsToS3(fs, s3, (n) => console.log(`... copiati ${n.copied}, già presenti ${n.present}`));
+    console.log(`Copia completata: ${r.copied} copiati, ${r.present} già presenti. Ora imposta BLOB_STORE=s3 e riavvia.`);
+    process.exit(0);
+  }
   if (cmd === "admin" && sub === "create") {
     const username = args[2];
     if (!username) usage();

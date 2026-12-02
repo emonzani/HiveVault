@@ -10,6 +10,7 @@ import type { SearchEngine, VaultStore } from "@cb/brain";
 import type { Sql } from "@cb/db";
 import type { ImportService, IngestService } from "@cb/ingest";
 import { readFileSync } from "node:fs";
+import type { RateCounter } from "@cb/cluster";
 import { installHttp } from "./http.ts";
 import { adminRoutes } from "./routes/admin.ts";
 import { authRoutes } from "./routes/auth.ts";
@@ -48,6 +49,8 @@ export interface AppDeps {
   secureCookies: boolean;
   rateLimitPerMin?: number;
   loginRateLimitPerMin?: number;
+  /** Request counter shared by the nodes of a cluster (Redis); absent = per process. */
+  rateCounter?: RateCounter;
   /** Addresses (IP or CIDR) of the reverse proxies in front of the server (TRUST_PROXY); empty = no proxy. */
   trustProxy?: string[];
   logger?: boolean;
@@ -75,6 +78,7 @@ export async function buildApp(d: AppDeps): Promise<FastifyInstance> {
     spa,
     rateLimitPerMin: d.rateLimitPerMin ?? 600,
     loginRateLimitPerMin: d.loginRateLimitPerMin ?? 20,
+    ...(d.rateCounter ? { rateCounter: d.rateCounter } : {}),
     secureCookies: d.secureCookies,
     hsts: !!d.https,
     ...(d.ops?.metricsToken ? { metricsToken: d.ops.metricsToken } : {}),

@@ -14,22 +14,20 @@
  * - Atomic writes: temporary file + rename; a crash never leaves a half blob at its address.
  * - Tampering or corruption: reading fails with an authentication error (GCM tag).
  */
-import { createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, randomBytes } from "node:crypto";
-import { createWriteStream, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { createDecipheriv, createHash, randomBytes } from "node:crypto";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdir, open, readdir, rename, rm, rmdir, type FileHandle } from "node:fs/promises";
 import path from "node:path";
-import { PassThrough, Readable, Transform } from "node:stream";
+import { PassThrough, Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createLogger, strEnv } from "@cb/shared";
+import { BlobKeys, encryptToFile, HEADER_LEN, keyedPath, MAGIC, SHA_RE, TAG_LEN, VAULT_RE } from "./keys.ts";
 
-const MAGIC = Buffer.from("CBB1");
-const IV_LEN = 12;
-const TAG_LEN = 16;
-const HEADER_LEN = MAGIC.length + IV_LEN;
+export { BlobKeys, decryptStream, keyedPath } from "./keys.ts";
+export * from "./s3.ts";
+
 const log = createLogger("blobs");
-const SHA_RE = /^[a-f0-9]{64}$/;
 const HEX2_RE = /^[a-f0-9]{2}$/;
-const VAULT_RE = /^[\w-]+$/;
 /** Older names of a vault are renamed only after the master key opens one of its first blobs. */
 const KEY_PROOFS = 3;
 
@@ -87,13 +85,15 @@ export interface NameMigration {
  * a key is generated once in `<dataDir>/.master-key`. Production must set the variable and
  * keep a copy outside the server: without it the raw store cannot be read.
  */
-export function loadMasterKey(dataDir = "data"): Buffer {
+export function loadMasterKey(dataDir = "data", o: { required?: boolean } = {}): Buffer {
   const fromEnv = strEnv("BRAIN_MASTER_KEY");
   if (fromEnv) {
     const key = Buffer.from(fromEnv, "base64");
     if (key.length !== 32) throw new Error("BRAIN_MASTER_KEY must be 32 bytes in base64");
     return key;
   }
+  // a cluster node: a key file in DATA_DIR would differ from node to node
+  if (o.required) throw new Error("BRAIN_MASTER_KEY is not set: every node of a cluster needs the same key");
   const file = path.join(dataDir, ".master-key");
   if (existsSync(file)) return Buffer.from(readFileSync(file, "utf8").trim(), "base64");
   const key = randomBytes(32);
@@ -103,50 +103,27 @@ export function loadMasterKey(dataDir = "data"): Buffer {
 }
 
 export class FsBlobStore implements BlobStore {
-  private readonly keys = new Map<string, Buffer>();
-  private readonly nameKeys = new Map<string, Buffer>();
+  private readonly keys: BlobKeys;
 
   constructor(
     private readonly root: string,
-    private readonly masterKey: Buffer,
+    masterKey: Buffer,
   ) {
-    if (masterKey.length !== 32) throw new Error("master key must be 32 bytes");
+    this.keys = new BlobKeys(masterKey);
   }
 
   private vaultKey(vaultId: string): Buffer {
-    let k = this.keys.get(vaultId);
-    if (!k) {
-      k = Buffer.from(hkdfSync("sha256", this.masterKey, Buffer.from("cb-blob-v1"), Buffer.from(vaultId), 32));
-      this.keys.set(vaultId, k);
-    }
-    return k;
-  }
-
-  /** Key of the file names of a vault: separate from the content key (another HKDF salt). */
-  private nameKey(vaultId: string): Buffer {
-    let k = this.nameKeys.get(vaultId);
-    if (!k) {
-      k = Buffer.from(hkdfSync("sha256", this.masterKey, Buffer.from("cb-blob-name-v1"), Buffer.from(vaultId), 32));
-      this.nameKeys.set(vaultId, k);
-    }
-    return k;
-  }
-
-  private check(vaultId: string, sha: string): void {
-    if (!SHA_RE.test(sha)) throw new Error(`invalid sha256: ${sha}`);
-    if (!VAULT_RE.test(vaultId)) throw new Error(`invalid vault id: ${vaultId}`);
+    return this.keys.vaultKey(vaultId);
   }
 
   /** File name of a blob: HMAC of its sha256 with the name key of the vault. */
   private keyedFile(vaultId: string, sha: string): string {
-    this.check(vaultId, sha);
-    const name = createHmac("sha256", this.nameKey(vaultId)).update(Buffer.from(sha, "hex")).digest("hex");
-    return path.join(this.root, vaultId, "k", name.slice(0, 2), name.slice(2, 4), name);
+    return path.join(this.root, ...keyedPath(vaultId, this.keys.name(vaultId, sha)).split("/"));
   }
 
   /** File name of a blob written by an older release. */
   private legacyFile(vaultId: string, sha: string): string {
-    this.check(vaultId, sha);
+    this.keys.check(vaultId, sha);
     return path.join(this.root, vaultId, sha.slice(0, 2), sha.slice(2, 4), sha);
   }
 
@@ -180,35 +157,7 @@ export class FsBlobStore implements BlobStore {
     const tmpDir = path.join(this.root, vaultId, ".tmp");
     await mkdir(tmpDir, { recursive: true });
     const tmp = path.join(tmpDir, `${process.pid}-${randomBytes(8).toString("hex")}`);
-    const iv = randomBytes(IV_LEN);
-    const cipher = createCipheriv("aes-256-gcm", this.vaultKey(vaultId), iv);
-    const hash = createHash("sha256");
-    let size = 0;
-    const tap = new Transform({
-      transform(chunk: Buffer, _enc, cb) {
-        hash.update(chunk);
-        size += chunk.length;
-        cb(null, chunk);
-      },
-    });
-    try {
-      // header | ciphertext | tag: the tag exists only after the cipher has flushed
-      await pipeline(
-        source,
-        tap,
-        cipher,
-        async function* (encrypted: AsyncIterable<Buffer>) {
-          yield Buffer.concat([MAGIC, iv]);
-          for await (const c of encrypted) yield c;
-          yield cipher.getAuthTag();
-        },
-        createWriteStream(tmp),
-      );
-    } catch (err) {
-      await rm(tmp, { force: true });
-      throw err;
-    }
-    const sha256 = hash.digest("hex");
+    const { sha256, size } = await encryptToFile(source, this.vaultKey(vaultId), tmp);
     if (this.find(vaultId, sha256)) {
       await rm(tmp, { force: true });
       return { sha256, size, created: false };
@@ -315,6 +264,34 @@ export class FsBlobStore implements BlobStore {
     }
     if (r.vaults || r.skipped || r.errors) log.info("blob name migration done", { ...r, errorCodes });
     return r;
+  }
+
+  /**
+   * Every blob under its keyed name, as `<vault>/k/<ab>/<cd>/<name>` and the file that holds it
+   * (the copy to S3 moves these bytes as they are). `legacy` counts the blobs still under an older
+   * name: `migrateNames` must rename them first.
+   */
+  async *keyedFiles(): AsyncGenerator<{ key: string; file: string }> {
+    for (const vaultId of await subdirs(this.root)) {
+      if (!VAULT_RE.test(vaultId)) continue;
+      const k = path.join(this.root, vaultId, "k");
+      for (const ab of await subdirs(k)) {
+        if (!HEX2_RE.test(ab)) continue;
+        for (const cd of await subdirs(path.join(k, ab))) {
+          if (!HEX2_RE.test(cd)) continue;
+          for (const e of await readdir(path.join(k, ab, cd), { withFileTypes: true })) {
+            if (e.isFile() && SHA_RE.test(e.name) && e.name.startsWith(ab + cd)) yield { key: keyedPath(vaultId, e.name), file: path.join(k, ab, cd, e.name) };
+          }
+        }
+      }
+    }
+  }
+
+  /** Number of blobs still under an older name (0 after `migrateNames`). */
+  async legacyCount(): Promise<number> {
+    let n = 0;
+    for (const vaultId of await subdirs(this.root)) if (VAULT_RE.test(vaultId)) for await (const _ of this.legacyBlobs(vaultId)) n++;
+    return n;
   }
 
   /** Blobs of a vault under their older name (the parent folders match the name). */

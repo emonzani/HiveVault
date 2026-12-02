@@ -1,6 +1,6 @@
 # Installation Guide
 
-This guide installs HiveVault on a company Linux server. It is written for the person installing the server, even without prior knowledge of the project. Read the entire guide before you start.
+This guide installs HiveVault on a company Linux server. It is written for the person installing the server, even without prior knowledge of the project. Read the entire guide before you start. For two or more nodes (virtual machines or containers), also read the [cluster guide](cluster.md).
 
 HiveVault is free open-source software under the MIT license, provided "as is", without warranty. The authors do not operate installations and receive no data. The installer and the company using the software are responsible for it. Read [DISCLAIMER.md](../../DISCLAIMER.md) before you install.
 

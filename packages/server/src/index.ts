@@ -15,6 +15,7 @@ const app = await buildApp({
   secureCookies: !!cfg.tls || cfg.publicUrl.startsWith("https://"),
   rateLimitPerMin: cfg.rateLimitPerMin,
   loginRateLimitPerMin: cfg.loginRateLimitPerMin,
+  ...(services.sharedRateCounter ? { rateCounter: services.sharedRateCounter } : {}),
   trustProxy: cfg.trustProxy,
   https: cfg.tls,
   uploadMaxBytes: cfg.uploadMaxBytes,
@@ -41,7 +42,7 @@ if ((await services.auth.principals.countAdmins()) === 0) {
 }
 // blob names of older releases become keyed names (one way). In the background after the
 // server listens: the health check of a deploy does not wait for a large store.
-services.blobs.migrateNames().catch((e: NodeJS.ErrnoException) => log.error("blob name migration stopped", { errorCode: e?.code ?? "unknown" }));
+services.fsBlobs?.migrateNames().catch((e: NodeJS.ErrnoException) => log.error("blob name migration stopped", { errorCode: e?.code ?? "unknown" }));
 
 let stopping = false;
 for (const sig of ["SIGINT", "SIGTERM"] as const) {

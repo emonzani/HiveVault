@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { AuthService } from "@cb/auth";
-import { FsBlobStore, loadMasterKey } from "@cb/blobs";
+import { createS3Client, FsBlobStore, loadBlobConfig, loadMasterKey, S3BlobStore, type BlobStore } from "@cb/blobs";
+import { checkClusterConfig, connectRedis, limitFor, loadClusterConfig, RedisRateCounter, RedisSemaphore, serverKey, type RateCounter, type Redis } from "@cb/cluster";
 import { EmbeddingIndexer, PageStore, SearchEngine, VaultStore } from "@cb/brain";
 import { createDb, migrate, type Sql } from "@cb/db";
 import { Curator, defineDreamScheduler, defineDreamTask, defineLinkTask, type DreamTask } from "@cb/hive";
@@ -31,8 +32,12 @@ export interface Services {
   egress: EgressGuard;
   curator: Curator;
   pages: PageStore;
-  /** The raw store (L0); the server renames the older blob names after it starts (`migrateNames`). */
-  blobs: FsBlobStore;
+  /** The raw store (L0): DATA_DIR/blobs, or S3 (BLOB_STORE=s3). The server renames the older names of the file store after it starts. */
+  blobs: BlobStore;
+  /** The file store when it is the raw store (null with S3). */
+  fsBlobs: FsBlobStore | null;
+  /** Request counter shared by the nodes (Redis); null without REDIS_URL. */
+  sharedRateCounter: RateCounter | null;
   dream: DreamTask;
   settings: Settings;
   metrics: MetricsService;
@@ -46,6 +51,11 @@ export interface Services {
  */
 export async function createServices(cfg: ServerConfig, o: { models?: boolean; workers?: boolean } = {}): Promise<Services> {
   const modelsCfg = loadModelsConfig();
+  // cluster mode (docs/guides/cluster.md): checked before any connection
+  const clusterCfg = loadClusterConfig();
+  const problems = checkClusterConfig(clusterCfg, { masterKeySet: !!process.env.BRAIN_MASTER_KEY?.trim(), localModels: modelsCfg.local.enabled });
+  if (problems.length) throw new Error(`Cluster configuration:\n- ${problems.join("\n- ")}`);
+  const blobCfg = loadBlobConfig();
   const sql = createDb({ max: 20, application: "cb-server" });
   // Ingestion and import workers: their task phases are idempotent, so their commits do not
   // wait for the WAL flush (3.7x faster ingestion in the phase 3 benchmark). Logins, sessions,
@@ -62,7 +72,11 @@ export async function createServices(cfg: ServerConfig, o: { models?: boolean; w
     },
   });
   egress.allowUrls([databaseUrl(), modelsCfg.chat.url, ...modelsCfg.chat.extractUrls, ...modelsCfg.embed.remoteUrls, ...modelsCfg.rerank.remoteUrls, ...modelsCfg.ocr.remoteUrls]);
+  // Redis and the object store are inside the company network: allowed only on private addresses
+  // (the documents never leave it, invariant 1)
+  egress.allowUrls([clusterCfg.redisUrl, ...(blobCfg.store === "s3" ? [blobCfg.s3.endpoint] : [])].filter(Boolean), { privateOnly: true });
   egress.install();
+  const redis: Redis | null = clusterCfg.redisUrl ? await connectRedis(clusterCfg.redisUrl) : null;
 
   await migrate(sql);
   const settings = new Settings(sql, {
@@ -75,8 +89,11 @@ export async function createServices(cfg: ServerConfig, o: { models?: boolean; w
     "models.overrides": {},
   });
   await settings.load();
-  const models = createModelsRuntime(o.models === false ? { ...modelsCfg, local: { ...modelsCfg.local, enabled: false } } : modelsCfg);
-  const masterKey = loadMasterKey(cfg.dataDir);
+  // with Redis, every request to a model server takes one of its slots, shared by all the nodes
+  const semaphore = redis ? new RedisSemaphore(redis, { limit: (url) => limitFor(clusterCfg, url) }) : null;
+  const gate = semaphore ? { acquire: (url: string, signal?: AbortSignal) => semaphore.acquire(serverKey(url), signal) } : undefined;
+  const models = createModelsRuntime(o.models === false ? { ...modelsCfg, local: { ...modelsCfg.local, enabled: false } } : modelsCfg, gate ? { gate } : {});
+  const masterKey = loadMasterKey(cfg.dataDir, { required: clusterCfg.enabled });
   auth = new AuthService(sql, {
     masterKey,
     webauthn: { rpId: cfg.rpId, rpName: "HiveVault", origins: [cfg.publicUrl, ...cfg.extraOrigins] },
@@ -89,7 +106,8 @@ export async function createServices(cfg: ServerConfig, o: { models?: boolean; w
   const vaults = new VaultStore(sql, dims);
   const search = new SearchEngine(sql, models.dispatcher, { dims, embedModel: modelsCfg.embed.modelId });
 
-  const blobs = new FsBlobStore(path.join(cfg.dataDir, "blobs"), masterKey);
+  const fsBlobs = blobCfg.store === "fs" ? new FsBlobStore(path.join(cfg.dataDir, "blobs"), masterKey) : null;
+  const blobs: BlobStore = fsBlobs ?? new S3BlobStore(createS3Client(blobCfg.s3), blobCfg.s3.bucket, masterKey, { prefix: blobCfg.s3.prefix });
   const store = new SourceStore(workerSql, blobs);
   const pool = new ParserPool({ threads: cfg.parserThreads });
   const compiler = new Compiler(workerSql, store, new PageStore(workerSql), search, models.dispatcher, { mode: cfg.compileMode });
@@ -179,6 +197,8 @@ export async function createServices(cfg: ServerConfig, o: { models?: boolean; w
     egress,
     pages,
     blobs,
+    fsBlobs,
+    sharedRateCounter: redis ? new RedisRateCounter(redis) : null,
     dream: dreamTask,
     curator: new Curator(workerSql, pages),
     settings,
@@ -190,6 +210,7 @@ export async function createServices(cfg: ServerConfig, o: { models?: boolean; w
       await pool.close();
       await auth!.stop();
       await models.stop();
+      redis?.disconnect();
       await workerSql.end({ timeout: 5 });
       await sql.end({ timeout: 5 });
       egress.uninstall();

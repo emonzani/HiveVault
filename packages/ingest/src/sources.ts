@@ -98,7 +98,11 @@ export class SourceStore {
     }
     // asking again to compile a known source is a request to compile it
     if (s.compile && !existing!.compile) await this.sql`update sources set compile = true where id = ${existing!.id}`;
-    return { source: { ...existing!, compile: existing!.compile || !!s.compile }, created: false };
+    // an upload of bytes that an import or a connector brought: the source is now the person's,
+    // and stays when that file goes from its folder (sourceInUse, dropReplaced)
+    const adopted = s.origin === "upload" && (existing!.origin === "import" || existing!.origin === "connector");
+    if (adopted) await this.sql`update sources set origin = 'upload' where id = ${existing!.id}`;
+    return { source: { ...existing!, compile: existing!.compile || !!s.compile, origin: adopted ? "upload" : existing!.origin }, created: false };
   }
 
   async get(id: string): Promise<Source | undefined> {

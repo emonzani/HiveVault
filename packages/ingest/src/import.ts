@@ -215,11 +215,6 @@ export interface ImportDeps {
 }
 
 /**
- * Deletes the sources of the files of a job that are no longer in its folder. A removal of more
- * than a fifth of the vault (`isMassChange`) needs `confirm`; confirmed, a checkpoint of the
- * vault is saved first. A source that other pages cite stays (the error of `remove`).
- */
-/**
  * True when a source must stay although one file that had it is gone: the same bytes are one
  * source, so another import file, a connector item or an upload (any other origin) may still
  * have it. Shared by the import and the connector removal.
@@ -232,6 +227,11 @@ export async function sourceInUse(sql: Sql, sourceId: string): Promise<boolean> 
   return !!r?.used;
 }
 
+/**
+ * Deletes the sources of the files of a job that are no longer in its folder. A removal of more
+ * than a fifth of the vault (`isMassChange`) needs `confirm`; confirmed, a checkpoint of the
+ * vault is saved first. A source that other pages cite stays (the error of `remove`).
+ */
 export async function removeMissing(
   sql: Sql,
   jobId: string,

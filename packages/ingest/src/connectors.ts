@@ -447,8 +447,11 @@ export function defineConnectorTask(d: ConnectorDeps): ConnectorTask {
           left--;
         }
         // the checkpoint moves past a message that failed: it is tried again here, a few per pass
+        // the rest of the key must be the UID: a subfolder named like the UIDVALIDITY shares the prefix
+        const prefix = `${folder}/${r.uidValidity}/`;
         const failed = await sql<{ key: string }[]>`
-          select key from connector_items where connector_id = ${c.id} and status = 'error' and starts_with(key, ${`${folder}/${r.uidValidity}/`})
+          select key from connector_items where connector_id = ${c.id} and status = 'error'
+            and starts_with(key, ${prefix}) and substr(key, length(${prefix}) + 1) ~ '^[0-9]+$'
           order by seen_at limit ${RETRY_PER_FOLDER}`;
         if (failed.length) {
           const again = await client.byUid(folder, failed.map((f) => Number(f.key.slice(f.key.lastIndexOf("/") + 1))));

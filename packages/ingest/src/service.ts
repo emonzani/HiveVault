@@ -200,6 +200,9 @@ export class IngestService {
       select o.id from sources o join sources n on n.id = o.meta->>'replacedBy'
       where o.vault_id = ${vaultId} and o.origin in ('link', 'import', 'connector') and o.parent_id is null
         and (n.level >= 3 or (not n.compile and n.level >= 1)) and not coalesce((o.meta->>'keep')::boolean, false)
+        -- the same bytes are one source: another imported file or connector item may still have it
+        and not exists (select 1 from import_files f where f.source_id = o.id and f.status <> 'gone')
+        and not exists (select 1 from connector_items i where i.source_id = o.id and i.status <> 'gone')
       order by o.created_at limit ${limit}`;
     let n = 0;
     for (const r of rows) {

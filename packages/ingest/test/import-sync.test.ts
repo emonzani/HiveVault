@@ -10,7 +10,7 @@ import { setupTestDb } from "@cb/db/testing";
 import { parseFile } from "@cb/parsers";
 import { ulid } from "@cb/shared";
 import { TaskEngine } from "@cb/tasks";
-import { Compiler, defineImportTask, defineIngestTask, ImportError, ImportService, SourceStore, sourceInUse } from "../src/index.ts";
+import { Compiler, defineImportTask, defineIngestTask, ImportError, ImportService, IngestService, SourceStore, sourceInUse } from "../src/index.ts";
 
 const sql: Sql | undefined = await setupTestDb();
 const run = ulid().slice(-6).toLowerCase();
@@ -137,5 +137,26 @@ describe("shared sources", () => {
     expect(await sourceInUse(sql!, imp.id)).toBe(true);
     await sql!`update connector_items set status = 'gone' where connector_id = ${con!.id}`;
     expect(await sourceInUse(sql!, imp.id)).toBe(false);
+    // a person uploads the same bytes: the source is now theirs
+    const again = await store!.create(Buffer.from(`importato ${run}`), { vaultId: v.id, name: "b.txt", origin: "upload" }, "system");
+    expect(again).toMatchObject({ created: false, source: { id: imp.id, origin: "upload" } });
+    expect(await sourceInUse(sql!, imp.id)).toBe(true);
+  });
+
+  db()("a replaced version stays while another file still has it", async () => {
+    const v = await new VaultStore(sql!, 16).create({ kind: "space", slug: `replaced-${run}`, name: "replaced" });
+    const old = (await store!.create(Buffer.from(`vecchio ${run}`), { vaultId: v.id, name: "c.txt", origin: "import" }, "system")).source!;
+    const next = (await store!.create(Buffer.from(`nuovo ${run}`), { vaultId: v.id, name: "c.txt", origin: "import" }, "system")).source!;
+    await sql!`update sources set level = 1 where id = ${next.id}`;
+    await sql!`update sources set meta = meta || ${sql!.json({ replacedBy: next.id } as never)} where id = ${old.id}`;
+    const [con] = await sql!<{ id: string }[]>`
+      insert into connectors (id, vault_id, kind, name, url, username, secret_enc) values (${`con_r${run}`}, ${v.id}, 'webdav', 'nas', 'https://nas.example.test/y', 'u', ${Buffer.from([0])})
+      returning id`;
+    await sql!`insert into connector_items (connector_id, key, source_id, status) values (${con!.id}, 'c.txt', ${old.id}, 'stored')`;
+    const svc = new IngestService(sql!, store!, engine!, ingestTask!, undefined, { compileUploads: false });
+    expect(await svc.dropReplaced(v.id)).toBe(0);
+    await sql!`update connector_items set status = 'gone' where connector_id = ${con!.id}`;
+    expect(await svc.dropReplaced(v.id)).toBe(1);
+    expect(await store!.get(old.id)).toBeUndefined();
   });
 });

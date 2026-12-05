@@ -58,4 +58,30 @@ describe("pst parser", () => {
     expect(eml.meta.messageId).toBe("<1@alpi.example>");
     expect(warnings).toEqual([]);
   });
+
+  it("keeps attached messages to three levels: a deep chain does not grow without end", async () => {
+    const { messageToEml } = await import("../src/formats/pst.ts");
+    const msg = (inner: unknown, n: number): unknown => ({
+      numberOfRecipients: 0,
+      getRecipient: () => null,
+      clientSubmitTime: null,
+      messageDeliveryTime: null,
+      senderName: "A",
+      senderEmailAddress: "a@example.it",
+      displayTo: "",
+      subject: `Livello ${n}`,
+      internetMessageId: "",
+      inReplyToId: "",
+      body: "x".repeat(10_000),
+      bodyHTML: "",
+      numberOfAttachments: inner ? 1 : 0,
+      getAttachment: () => ({ embeddedPSTMessage: inner, longFilename: `livello-${n + 1}`, filename: "", displayName: "" }),
+    });
+    let chain: unknown = null;
+    for (let n = 20; n >= 0; n--) chain = msg(chain, n);
+    const warnings: string[] = [];
+    const eml = messageToEml(chain as Parameters<typeof messageToEml>[0], warnings);
+    expect(warnings).toEqual(["skipped_nested:livello-4"]);
+    expect(eml.length).toBeLessThan(200_000);
+  });
 });

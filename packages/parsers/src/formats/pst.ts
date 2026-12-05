@@ -6,14 +6,18 @@
  * - The child name keeps the folder ("Posta in arrivo/Clienti/messaggio-00012.eml").
  * - Items that are not mail (appointments, contacts, tasks) are counted, not imported.
  * - Limits as for ZIP archives: at most `MAX_MESSAGES` messages and `MAX_TOTAL` bytes.
+ * - A message attached to a message is kept to `MAX_NESTING` levels: every level is encoded again
+ *   in base64 (a third larger), so a deep chain would grow geometrically.
  */
 import { randomBytes } from "node:crypto";
 import { PSTFile, type PSTAttachment, type PSTFolder, type PSTMessage } from "pst-extractor";
 import type { Attachment, Parser } from "../types.ts";
 
 const MAX_MESSAGES = 200_000;
-const MAX_TOTAL = 4 * 1024 ** 3;
+// the same total as ZIP archives (archive.ts): the messages stay in memory until stored
+const MAX_TOTAL = 2 * 1024 ** 3;
 const MAX_ATTACHMENT = 200 * 1024 ** 2;
+const MAX_NESTING = 3;
 
 /** RFC 2047 encoded word for header text that is not plain ASCII. */
 const encodeWord = (s: string) => (/^[\x20-\x7e]*$/.test(s) ? s : `=?utf-8?B?${Buffer.from(s, "utf8").toString("base64")}?=`);
@@ -39,7 +43,7 @@ function attachmentData(a: PSTAttachment): Buffer | null {
 }
 
 /** One message as an RFC 822 document: headers, the body (text or HTML) and the attachments. */
-export function messageToEml(m: PSTMessage, warnings: string[]): Buffer {
+export function messageToEml(m: PSTMessage, warnings: string[], depth = 0): Buffer {
   const recipients: { to: string[]; cc: string[] } = { to: [], cc: [] };
   for (let i = 0; i < m.numberOfRecipients; i++) {
     const r = m.getRecipient(i);
@@ -76,7 +80,11 @@ export function messageToEml(m: PSTMessage, warnings: string[]): Buffer {
     }
     const inner = a.embeddedPSTMessage;
     const name = oneLine(a.longFilename || a.filename || a.displayName) || `allegato-${i + 1}`;
-    const data = inner ? messageToEml(inner, warnings) : attachmentData(a);
+    if (inner && depth >= MAX_NESTING) {
+      warnings.push(`skipped_nested:${name}`);
+      continue;
+    }
+    const data = inner ? messageToEml(inner, warnings, depth + 1) : attachmentData(a);
     if (!data) {
       warnings.push(`skipped_large:${name}`);
       continue;

@@ -219,6 +219,19 @@ export interface ImportDeps {
  * than a fifth of the vault (`isMassChange`) needs `confirm`; confirmed, a checkpoint of the
  * vault is saved first. A source that other pages cite stays (the error of `remove`).
  */
+/**
+ * True when a source must stay although one file that had it is gone: the same bytes are one
+ * source, so another import file, a connector item or an upload (any other origin) may still
+ * have it. Shared by the import and the connector removal.
+ */
+export async function sourceInUse(sql: Sql, sourceId: string): Promise<boolean> {
+  const [r] = await sql<{ used: boolean }[]>`
+    select exists(select 1 from import_files where source_id = ${sourceId} and status <> 'gone')
+        or exists(select 1 from connector_items where source_id = ${sourceId} and status <> 'gone')
+        or exists(select 1 from sources where id = ${sourceId} and origin not in ('import', 'connector')) as used`;
+  return !!r?.used;
+}
+
 export async function removeMissing(
   sql: Sql,
   jobId: string,
@@ -238,18 +251,20 @@ export async function removeMissing(
   let removed = 0;
   let kept = 0;
   for (const g of gone) {
-    // another job, or an upload, may share the source (same bytes): it stays while another file has it
-    const [other] = await sql`select 1 from import_files where source_id = ${g.source_id} and status <> 'gone' limit 1`;
+    // another job, a connector or an upload may share the source (same bytes): it stays, this file lets go of it
+    const shared = await sourceInUse(sql, g.source_id);
     try {
-      if (!other) await remove(g.source_id);
-      removed++;
+      if (!shared) {
+        await remove(g.source_id);
+        removed++;
+      }
     } catch (e) {
       kept++;
       log.info("gone file kept", { job: jobId, path: g.rel_path, reason: String((e as Error).message ?? e) });
       await sql`update import_files set reason = ${`kept: ${String((e as Error).message ?? e)}`.slice(0, 300)} where job_id = ${jobId} and rel_path = ${g.rel_path}`;
       continue;
     }
-    await sql`update import_files set source_id = null, reason = 'removed' where job_id = ${jobId} and rel_path = ${g.rel_path}`;
+    await sql`update import_files set source_id = null, reason = ${shared ? "shared" : "removed"} where job_id = ${jobId} and rel_path = ${g.rel_path}`;
   }
   return { removed, kept, held: 0 };
 }

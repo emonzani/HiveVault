@@ -22,6 +22,12 @@ const secrets = new SecretBox(randomBytes(32), "connectors");
 
 // --- a fake mailbox: folders of messages with UIDs, and a UIDVALIDITY that can change -------------
 const mailbox = new Map<string, { uidValidity: string; messages: { uid: number; raw: string }[] }>();
+/** UIDs whose download fails once (a dropped connection), then works. */
+const failOnce = new Set<number>();
+const download = (m: { uid: number; raw: string }) => async () => {
+  if (failOnce.delete(m.uid)) throw new Error("connection reset");
+  return Buffer.from(m.raw);
+};
 const eml = (n: number, subject: string) =>
   `From: Anna Verdi <anna@cliente.example>\r\nTo: noi@azienda.example\r\nSubject: ${subject}\r\nDate: Mon, 2 Jun 2025 10:0${n % 10}:00 +0000\r\nMessage-ID: <${n}.${run}@cliente.example>\r\n\r\nMessaggio ${n} della prova ${run}: ${subject}.\r\n`;
 let lastLogin = "";
@@ -35,8 +41,12 @@ const fakeMail = async (url: string, user: string, pass: string): Promise<MailCl
     return {
       uidValidity: box.uidValidity,
       more: found.length > limit,
-      messages: found.slice(0, limit).map((m): MailMessage => ({ uid: m.uid, size: m.raw.length, source: async () => Buffer.from(m.raw) })),
+      messages: found.slice(0, limit).map((m): MailMessage => ({ uid: m.uid, size: m.raw.length, source: download(m) })),
     };
+  },
+  async byUid(folder, uids) {
+    const box = mailbox.get(folder) ?? { uidValidity: "1", messages: [] };
+    return { uidValidity: box.uidValidity, messages: box.messages.filter((m) => uids.includes(m.uid)).map((m): MailMessage => ({ uid: m.uid, size: m.raw.length, source: download(m) })) };
   },
   async close() {},
 });
@@ -176,12 +186,23 @@ describe("IMAP connector", () => {
     s = await waitIdle(c.id, t);
     expect(s.stats.stored).toBe(6);
 
+    // a download that fails: the checkpoint moves on, and the failed message is tried again
+    // after the folder (here at once, in the same pass), not left behind
+    mailbox.get("INBOX")!.messages.push({ uid: 60, raw: eml(7, "Ordine 7") }, { uid: 70, raw: eml(8, "Ordine 8") });
+    failOnce.add(60);
+    t = Date.now();
+    await service!.runNow(c.id);
+    s = await waitIdle(c.id, t);
+    expect(s.stats).toMatchObject({ stored: 8, errors: 1 });
+    const [item] = await sql!<{ status: string }[]>`select status from connector_items where connector_id = ${c.id} and key = 'INBOX/7/60'`;
+    expect(item!.status).toBe("stored");
+
     // a new UIDVALIDITY: the folder is read again, the same messages are duplicates
     mailbox.set("Clienti", { uidValidity: "4", messages: [{ uid: 1, raw: eml(5, "Rinnovo") }] });
     t = Date.now();
     await service!.runNow(c.id);
     s = await waitIdle(c.id, t);
-    expect(s.stats).toMatchObject({ stored: 6, duplicates: 1 });
+    expect(s.stats).toMatchObject({ stored: 8, duplicates: 1 });
 
     // emails become at least "riservato" when the ingestion runs (the email rule of the pipeline)
     for (let i = 0; i < 200; i++) {

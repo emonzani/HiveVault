@@ -10,7 +10,7 @@ import { setupTestDb } from "@cb/db/testing";
 import { parseFile } from "@cb/parsers";
 import { ulid } from "@cb/shared";
 import { TaskEngine } from "@cb/tasks";
-import { Compiler, defineImportTask, defineIngestTask, ImportError, ImportService, SourceStore } from "../src/index.ts";
+import { Compiler, defineImportTask, defineIngestTask, ImportError, ImportService, SourceStore, sourceInUse } from "../src/index.ts";
 
 const sql: Sql | undefined = await setupTestDb();
 const run = ulid().slice(-6).toLowerCase();
@@ -119,5 +119,23 @@ describe("import sync", () => {
     // a syncing job between two scans can be cancelled
     await imports!.setStatus(job.id, "cancelled");
     expect((await imports!.get(job.id))!.status).toBe("cancelled");
+  });
+});
+
+describe("shared sources", () => {
+  db()("a gone file lets go of a source that another file, a connector item or an upload still has", async () => {
+    const v = await new VaultStore(sql!, 16).create({ kind: "space", slug: `shared-${run}`, name: "shared" });
+    const up = (await store!.create(Buffer.from(`caricato ${run}`), { vaultId: v.id, name: "a.txt", origin: "upload" }, "system")).source!;
+    const imp = (await store!.create(Buffer.from(`importato ${run}`), { vaultId: v.id, name: "b.txt", origin: "import" }, "system")).source!;
+    expect(await sourceInUse(sql!, up.id)).toBe(true); // an upload: never removed by a sync
+    expect(await sourceInUse(sql!, imp.id)).toBe(false);
+    // the same bytes also come from a connector that still has them
+    const [con] = await sql!<{ id: string }[]>`
+      insert into connectors (id, vault_id, kind, name, url, username, secret_enc) values (${`con_s${run}`}, ${v.id}, 'webdav', 'nas', 'https://nas.example.test/x', 'u', ${Buffer.from([0])})
+      returning id`;
+    await sql!`insert into connector_items (connector_id, key, source_id, status) values (${con!.id}, 'b.txt', ${imp.id}, 'stored')`;
+    expect(await sourceInUse(sql!, imp.id)).toBe(true);
+    await sql!`update connector_items set status = 'gone' where connector_id = ${con!.id}`;
+    expect(await sourceInUse(sql!, imp.id)).toBe(false);
   });
 });

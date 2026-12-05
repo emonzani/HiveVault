@@ -25,6 +25,7 @@ import { createLogger, newId } from "@cb/shared";
 import { defineTask, submitTask, type TaskDefinition, type TaskEngine } from "@cb/tasks";
 import type { IngestTask } from "./pipeline.ts";
 import type { SourceStore } from "./sources.ts";
+import { sourceInUse } from "./import.ts";
 
 const log = createLogger("ingest.connectors");
 
@@ -90,6 +91,8 @@ export interface MailClient {
   connect(): Promise<void>;
   /** Opens `folder` read-only; messages with a UID above `afterUid`, at most `limit`, by UID. */
   messages(folder: string, afterUid: number, limit: number): Promise<{ uidValidity: string; messages: MailMessage[]; more: boolean }>;
+  /** Opens `folder` read-only; the messages with these UIDs that still exist (retry of failed ones). */
+  byUid(folder: string, uids: number[]): Promise<{ uidValidity: string; messages: MailMessage[] }>;
   close(): Promise<void>;
 }
 
@@ -109,30 +112,33 @@ export async function imapClient(url: string, username: string, password: string
     socketTimeout: 120_000,
     ...(o.tls ? { tls: o.tls } : {}),
   });
+  /** Sizes of the given UIDs, by UID, each with its download. */
+  const take = async (uids: number[]): Promise<MailMessage[]> => {
+    const found: { uid: number; size: number }[] = [];
+    if (uids.length) for await (const m of client.fetch(uids.join(","), { uid: true, size: true }, { uid: true })) found.push({ uid: m.uid, size: m.size ?? 0 });
+    return found
+      .sort((a, b) => a.uid - b.uid)
+      .map((m) => ({
+        ...m,
+        async source() {
+          const r = await client.fetchOne(String(m.uid), { source: true }, { uid: true });
+          if (!r || !r.source) throw new Error(`message ${m.uid} not found`);
+          return r.source;
+        },
+      }));
+  };
   return {
     connect: () => client.connect(),
     async messages(folder, afterUid, limit) {
       const box = await client.mailboxOpen(folder, { readOnly: true });
-      const found: { uid: number; size: number }[] = [];
-      if (box.exists > 0) {
-        // "n:*" also returns the last message when its UID is below n: filtered below
-        for await (const m of client.fetch(`${afterUid + 1}:*`, { uid: true, size: true }, { uid: true })) {
-          if (m.uid > afterUid) found.push({ uid: m.uid, size: m.size ?? 0 });
-        }
-      }
-      found.sort((a, b) => a.uid - b.uid);
-      return {
-        uidValidity: String(box.uidValidity),
-        more: found.length > limit,
-        messages: found.slice(0, limit).map((m) => ({
-          ...m,
-          async source() {
-            const r = await client.fetchOne(String(m.uid), { source: true }, { uid: true });
-            if (!r || !r.source) throw new Error(`message ${m.uid} not found`);
-            return r.source;
-          },
-        })),
-      };
+      // UIDs only (numbers), then the sizes of one batch: a large mailbox is not listed again
+      // in full at every batch. "n:*" also returns the last UID when it is below n: filtered.
+      const uids = box.exists > 0 ? ((await client.search({ uid: `${afterUid + 1}:*` }, { uid: true })) || []).filter((u) => u > afterUid).sort((a, b) => a - b) : [];
+      return { uidValidity: String(box.uidValidity), more: uids.length > limit, messages: await take(uids.slice(0, limit)) };
+    },
+    async byUid(folder, uids) {
+      const box = await client.mailboxOpen(folder, { readOnly: true });
+      return { uidValidity: String(box.uidValidity), messages: box.exists > 0 ? await take(uids) : [] };
     },
     async close() {
       await client.logout().catch(() => client.close());
@@ -397,11 +403,14 @@ export function defineConnectorTask(d: ConnectorDeps): ConnectorTask {
       on conflict (connector_id, key) do update set version = excluded.version, status = excluded.status, reason = excluded.reason, seen_at = now()`;
   }
 
+  /** Failed messages of a folder tried again per pass. */
+  const RETRY_PER_FOLDER = 10;
+
   async function imapPass(c: Connector, password: string, signal: AbortSignal): Promise<Pass> {
     const p: Pass = { stored: 0, duplicates: 0, skipped: 0, errors: 0, replaced: 0, more: false };
     const client = await (d.mail ?? imapClient)(c.url, c.username, password);
-    await client.connect();
     try {
+      await client.connect();
       const [{ state }] = (await sql`select state from connectors where id = ${c.id}`) as unknown as [{ state: Record<string, { uidValidity: string; lastUid: number }> }];
       let left = batch;
       for (const folder of c.folders.length ? c.folders : ["INBOX"]) {
@@ -415,24 +424,40 @@ export function defineConnectorTask(d: ConnectorDeps): ConnectorTask {
         // a new UIDVALIDITY: the old UIDs mean nothing, the folder is read again
         if (cur && cur.uidValidity !== r.uidValidity && cur.lastUid > 0) r = await client.messages(folder, 0, left);
         let last = cur && cur.uidValidity === r.uidValidity ? cur.lastUid : 0;
-        for (const m of r.messages) {
+        const read = async (m: MailMessage, uidValidity: string) => {
           signal.throwIfAborted();
-          const key = `${folder}/${r.uidValidity}/${m.uid}`;
+          const key = `${folder}/${uidValidity}/${m.uid}`;
           if (m.size > c.maxFileBytes) {
             await failItem(c, key, null, "skipped", "too_large");
             p.skipped++;
-          } else {
-            try {
-              const what = await storeItem(c, { key, version: null, name: `${folder.replace(/[\\/]+/g, "_")}-${m.uid}.eml`, path: `${c.url.replace(/\/+$/, "")}/${folder}/${m.uid}`, prev: null }, await m.source());
-              if (what === "stored") p.stored++;
-              else p.duplicates++;
-            } catch (e) {
-              await failItem(c, key, null, "error", String((e as Error).message ?? e));
-              p.errors++;
-            }
+            return;
           }
+          try {
+            const what = await storeItem(c, { key, version: null, name: `${folder.replace(/[\\/]+/g, "_")}-${m.uid}.eml`, path: `${c.url.replace(/\/+$/, "")}/${folder}/${m.uid}`, prev: null }, await m.source());
+            if (what === "stored") p.stored++;
+            else p.duplicates++;
+          } catch (e) {
+            await failItem(c, key, null, "error", String((e as Error).message ?? e));
+            p.errors++;
+          }
+        };
+        for (const m of r.messages) {
+          await read(m, r.uidValidity);
           last = Math.max(last, m.uid);
           left--;
+        }
+        // the checkpoint moves past a message that failed: it is tried again here, a few per pass
+        const failed = await sql<{ key: string }[]>`
+          select key from connector_items where connector_id = ${c.id} and status = 'error' and starts_with(key, ${`${folder}/${r.uidValidity}/`})
+          order by seen_at limit ${RETRY_PER_FOLDER}`;
+        if (failed.length) {
+          const again = await client.byUid(folder, failed.map((f) => Number(f.key.slice(f.key.lastIndexOf("/") + 1))));
+          if (again.uidValidity === r.uidValidity) {
+            for (const m of again.messages) await read(m, again.uidValidity);
+            // deleted from the server since: nothing to read any more
+            const still = new Set(again.messages.map((m) => `${folder}/${again.uidValidity}/${m.uid}`));
+            for (const f of failed) if (!still.has(f.key)) await failItem(c, f.key, null, "skipped", "missing");
+          }
         }
         // checkpoint of the folder: the next pass starts after the last message read
         await sql`update connectors set state = state || ${sql.json({ [folder]: { uidValidity: r.uidValidity, lastUid: last } } as never)} where id = ${c.id}`;
@@ -577,11 +602,14 @@ export async function removeMissingItems(sql: Sql, connectorId: string, remove: 
   let removed = 0;
   let kept = 0;
   for (const g of gone) {
-    const [other] = await sql`select 1 from connector_items where source_id = ${g.source_id} and status <> 'gone' limit 1`;
+    // the same bytes from another connector, an import or an upload are the same source: it stays
+    const shared = await sourceInUse(sql, g.source_id);
     try {
-      if (!other) await remove(g.source_id);
-      removed++;
-      await sql`update connector_items set source_id = null, reason = 'removed' where connector_id = ${connectorId} and key = ${g.key}`;
+      if (!shared) {
+        await remove(g.source_id);
+        removed++;
+      }
+      await sql`update connector_items set source_id = null, reason = ${shared ? "shared" : "removed"} where connector_id = ${connectorId} and key = ${g.key}`;
     } catch (e) {
       kept++;
       await sql`update connector_items set reason = ${`kept: ${String((e as Error).message ?? e)}`.slice(0, 300)} where connector_id = ${connectorId} and key = ${g.key}`;

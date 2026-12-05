@@ -20,9 +20,10 @@ const app = await buildApp({
   https: cfg.tls,
   uploadMaxBytes: cfg.uploadMaxBytes,
   imports: services.imports,
+  connectors: services.connectors,
   webDir: cfg.webDir || null,
   mcp: { pages: services.pages, dispatcher: services.models.dispatcher },
-  hive: { curator: services.curator, pages: services.pages, engine: services.engine, dream: services.dream, dreamWindow: cfg.dream.window },
+  hive: { curator: services.curator, pages: services.pages, engine: services.engine, dream: services.dream, dreamWindow: cfg.dream.window, reembed: services.reembed, embedModel: services.embedModel },
   ops: {
     metrics: services.metrics,
     engine: services.engine,

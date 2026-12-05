@@ -13,6 +13,8 @@
  * 4. No canary may come back, by search or by id.
  *
  * Usage: npx tsx bench/phase6/eval.ts [--corpus data/corpus/dev] [--ask 30] [--keep]
+ *        [--min-recall5 0.95] [--min-hit1 0.75] [--min-correct 0.85]
+ * With a --min-* option the eval is a release gate: it exits with code 1 when a value is lower.
  * Needs the local embedding and reranker models (LOCAL_MODELS_ENABLED) and, for --ask, the
  * chat model. Stop the development server first: the eval starts its own model processes.
  */
@@ -33,6 +35,7 @@ const opt = (k: string, d: string) => {
 const CORPUS = opt("corpus", "data/corpus/dev");
 const ASK = Number(opt("ask", "30"));
 const KEEP = args.includes("--keep");
+const MIN = { recall5: Number(opt("min-recall5", "0")), hit1: Number(opt("min-hit1", "0")), correct: Number(opt("min-correct", "0")) };
 
 interface Question {
   id: string;
@@ -322,4 +325,10 @@ log("rapporto: docs/spikes/phase6-eval.md");
 
 if (!KEEP) await s.vaults.delete(vault.id);
 await s.stop();
-process.exit(0);
+const below = [
+  recall5 < MIN.recall5 ? `recall@5 ${recall5.toFixed(3)} < ${MIN.recall5}` : "",
+  hit1 < MIN.hit1 ? `hit@1 ${hit1.toFixed(3)} < ${MIN.hit1}` : "",
+  askN && askCorrect < MIN.correct ? `risposte corrette ${askCorrect.toFixed(3)} < ${MIN.correct}` : "",
+].filter(Boolean);
+if (below.length) log(`SOGLIA NON RAGGIUNTA: ${below.join("; ")}`);
+process.exit(below.length ? 1 : 0);

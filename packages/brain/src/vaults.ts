@@ -70,6 +70,21 @@ export class VaultStore {
     await tx.unsafe(`create index ${partition}_vec_idx on ${partition} using hnsw (${expr}) with (m = 16, ef_construction = 64)`);
   }
 
+  /** Dimensions of the vector index of a vault, or null when it has none. */
+  async vectorIndexDims(id: string): Promise<number | null> {
+    const v = await this.get(id);
+    if (!v) return null;
+    const [ix] = await this.sql<{ def: string }[]>`select indexdef as def from pg_indexes where indexname = ${`${v.chunksPartition}_vec_idx`}`;
+    const m = ix ? /halfvec\((\d+)\)/.exec(ix.def) : null;
+    return m ? Number(m[1]) : null;
+  }
+
+  /** Drops the vector index of a vault (before vectors of other dimensions are written). */
+  async dropVectorIndex(id: string): Promise<void> {
+    const v = await this.get(id);
+    if (v) await this.sql.unsafe(`drop index if exists ${v.chunksPartition}_vec_idx`);
+  }
+
   /** Switches the vector index of a vault (e.g. a space became large). Rebuilds the index. */
   async setVectorIndex(id: string, kind: VectorIndexKind): Promise<void> {
     const v = await this.get(id);

@@ -1,4 +1,4 @@
-/** Bulk imports (admin): create, list, progress, pause, resume, cancel, rescan. */
+/** Bulk imports (admin): create, list, progress, pause, resume, cancel, rescan, removal of files gone from the folder. */
 import type { FastifyInstance } from "fastify";
 import { AuthError, type AuthService } from "@cb/auth";
 import { ImportError, type ImportService } from "@cb/ingest";
@@ -16,7 +16,7 @@ export function importRoutes(app: FastifyInstance, auth: AuthService, imports: I
     }
   };
 
-  app.post<{ Body: { vaultId: string; root: string; include?: string[]; exclude?: string[]; classification?: number; maxFileMb?: number; filesPerSec?: number | null; windowHours?: string | null; compile?: boolean } }>(
+  app.post<{ Body: { vaultId: string; root: string; include?: string[]; exclude?: string[]; classification?: number; maxFileMb?: number; filesPerSec?: number | null; windowHours?: string | null; compile?: boolean; syncMinutes?: number | null; removeMissing?: boolean } }>(
     "/api/admin/imports",
     {
       schema: {
@@ -33,6 +33,8 @@ export function importRoutes(app: FastifyInstance, auth: AuthService, imports: I
             filesPerSec: { anyOf: [{ type: "number", minimum: 0.1, maximum: 10_000 }, { type: "null" }] },
             windowHours: { anyOf: [str(11), { type: "null" }] },
             compile: { type: "boolean" },
+            syncMinutes: { anyOf: [{ type: "integer", minimum: 15, maximum: 10_080 }, { type: "null" }] },
+            removeMissing: { type: "boolean" },
           },
           additionalProperties: false,
         },
@@ -52,7 +54,7 @@ export function importRoutes(app: FastifyInstance, auth: AuthService, imports: I
     return imports.list(req.query.vaultId);
   });
 
-  app.patch<{ Params: { id: string }; Body: { include?: string[]; exclude?: string[]; classification?: number; maxFileMb?: number; filesPerSec?: number | null; windowHours?: string | null; compile?: boolean } }>(
+  app.patch<{ Params: { id: string }; Body: { include?: string[]; exclude?: string[]; classification?: number; maxFileMb?: number; filesPerSec?: number | null; windowHours?: string | null; compile?: boolean; syncMinutes?: number | null; removeMissing?: boolean } }>(
     "/api/admin/imports/:id",
     {
       schema: {
@@ -67,6 +69,8 @@ export function importRoutes(app: FastifyInstance, auth: AuthService, imports: I
             filesPerSec: { anyOf: [{ type: "number", minimum: 0.1, maximum: 10_000 }, { type: "null" }] },
             windowHours: { anyOf: [str(11), { type: "null" }] },
             compile: { type: "boolean" },
+            syncMinutes: { anyOf: [{ type: "integer", minimum: 15, maximum: 10_080 }, { type: "null" }] },
+            removeMissing: { type: "boolean" },
           },
           additionalProperties: false,
         },
@@ -96,6 +100,18 @@ export function importRoutes(app: FastifyInstance, auth: AuthService, imports: I
       return { ok: true };
     });
   }
+
+  /** Deletes the sources of files no longer in the folder. Body `{ confirm: true }` for a mass change (a checkpoint is saved first). */
+  app.post<{ Params: { id: string }; Body: { confirm?: boolean } | undefined }>(
+    "/api/admin/imports/:id/remove-missing",
+    { schema: { body: { anyOf: [{ type: "object", properties: { confirm: { type: "boolean" } }, additionalProperties: false }, { type: "null" }] } } },
+    async (req) => {
+      const a = requireAction(req, "admin.vaults");
+      const r = await wrap(() => imports.removeMissing(req.params.id, { confirm: req.body?.confirm === true, by: a.principal.id }));
+      await auth.audit.writeNow({ principalId: a.principal.id, action: "admin.import.remove_missing", resource: req.params.id, ...meta(req), data: { ...r, confirm: req.body?.confirm === true } });
+      return r;
+    },
+  );
 
   app.post<{ Params: { id: string } }>("/api/admin/imports/:id/rescan", async (req) => {
     const a = requireAction(req, "admin.vaults");

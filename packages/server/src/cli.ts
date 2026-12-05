@@ -8,6 +8,8 @@
 //                                                     to a user with --user); stdout is the key alone,
 //                                                     so it can go straight to a file (`> key`), never to a screen
 //   dream <vault...> | --all [--full]                 starts the dream cycle now (vault id or slug); --full also looks at old pages
+//   reembed <vault...> | --all                        moves the vectors of the vaults to the configured embedding model
+//                                                     (after a model change); the server runs the task
 //   audit verify                                      checks the hash chain of the audit log; exit code 1 when it is broken
 //   blobs copy-to-s3                                  copies the original documents of DATA_DIR/blobs to the S3 store
 //                                                     of S3_* as they are (encrypted, same names); it can run again
@@ -21,6 +23,7 @@ import { copyFsToS3, createS3Client, FsBlobStore, loadBlobConfig, loadMasterKey,
 import { EgressGuard } from "@cb/shared";
 import { SCOPES, signatureOrigin, signLogin, verifyAuditChain, type Scope } from "@cb/auth";
 import { startDream } from "@cb/hive";
+import { startReembed } from "@cb/brain";
 import { loadServerConfig } from "./config.ts";
 import { createServices } from "./services.ts";
 
@@ -39,6 +42,7 @@ function usage(): never {
   npm run cb -- login --user <username> --key <chiave-privata.pem> [--url ${cfg.publicUrl}]
   npm run cb -- api create <nome> --scopes ${SCOPES.join(",")} [--clearance 0-3] [--user <utente>]   (stampa solo la chiave; --user lega la chiave ai permessi di un utente)
   npm run cb -- dream <id-o-slug-vault...> | --all [--full]   (--full: anche le pagine non modificate)
+  npm run cb -- reembed <id-o-slug-vault...> | --all   (vettori al modello di embedding configurato, dopo un cambio di modello)
   npm run cb -- audit verify   (controlla la catena di hash del registro di audit)
   npm run cb -- blobs copy-to-s3   (copia i documenti originali di DATA_DIR/blobs nello store S3 di S3_*)`);
   process.exit(2);
@@ -179,6 +183,28 @@ try {
         }
       }
       if (started) console.log("Il server esegue i cicli: segui lo stato nella pagina Ciclo notturno.");
+    } finally {
+      await s.stop();
+    }
+  } else if (cmd === "reembed") {
+    const ids = args.slice(1).filter((x) => !x.startsWith("--"));
+    const all = args.includes("--all");
+    if (!ids.length && !all) usage();
+    const s = await createServices(cfg, { models: false });
+    try {
+      const vaults = all ? (await s.sql<{ id: string }[]>`select id from vaults order by id`).map((v) => v.id) : ids;
+      for (const name of vaults) {
+        try {
+          const r = await startReembed(s.sql, s.reembed, name, s.embedModel);
+          await s.auth.audit.writeNow({ principalId: null, action: "admin.vault.reembed", resource: r.vaultId, data: { model: s.embedModel, created: r.created, via: "cli" } });
+          const st = r.status;
+          console.log(`${name}: ${r.created ? "migrazione avviata" : "migrazione già richiesta"} (attività ${r.taskId}). Vettori: ${st.current} del modello attuale, ${st.stale} di altri modelli${st.staleModels.length ? ` (${st.staleModels.join(", ")})` : ""}, ${st.missing} mancanti.`);
+        } catch (e) {
+          console.error(`${name}: ${(e as Error).message}`);
+          process.exitCode = 1;
+        }
+      }
+      console.log("Il server esegue la migrazione: segui lo stato nella pagina Attività.");
     } finally {
       await s.stop();
     }

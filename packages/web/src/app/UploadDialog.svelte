@@ -164,7 +164,7 @@
         {#if mode === "files"}
           <button class="dropzone" onclick={() => fileInput?.click()} ondragover={(e) => e.preventDefault()} ondrop={(e) => (e.preventDefault(), e.stopPropagation(), addFiles(e.dataTransfer?.files ?? null))}>
             <strong>{t("Scegli i file o trascinali qui")}</strong>
-            <span>{t("PDF, Word, Excel, PowerPoint, email (EML, MSG, MBOX), CSV, HTML, ZIP, testo, codice, immagini")}</span>
+            <span>{t("PDF, Word, Excel, PowerPoint, email (EML, MSG, MBOX, PST), CSV, HTML, ZIP, testo, codice, immagini")}</span>
           </button>
           <input bind:this={fileInput} type="file" multiple hidden onchange={(e) => addFiles((e.currentTarget as HTMLInputElement).files)} />
           {#if files.length}

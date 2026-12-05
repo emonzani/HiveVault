@@ -30,6 +30,8 @@ export interface ServerConfig {
   parserThreads: number;
   /** Folders (absolute) under which bulk imports may read. Empty = imports disabled. */
   importRoots: string[];
+  /** Public hosts a connector may reach (a mail server in the cloud); other connector hosts must be private. */
+  connectorPublicHosts: string[];
   /** Built web app; empty = API only. */
   webDir: string;
   /** Bearer token for Prometheus at GET /metrics (empty = administrators only). */
@@ -115,6 +117,7 @@ export function loadServerConfig(): ServerConfig {
     ingestWorkers: numEnv("INGEST_WORKERS", 4, { min: 1 }),
     parserThreads: numEnv("PARSER_THREADS", 4, { min: 1 }),
     importRoots: listEnv("IMPORT_ROOTS"),
+    connectorPublicHosts: listEnv("CONNECTOR_PUBLIC_HOSTS").map((h) => h.toLowerCase()),
     webDir: strEnv("WEB_DIR", "packages/web/dist"),
     metricsToken: strEnv("METRICS_TOKEN"),
     dream: {

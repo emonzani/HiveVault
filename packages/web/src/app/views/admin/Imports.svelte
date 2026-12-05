@@ -1,12 +1,13 @@
 <script lang="ts">
   // Bulk imports from server folders (plan §6): new job, progress, pause, resume, cancel, a
-  // new scan that reads only new or changed files. The list refreshes while a job runs.
+  // new scan that reads only new or changed files, periodic sync with the removal of files
+  // deleted from the folder (a mass removal waits for a confirmation). The list refreshes while a job runs.
   import Explain from "../../../components/Explain.svelte";
   import { EXPLAIN_ADMIN } from "../../../lib/explain.ts";
   import Button from "../../../components/Button.svelte";
   import { api, request } from "../../../lib/api.ts";
   import { HHMM_RANGE, type AdminVault } from "../../../lib/admin.ts";
-  import { ago, bytes, CLASSIFICATIONS, dec1, nf, valueLabel } from "../../../lib/format.ts";
+  import { ago, bytes, CLASSIFICATIONS, dec1, nf, valueLabel, when } from "../../../lib/format.ts";
   import { ui } from "../../../lib/ui.svelte.ts";
   import { t } from "../../../lib/i18n.ts";
 
@@ -17,11 +18,16 @@
     include: string[];
     exclude: string[];
     status: "queued" | "running" | "paused" | "done" | "failed" | "cancelled";
-    stats: { scanned?: number; pending?: number; stored?: number; duplicates?: number; skipped?: number; errors?: number; bytes?: number; filesPerSec?: number; etaSeconds?: number | null };
+    stats: {
+      scanned?: number; pending?: number; stored?: number; duplicates?: number; skipped?: number; errors?: number; bytes?: number; filesPerSec?: number; etaSeconds?: number | null;
+      gone?: number; removed?: number; goneHeld?: number; replaced?: number; incomplete?: boolean; nextSyncAt?: string | null;
+    };
     error: string | null;
     filesPerSec: number | null;
     windowHours: string | null;
     compile: boolean;
+    syncMinutes: number | null;
+    removeMissing: boolean;
     classification: number;
     maxFileBytes: number;
     createdAt: string;
@@ -41,7 +47,7 @@
   let error = $state("");
   let creating = $state(false);
   let busy = $state("");
-  let nj = $state({ vaultId: "", root: "", include: "", exclude: "", classification: "", maxFileMb: 200, filesPerSec: "", windowHours: "", compile: false });
+  let nj = $state({ vaultId: "", root: "", include: "", exclude: "", classification: "", maxFileMb: 200, filesPerSec: "", windowHours: "", compile: false, syncMinutes: "", removeMissing: false });
 
   async function load() {
     try {
@@ -75,9 +81,24 @@
         filesPerSec: nj.filesPerSec ? Number(nj.filesPerSec) : null,
         windowHours: nj.windowHours.trim() || null,
         compile: nj.compile,
+        syncMinutes: nj.syncMinutes ? Number(nj.syncMinutes) : null,
+        removeMissing: nj.removeMissing,
       });
       ui.toast(t("Import avviato."), "ok");
       creating = false;
+      await load();
+    } catch (e) {
+      ui.toast((e as Error).message, "error");
+    } finally {
+      busy = "";
+    }
+  }
+  async function removeHeld(j: Job) {
+    if (!confirm(t("Togliere {held} documenti dal vault? Prima viene salvato un punto di ripristino.", { held: nf.format(j.stats.goneHeld ?? 0) }))) return;
+    busy = j.id + "remove";
+    try {
+      const r = await api.post<{ removed: number }>(`/api/admin/imports/${j.id}/remove-missing`, { confirm: true });
+      ui.toast(t("Documenti tolti dal vault: {removed}.", { removed: nf.format(r.removed) }), "ok");
       await load();
     } catch (e) {
       ui.toast((e as Error).message, "error");
@@ -98,7 +119,7 @@
     }
   }
   // --- edit of a job: everything except the folder and the vault ----------------------------
-  let ej = $state<{ id: string; include: string; exclude: string; classification: number; maxFileMb: number; filesPerSec: string; windowHours: string; compile: boolean } | null>(null);
+  let ej = $state<{ id: string; include: string; exclude: string; classification: number; maxFileMb: number; filesPerSec: string; windowHours: string; compile: boolean; syncMinutes: string; removeMissing: boolean } | null>(null);
   const startEdit = (j: Job) =>
     (ej = ej?.id === j.id ? null : {
       id: j.id,
@@ -109,6 +130,8 @@
       filesPerSec: j.filesPerSec === null ? "" : String(j.filesPerSec),
       windowHours: j.windowHours ?? "",
       compile: j.compile,
+      syncMinutes: j.syncMinutes === null ? "" : String(j.syncMinutes),
+      removeMissing: j.removeMissing,
     });
   async function saveEdit() {
     const e = ej!;
@@ -122,6 +145,8 @@
         filesPerSec: e.filesPerSec === "" ? null : Number(e.filesPerSec),
         windowHours: e.windowHours.trim() || null,
         compile: e.compile,
+        syncMinutes: e.syncMinutes === "" ? null : Number(e.syncMinutes),
+        removeMissing: e.removeMissing,
       });
       ui.toast(t("Import aggiornato. Velocità, fascia e classificazione valgono subito; i filtri dalla prossima scansione."), "ok");
       ej = null;
@@ -163,8 +188,10 @@
         <label class="field"><span class="label">{t("File massimo (MB)")}</span><input class="input" type="number" min="1" max="10000" bind:value={nj.maxFileMb} /></label>
         <label class="field"><span class="label">{t("File al secondo")}</span><input class="input" type="number" min="0.1" step="0.1" bind:value={nj.filesPerSec} placeholder={t("senza limite")} /></label>
         <label class="field"><span class="label">{t("Solo nella fascia")}</span><input class="input" bind:value={nj.windowHours} placeholder="20:00-07:00" pattern={HHMM_RANGE} /></label>
+        <label class="field"><span class="label">{t("Sincronizza ogni (minuti)")}</span><input class="input" type="number" min="15" max="10080" bind:value={nj.syncMinutes} placeholder={t("mai")} /></label>
       </div>
       <label class="check"><input type="checkbox" bind:checked={nj.compile} /> {t("Compila subito una pagina per ogni documento (altrimenti lo fa il ciclo notturno)")}</label>
+      <label class="check"><input type="checkbox" bind:checked={nj.removeMissing} /> {t("Togli dal vault i documenti cancellati dalla cartella")}</label>
       <div class="adm-bar">
         <Button variant="primary" type="submit" busy={busy === "create"}>{t("Avvia")}</Button>
         <Button variant="quiet" type="button" onclick={() => (creating = false)}>{t("Annulla")}</Button>
@@ -200,6 +227,21 @@
             {#if s.bytes}· {bytes(s.bytes)}{/if}
             {#if j.status === "running" && s.filesPerSec}{t("· {rate} file/s", { rate: dec1(s.filesPerSec) })}{#if s.etaSeconds} {t("· ancora {etaSeconds}", { etaSeconds: eta(s.etaSeconds) })}{/if}{/if}
           </p>
+          {#if j.syncMinutes && j.status === "done" && s.nextSyncAt}
+            <p class="dim small">{t("Sincronizzazione ogni {minutes} min · prossima scansione {next}", { minutes: nf.format(j.syncMinutes), next: when(s.nextSyncAt) })}</p>
+          {/if}
+          {#if s.gone || s.replaced}
+            <p class="dim small">{t("{gone} file non più nella cartella · {removed} tolti dal vault · {replaced} sostituiti da una versione nuova", { gone: nf.format(s.gone ?? 0), removed: nf.format(s.removed ?? 0), replaced: nf.format(s.replaced ?? 0) })}</p>
+          {/if}
+          {#if s.incomplete}
+            <p class="notice">{t("L'ultima scansione non ha letto tutte le cartelle, o la cartella era vuota: nessun file è stato segnato come cancellato.")}</p>
+          {/if}
+          {#if s.goneHeld}
+            <div class="notice">
+              <p>{t("{held} documenti non sono più nella cartella. Toglierli cambierebbe più di un quinto del vault: aspettano la tua conferma.", { held: nf.format(s.goneHeld) })}</p>
+              <Button size="sm" busy={busy === j.id + "remove"} onclick={() => removeHeld(j)}>{t("Togli {held} documenti", { held: nf.format(s.goneHeld) })}</Button>
+            </div>
+          {/if}
           {#if j.error}<p class="err">{j.error}</p>{/if}
           <div class="adm-bar">
             {#if j.status === "running" || j.status === "queued"}
@@ -212,6 +254,9 @@
               <Button size="sm" variant="quiet" busy={busy === j.id + "cancel"} onclick={() => act(j, "cancel")}>{t("Annulla")}</Button>
             {:else}
               <Button size="sm" busy={busy === j.id + "rescan"} onclick={() => act(j, "rescan")}>{t("Nuova scansione")}</Button>
+              {#if j.status === "done" && j.syncMinutes}
+                <Button size="sm" variant="quiet" busy={busy === j.id + "cancel"} onclick={() => act(j, "cancel")}>{t("Ferma la sincronizzazione")}</Button>
+              {/if}
             {/if}
             <Button size="sm" variant="quiet" aria-expanded={ej?.id === j.id} onclick={() => startEdit(j)}>{t("Modifica")}</Button>
           </div>
@@ -226,8 +271,10 @@
                 <label class="field"><span class="label">{t("File massimo (MB)")}</span><input class="input" type="number" min="1" max="10000" required bind:value={ej.maxFileMb} /></label>
                 <label class="field"><span class="label">{t("File al secondo")}</span><input class="input" type="number" min="0.1" step="0.1" bind:value={ej.filesPerSec} placeholder={t("senza limite")} /></label>
                 <label class="field"><span class="label">{t("Solo nella fascia")}</span><input class="input" bind:value={ej.windowHours} placeholder={t("sempre")} pattern={HHMM_RANGE} /></label>
+                <label class="field"><span class="label">{t("Sincronizza ogni (minuti)")}</span><input class="input" type="number" min="15" max="10080" bind:value={ej.syncMinutes} placeholder={t("mai")} /></label>
               </div>
               <label class="check"><input type="checkbox" bind:checked={ej.compile} /> {t("Compila subito una pagina per ogni documento")}</label>
+              <label class="check"><input type="checkbox" bind:checked={ej.removeMissing} /> {t("Togli dal vault i documenti cancellati dalla cartella")}</label>
               <p class="dim small">{t("La classificazione vale per i file caricati da ora in poi. Per i documenti già caricati, cambiala nella sezione Sorgenti.")}</p>
               <div class="adm-bar">
                 <Button size="sm" variant="primary" type="submit" busy={busy === j.id + "save"}>{t("Salva")}</Button>

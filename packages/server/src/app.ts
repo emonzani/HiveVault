@@ -8,7 +8,7 @@ import path from "node:path";
 import type { AuthService } from "@cb/auth";
 import type { SearchEngine, VaultStore } from "@cb/brain";
 import type { Sql } from "@cb/db";
-import type { ImportService, IngestService } from "@cb/ingest";
+import type { ConnectorService, ImportService, IngestService } from "@cb/ingest";
 import { readFileSync } from "node:fs";
 import type { RateCounter } from "@cb/cluster";
 import { installHttp } from "./http.ts";
@@ -16,6 +16,7 @@ import { adminRoutes } from "./routes/admin.ts";
 import { authRoutes } from "./routes/auth.ts";
 import { brainRoutes } from "./routes/brain.ts";
 import { hiveRoutes, type HiveDeps } from "./routes/hive.ts";
+import { connectorRoutes } from "./routes/connectors.ts";
 import { importRoutes } from "./routes/imports.ts";
 import { mcpRoutes, type McpDeps } from "./routes/mcp.ts";
 import { opsRoutes, type OpsDeps } from "./routes/ops.ts";
@@ -39,6 +40,7 @@ export interface AppDeps {
   /** Optional: without it the source routes are not mounted (read-only server). */
   ingest?: IngestService;
   imports?: ImportService;
+  connectors?: ConnectorService;
   /** Optional: curator queue, feeds, dream reports. */
   hive?: HiveDeps;
   /** Optional: MCP server for the cloud agent at /mcp. */
@@ -95,6 +97,7 @@ export async function buildApp(d: AppDeps): Promise<FastifyInstance> {
   if (d.mcp) mcpRoutes(app, { sql: d.sql, auth: d.auth, search: d.search, ...(d.ingest ? { ingest: d.ingest } : {}), ...d.mcp });
   if (d.ops) opsRoutes(app, { sql: d.sql, auth: d.auth, ...d.ops, ...(d.ingest ? { queue: () => d.ingest!.compileQueue() } : {}) });
   if (d.imports) importRoutes(app, d.auth, d.imports);
+  if (d.connectors) connectorRoutes(app, d.auth, d.connectors);
   if (d.ingest) sourceRoutes(app, d.sql, d.auth, d.ingest, { uploadMaxBytes: d.uploadMaxBytes ?? 500 * 1024 ** 2 });
   if (spa) {
     await app.register(fastifyStatic, {

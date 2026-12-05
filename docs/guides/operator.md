@@ -224,6 +224,20 @@ cd ~/hivevault/current && npm run cb -- dream --all --full
 
 Instead of `--all`, you can pass one or more vault IDs. The cycle starts immediately, even outside the nightly window; time and token budgets still apply.
 
+### 6.1 Changing the embedding model
+
+Every vector records the model that made it. Search compares only vectors of the configured model. After you change `EMBED_MODEL_ID` (or `EMBED_DIMENSIONS`) and restart the server, move every vault to the new model:
+
+```bash
+cd ~/hivevault/current && npm run cb -- reembed --all
+```
+
+- The command prints, for each vault, the vectors of the current model, of other models, and the missing ones.
+- The server runs one durable task per vault (**Console → Tasks**, name `reembed-vault`). The task continues after a restart.
+- If the dimensions change, the task removes the vector index of the vault first and builds it again at the end. Until then, search in that vault uses full-text only.
+- Run the command immediately after the restart. With new dimensions, the ingestion of new documents into a vault fails until its task removes the old index.
+- `GET /api/admin/vaults/<id>/embeddings` shows the same counts for one vault. `POST /api/admin/vaults/<id>/reembed` starts the task for one vault.
+
 One-minute metrics are kept for 14 days; hourly rollups for 400 days.
 
 ## 7. Operational security

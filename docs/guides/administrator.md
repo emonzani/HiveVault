@@ -168,6 +168,29 @@ Documents added from a URL are re-downloaded during the nightly cycle after `LIN
 
 **Edit** updates an import's settings even while running: speed limit, time window, classification, and compilation take effect immediately; include/exclude filters take effect on the next scan. Classification applies to files ingested from that moment forward. The folder and target vault cannot change: create a new import for another folder.
 
+**Sync every (minutes)** makes the import scan the folder again at that interval (15 minutes to 7 days):
+
+- A new file is ingested.
+- A changed file replaces its earlier version. The earlier document goes when the new one is ready and no other page cites it.
+- With **Remove from the vault the documents deleted from the folder**, a file that is no longer in the folder loses its document.
+- A scan that cannot read a folder, or finds the folder empty (for example, a share that is not mounted), marks no file as deleted.
+- A removal of more than a fifth of the vault does not run by itself. The import shows how many documents wait. Click **Remove N documents** to confirm. The server saves a restore point first.
+
+**Stop syncing** ends the periodic scans. The documents already ingested stay in the vault.
+
+### Connectors
+
+**Console → Connectors** reads a mailbox (IMAP) or a shared folder (WebDAV, for example Nextcloud) at an interval and ingests the documents into a vault.
+
+- **IMAP**: use `imaps://host` (TLS) or `imap://host` (the server requires STARTTLS). The server opens each mail folder read-only: it does not change flags and does not delete messages. It reads only messages that arrived after the last read. Emails become at least "confidential", as uploaded emails.
+- **WebDAV**: use the `https://` address of the folder (Nextcloud: `https://<host>/remote.php/dav/files/<user>/<folder>/`). New files and changed files are ingested. A changed file replaces its earlier version. **Remove from the vault the documents deleted from the folder** works as for imports, with the same confirmation for large removals.
+- The password goes to the server and never comes back. The server encrypts it with a key derived from the master key. To change it, enter a **New password**.
+- The server connects only to addresses inside the company network. To reach a public host (for example, a mail server in the cloud), the operator adds the host to `CONNECTOR_PUBLIC_HOSTS` in `.env`. The console cannot add public hosts.
+- **Read now** starts a read immediately. **Pause** stops the reads; **Resume** starts them again. **Delete** removes the connector; the documents already read stay in the vault.
+- A connection error (wrong password, host not reachable) shows on the connector. The server tries again at the next interval.
+
+Creating, changing, and deleting a connector are security events in the audit log. The log never contains the password.
+
 ## 7. Tasks
 
 **Console → Tasks** monitors long-running server work. A failed task shows its error; **Retry** queues it again. **Cancel** stops a running task; effects already recorded remain.
@@ -194,7 +217,7 @@ The **audit log** cannot be edited or deleted from the console: a mutable log is
 |---|---|
 | Nightly cycle | Time window, minute and token budgets per vault, compilations per night, chat model usage |
 | Default classification | Default level for new vaults |
-| Privacy | Retention days for read logs (who read what); enable or disable mail file ingestion (EML, MSG, MBOX) |
+| Privacy | Retention days for read logs (who read what); enable or disable mail file ingestion (EML, MSG, MBOX, PST) |
 | Notice about the cloud agent | Text every user reads and confirms on first sign-in |
 
 ## 10. Audit

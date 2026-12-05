@@ -79,7 +79,7 @@ Hive pages (badge "Hive · N cells") are written by the nightly cycle: to change
 2. Choose the vault and the classification.
 3. Select **Upload N files**.
 
-The status of each document updates live: queued, parsed, searchable, compiled. Supported formats: PDF, Word, Excel, PowerPoint, CSV, email (EML, MSG, MBOX), HTML, ZIP, plain text, code, and images.
+The status of each document updates live: queued, parsed, searchable, compiled. Supported formats: PDF, Word, Excel, PowerPoint, CSV, email (EML, MSG, MBOX, Outlook PST), HTML, ZIP, plain text, code, and images.
 
 Emails and their attachments become at least **confidential**. The administrator can disable email ingestion: in that case, the file stays "unsupported". Do not upload other people's email without authorization.
 

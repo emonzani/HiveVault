@@ -80,7 +80,7 @@ export interface PipelineDeps {
 const NOBODY: Principal = { id: "", vaults: [], clearance: -1 };
 
 /** Parsers of email files. */
-export const EMAIL_PARSERS = new Set(["eml", "msg", "mbox"]);
+export const EMAIL_PARSERS = new Set(["eml", "msg", "mbox", "pst"]);
 /** Lowest classification of an email and of its attachments: riservato. */
 export const EMAIL_MIN_CLASSIFICATION = 2;
 

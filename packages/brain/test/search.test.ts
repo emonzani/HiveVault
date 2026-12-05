@@ -105,6 +105,24 @@ describe("SearchEngine", () => {
     expect(r.hits[0]!.matchedTitle).toBe(true);
   });
 
+  db()("prefers the document that writes the proper name of the question", async () => {
+    const other = `---
+title: Analisi tecnica Orione
+type: note
+---
+Analisi tecnica del progetto Orione: il referente tecnico del cliente segue l'architettura e il database. Chi è il referente tecnico? Il referente tecnico è indicato nel verbale.`;
+    const mail = `---
+title: Firma contratto
+type: note
+---
+Abbiamo firmato il contratto. Per gli aspetti tecnici il vostro riferimento sarà Mario Bianchi, responsabile IT di Ligure Costruzioni.`;
+    const { v, ids } = await vaultWith("names", [other, mail]);
+    const r = await engine().search({ id: "u", vaults: [v.id], clearance: 1 }, "Chi è il referente tecnico di Ligure Costruzioni S.r.l.?");
+    expect(r.hits[0]!.id).toBe(ids[1]);
+    expect(r.hits[0]!.matchedName).toBe(true);
+    expect(r.hits.find((h) => h.id === ids[0])?.matchedName ?? false).toBe(false);
+  });
+
   db()("works with full HNSW vaults and with vaults without vectors", async () => {
     const full = await vaultWith("full", [ACME], { vectorIndex: "full" });
     const none = await vaultWith("none", [PERSON_CCC], { vectorIndex: "none" });

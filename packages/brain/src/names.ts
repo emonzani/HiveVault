@@ -22,6 +22,50 @@ export function shortForms(name: string): string[] {
   return out;
 }
 
+/** Short words that may join the parts of a name: "Banca di Roma", "Rossi & Figli". */
+const NAME_JOINERS = new Set(["di", "del", "della", "dei", "de", "da", "van", "von", "&"]);
+/** Legal forms after a company name: they end the name and are left out (their dots split differently in full-text). */
+const LEGAL_FORM = /^(?:s\.?p\.?a\.?|s\.?r\.?l\.?s?|s\.?n\.?c\.?|s\.?a\.?s\.?|s\.?c\.?a\.?r\.?l\.?|inc\.?|ltd\.?|llc|gmbh|ag|sa|plc|co\.?)$/i;
+const MAX_NAMES = 4;
+const MAX_NAME_WORDS = 6;
+
+/**
+ * The proper names a query writes: runs of words with a capital letter, as in "Who is the
+ * technical contact for Alpi Sanità S.p.A.?" → ["Alpi Sanità"]. The first word of the query
+ * alone is not a name ("Chi", "Quante", "Who"); two capitalized words at the start are.
+ * Search uses them as phrases: a document that writes the name is the answer to a lookup more
+ * often than one that only matches the meaning of the question.
+ */
+export function namesInQuery(q: string): string[] {
+  const words = q
+    .replace(/[«»"“”()[\]{}?!;:,]/g, " ")
+    .split(/\s+/)
+    .map((w) => w.replace(/^['’]+|['’]+$/g, ""))
+    .filter(Boolean);
+  const out: string[] = [];
+  let run: string[] = [];
+  let start = 0;
+  const flush = (i: number) => {
+    while (run.length && NAME_JOINERS.has(run.at(-1)!.toLowerCase())) run.pop();
+    const single = run.length === 1;
+    const name = run.join(" ");
+    if (run.length && !(single && start === 0) && name.replace(/\P{L}/gu, "").length >= 3 && !out.includes(name)) out.push(name);
+    run = [];
+    start = i + 1;
+  };
+  words.forEach((w, i) => {
+    if (LEGAL_FORM.test(w)) return flush(i);
+    const capital = /^\p{Lu}/u.test(w);
+    const joiner = run.length > 0 && NAME_JOINERS.has(w.toLowerCase());
+    if ((capital || joiner) && run.length < MAX_NAME_WORDS && !/\.\p{L}/u.test(w)) {
+      if (!run.length) start = i;
+      run.push(w.replace(/\.$/, ""));
+    } else flush(i);
+  });
+  flush(words.length);
+  return out.slice(0, MAX_NAMES);
+}
+
 /** A code: capital letters (words like "EN", "ISO/IEC", "RFC"), then numbers: "EN 319 522-4-2", "RFC 2045". */
 const CODE = /^\p{Lu}[\p{Lu}/&.]*(?:\s\p{Lu}[\p{Lu}/&.]*)*\s?\d[\p{N}.\-:/ ]*$/u;
 

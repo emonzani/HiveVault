@@ -139,6 +139,7 @@ export interface SearchHit {
   cite: string;
   chunks: SearchChunk[];
   matchedTitle: boolean;
+  matchedName: boolean;
 }
 
 export interface SearchResult {

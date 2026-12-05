@@ -7,13 +7,15 @@ import { CODE_EXTENSIONS } from "./formats/text.ts";
 
 export interface Detected {
   mime: string;
-  kind: "pdf" | "docx" | "xlsx" | "pptx" | "eml" | "msg" | "mbox" | "html" | "csv" | "markdown" | "text" | "code" | "zip" | "image" | "unknown";
+  kind: "pdf" | "docx" | "xlsx" | "pptx" | "eml" | "msg" | "mbox" | "pst" | "html" | "csv" | "markdown" | "text" | "code" | "zip" | "image" | "unknown";
 }
 
 const ext = (name: string) => (name.includes(".") ? name.split(".").pop()!.toLowerCase() : "");
 
 export async function detectType(data: Buffer, name: string): Promise<Detected> {
   const e = ext(name);
+  // Outlook data file (.pst, and .ost in the same format): "!BDN" at the start
+  if (data.subarray(0, 4).toString("latin1") === "!BDN") return { mime: "application/vnd.ms-outlook-pst", kind: "pst" };
   const ft = await fileTypeFromBuffer(data.subarray(0, 4100));
   if (ft) {
     switch (ft.mime) {

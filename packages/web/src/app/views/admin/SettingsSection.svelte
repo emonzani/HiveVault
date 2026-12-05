@@ -83,7 +83,7 @@
       <div class="adm-form">
         <label class="field"><span class="label">{t("Giorni di conservazione delle letture")}</span><input class="input" type="number" min="1" max="400" required bind:value={s.privacy.readRetentionDays} /></label>
       </div>
-      <label class="check"><input type="checkbox" bind:checked={s.privacy.emailIngest} /> {t("Accetta i file di posta (EML, MSG, MBOX). Le email diventano almeno «riservato»: l'agente cloud non le legge.")}</label>
+      <label class="check"><input type="checkbox" bind:checked={s.privacy.emailIngest} /> {t("Accetta i file di posta (EML, MSG, MBOX, PST). Le email diventano almeno «riservato»: l'agente cloud non le legge.")}</label>
       <div><Button variant="primary" size="sm" type="submit" busy={busy === "privacy"}>{t("Salva")}</Button></div>
     </form>
 

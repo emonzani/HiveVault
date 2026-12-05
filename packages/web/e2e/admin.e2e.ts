@@ -168,6 +168,7 @@ test("console: ogni sezione si apre senza errori", async ({ page }) => {
     ["vault", "Vault e spazi"],
     ["sorgenti", "Sorgenti"],
     ["import", "Import massivi"],
+    ["connettori", "Connettori"],
     ["task", "Task"],
     ["modelli", "Modelli"],
     ["audit", "Audit"],

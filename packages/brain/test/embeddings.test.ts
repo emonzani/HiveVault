@@ -4,7 +4,7 @@ import { setupTestDb } from "@cb/db/testing";
 import { MockEndpoint, ModelDispatcher, MOCK_EMBED_MODEL } from "@cb/models";
 import { ulid } from "@cb/shared";
 import { TaskEngine } from "@cb/tasks";
-import { defineEmbedVaultTask, EmbeddingIndexer, PageStore, VaultStore } from "../src/index.ts";
+import { defineEmbedVaultTask, defineReembedVaultTask, EmbeddingIndexer, embeddingStatus, PageStore, VaultStore } from "../src/index.ts";
 
 const sql: Sql | undefined = await setupTestDb();
 const ep = new MockEndpoint({ kind: "embed", id: "mock", dimensions: 16, slots: 4 });
@@ -55,5 +55,40 @@ describe("EmbeddingIndexer", () => {
     expect(n).toBe(0);
     const rounds = await sql!`select count(*)::int as n from task_events where task_id = ${id} and kind = 'phase_done'`;
     expect((rounds[0] as { n: number }).n).toBeGreaterThan(1);
+  });
+
+  db()("migrates a vault to a new model with other dimensions, rebuilding its vector index", async () => {
+    const v = await new VaultStore(sql!, 16).create({ kind: "space", slug: `reemb-${run}`, name: "reemb" });
+    const ps = new PageStore(sql!, { minTokens: 1 });
+    for (let i = 0; i < 4; i++) await ps.upsert({ vaultId: v.id, markdown: `# Pagina ${i}
+
+Testo della pagina ${i} per la migrazione ${run}.` });
+    await new EmbeddingIndexer(sql!, dispatcher, { model: MOCK_EMBED_MODEL }).run(v.id);
+    expect(await new VaultStore(sql!, 16).vectorIndexDims(v.id)).toBe(16);
+
+    // the new model: other name, 8 dimensions
+    const NEW = "new-embed-v2";
+    const d2 = new ModelDispatcher({ expected: { embed: { model: NEW, dimensions: 8 } } });
+    await d2.addEndpoint(new MockEndpoint({ kind: "embed", id: "new", dimensions: 8, modelName: NEW }));
+    try {
+      // the normal indexer leaves the vectors of the old model alone
+      expect((await new EmbeddingIndexer(sql!, d2, { model: NEW }).run(v.id)).embedded).toBe(0);
+      expect(await embeddingStatus(sql!, v.id, NEW)).toMatchObject({ current: 0, stale: 4, missing: 0, staleModels: [MOCK_EMBED_MODEL] });
+
+      const Task = defineReembedVaultTask({ vaults: () => new VaultStore(sql!, 8), dims: 8, make: () => new EmbeddingIndexer(sql!, d2, { model: NEW, batch: 2, replaceStale: true }), perRound: 2 });
+      const engine = new TaskEngine(sql!, { pollMs: 50 }).register(Task);
+      engines.push(engine);
+      await engine.start();
+      const { id } = await engine.submit(Task, { vaultId: v.id, model: NEW }, { requestId: `reembed:${v.id}` });
+      const t = await engine.waitFor(id, 20_000);
+      expect(t.status).toBe("done");
+      expect(t.result).toMatchObject({ embedded: 4, indexRebuilt: true });
+      expect(await embeddingStatus(sql!, v.id, NEW)).toMatchObject({ current: 4, stale: 0, missing: 0 });
+      const dims = await sql!<{ d: number }[]>`select distinct vector_dims(embedding) as d from chunks where vault_id = ${v.id}`;
+      expect(dims).toEqual([{ d: 8 }]);
+      expect(await new VaultStore(sql!, 8).vectorIndexDims(v.id)).toBe(8);
+    } finally {
+      d2.stop();
+    }
   });
 });

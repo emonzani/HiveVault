@@ -4,9 +4,10 @@
  *   full-text (GIN, it+en)      ─┐
  *   vectors: binary HNSW + rescoring (vaults with vector_index=binary)
  *            halfvec HNSW        (vaults with vector_index=full)      ├─ RRF (k=60) ─ group by page/source
+ *   names written in the query  ─┤  (phrases: "Alpi Sanità" in "Who is the contact for Alpi Sanità S.p.A.?")
  *   title / alias similarity    ─┘
  *
- * Then: boosts (compiled pages over raw sources, title matches), optional local rerank,
+ * Then: boosts (compiled pages over raw sources, title and name matches), optional local rerank,
  * snippets, token budget. The ACL is a partition filter (`vault_id = any(...)`) plus RLS.
  * Results are cached per principal, query and vault versions: a write in any of the
  * searched vaults changes the key, so the cache is never stale.
@@ -17,6 +18,7 @@ import { createLogger, estimateTokens, metrics } from "@cb/shared";
 import { withReader, type Principal } from "./access.ts";
 import { vectorLiteral } from "./embeddings.ts";
 import { normalizeTitle } from "./markdown.ts";
+import { namesInQuery } from "./names.ts";
 import { binExpr, vecExpr, type Vault } from "./vaults.ts";
 
 export type Level = "I1" | "I2" | "I3";
@@ -60,6 +62,8 @@ export interface SearchHit {
   cite: string;
   chunks: SearchChunk[];
   matchedTitle: boolean;
+  /** A chunk writes one of the proper names of the query. */
+  matchedName: boolean;
 }
 
 export interface SearchResult {
@@ -105,10 +109,13 @@ interface Row {
   classification: number;
   has_vec: boolean;
   title_hit: boolean;
+  name_hit: boolean;
 }
 
 const log = createLogger("brain.search");
 const RRF_K = 60;
+/** Score factor of a hit that writes a proper name of the query (lookup questions name their subject). */
+const NAME_BOOST = 1.5;
 
 export class SearchEngine {
   private readonly cache = new Map<string, { at: number; result: SearchResult }>();
@@ -256,6 +263,17 @@ export class SearchEngine {
                      set_config('hnsw.iterative_scan', 'relaxed_order', true)`;
     }
     const vecQ = `$2::halfvec(${D})`;
+    // One phrase per proper name of the query, written inline like the full-text query (an
+    // index condition only so). The names are parameters $14.. : never text in the SQL.
+    const names = namesInQuery(a.q);
+    const nameQ = names.map((_, i) => `(phraseto_tsquery('italian', $${14 + i}) || phraseto_tsquery('english', $${14 + i}) || phraseto_tsquery('simple', $${14 + i}))`).join(" || ");
+    const namesCte = names.length
+      ? `select c.vault_id, c.id, row_number() over (order by ts_rank_cd(c.tsv, ${nameQ}, 32) desc, c.id) as r
+        from chunks c
+        where c.vault_id = any($3) and c.tsv @@ (${nameQ})
+        order by ts_rank_cd(c.tsv, ${nameQ}, 32) desc, c.id
+        limit $6`
+      : `select c.vault_id, c.id, 0::bigint as r from chunks c where false`;
     const sqlText = `
       with fts as (
         -- the tsquery must be written inline: taken from a joined subquery it is not an index
@@ -290,6 +308,9 @@ export class SearchEngine {
         where d <= $12
         order by d, id limit $6
       ),
+      names as (
+        ${namesCte}
+      ),
       titles as (
         select a.vault_id, a.page_id, max(similarity(a.alias_norm, $7)) as s
         from aliases a
@@ -298,8 +319,9 @@ export class SearchEngine {
         order by s desc, a.page_id limit 20
       ),
       fused as (
-        select vault_id, id, sum(1.0 / (${RRF_K} + r)) as score, bool_or(src = 'v') as has_vec
-        from (select vault_id, id, r, 'f' as src from fts union all select vault_id, id, r, 'v' from vec) u
+        select vault_id, id, sum(1.0 / (${RRF_K} + r)) as score, bool_or(src = 'v') as has_vec, bool_or(src = 'n') as name_hit
+        from (select vault_id, id, r, 'f' as src from fts union all select vault_id, id, r, 'v' from vec
+              union all select vault_id, id, r, 'n' from names) u
         group by vault_id, id
       ),
       ranked as (
@@ -313,7 +335,7 @@ export class SearchEngine {
              coalesce(p.title, s.name) as title, coalesce(p.type, 'source/' || s.mime) as type,
              coalesce(p.tldr, '') as tldr, coalesce(p.tokens, 0) as tokens,
              coalesce(p.classification, s.classification) as classification,
-             (t.s is not null) as title_hit
+             (t.s is not null) as title_hit, r.name_hit
       from ranked r
       left join pages p on p.id = r.page_id
       left join sources s on s.id = r.source_id
@@ -324,7 +346,7 @@ export class SearchEngine {
       union all
       -- pages that match only by title (no chunk in the top candidates)
       select t.vault_id, p.id || ':title', p.id, null, '', null, p.tldr,
-             (t.s * 0.05)::float8 as score, false, p.title, p.type, p.tldr, p.tokens, p.classification, true
+             (t.s * 0.05)::float8 as score, false, p.title, p.type, p.tldr, p.tokens, p.classification, true, false
       from titles t join pages p on p.id = t.page_id
       where not exists (select 1 from ranked r where r.page_id = t.page_id)
         and ($9::text[] is null or p.type like any($9))
@@ -347,6 +369,7 @@ export class SearchEngine {
       // invariant 3: only vectors of the query's model are compared (a vault indexed by another
       // model, or with other dimensions, would make the cast to halfvec(D) fail)
       normalizeModelName(this.o.embedModel),
+      ...names,
     ] as never[]);
     // Not prepared on purpose: Postgres switches prepared statements to a generic plan, and the
     // generic plan of this partitioned query was 2-3x slower in the phase 1 benchmark.
@@ -375,10 +398,12 @@ export class SearchEngine {
           cite: id,
           chunks: [],
           matchedTitle: false,
+          matchedName: false,
         };
         byKey.set(id, h);
       }
       h.matchedTitle ||= r.title_hit;
+      h.matchedName ||= r.name_hit;
       if (!r.id.endsWith(":title")) {
         h.chunks.push({ id: r.id, heading: r.heading, blockId: r.block_id, snippet: snippet(r.text, terms), score: Number(r.score) });
         if (kind === "source") h.tokens += estimateTokens(r.text);
@@ -393,6 +418,7 @@ export class SearchEngine {
       // Compiled pages are the preferred answer; raw sources remain the evidence.
       if (h.kind === "page") h.score *= 1.15;
       if (h.matchedTitle) h.score *= 1.1;
+      if (h.matchedName) h.score *= NAME_BOOST;
     }
     return [...byKey.values()].sort((a, b) => b.score - a.score);
   }

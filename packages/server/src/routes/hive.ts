@@ -4,7 +4,7 @@
  */
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { Access, AuthError, type AuthService } from "@cb/auth";
-import { withReader, type PageStore } from "@cb/brain";
+import { embeddingStatus, startReembed, withReader, type PageStore, type ReembedVaultTask } from "@cb/brain";
 import type { Sql } from "@cb/db";
 import { Curator, CuratorError, DreamBusyError, DreamVaultError, feedsOf, mergePages, MergeVisibilityError, renderIndexes, setFeeds, startDream, type DreamTask } from "@cb/hive";
 import type { TaskEngine } from "@cb/tasks";
@@ -18,6 +18,9 @@ export interface HiveDeps {
   engine?: TaskEngine;
   dream?: DreamTask;
   dreamWindow?: string;
+  /** Migration to the configured embedding model, and that model. */
+  reembed?: ReembedVaultTask;
+  embedModel?: string;
 }
 
 export function hiveRoutes(app: FastifyInstance, sql: Sql, auth: AuthService, d: HiveDeps): void {
@@ -200,6 +203,26 @@ export function hiveRoutes(app: FastifyInstance, sql: Sql, auth: AuthService, d:
       }
     },
   );
+
+  /** Vectors of a vault by model: current, of another model (to migrate), missing. */
+  app.get<{ Params: { id: string } }>("/api/admin/vaults/:id/embeddings", async (req) => {
+    requireAction(req, "admin.vaults");
+    if (!d.embedModel) throw new AuthError("invalid_request", "Nessun modello di embedding configurato.");
+    const [v] = await sql<{ id: string }[]>`select id from vaults where id = ${req.params.id}`;
+    if (!v) throw new AuthError("not_found", "Vault non trovato.");
+    return { model: d.embedModel, ...(await embeddingStatus(sql, v.id, d.embedModel)) };
+  });
+
+  /** Starts the migration of a vault to the configured embedding model (after a model change). */
+  app.post<{ Params: { id: string } }>("/api/admin/vaults/:id/reembed", async (req, reply) => {
+    const a = requireAction(req, "admin.vaults");
+    if (!d.engine || !d.reembed || !d.embedModel) throw new AuthError("invalid_request", "La migrazione degli embedding non è attiva in questo processo.");
+    const [v] = await sql<{ id: string }[]>`select id from vaults where id = ${req.params.id}`;
+    if (!v) throw new AuthError("not_found", "Vault non trovato.");
+    const r = await startReembed(sql, d.reembed, v.id, d.embedModel);
+    await auth.audit.writeNow({ principalId: a.principal.id, action: "admin.vault.reembed", resource: v.id, data: { model: d.embedModel, created: r.created }, ...meta(req) });
+    return reply.status(202).send({ taskId: r.taskId, created: r.created, ...r.status });
+  });
 
   // ---------------------------------------------------------------------------
   // Reports and indexes (readers of the vault)

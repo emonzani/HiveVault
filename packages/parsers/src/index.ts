@@ -2,6 +2,7 @@ import { detectType, type Detected } from "./detect.ts";
 import { imageParser, zipParser } from "./formats/archive.ts";
 import { emlParser, mboxParser, msgParser } from "./formats/mail.ts";
 import { docxParser, pptxParser } from "./formats/office.ts";
+import { pstParser } from "./formats/pst.ts";
 import { pdfParser } from "./formats/pdf.ts";
 import { csvParser, xlsxParser } from "./formats/tabular.ts";
 import { codeParser, textParser } from "./formats/text.ts";
@@ -24,6 +25,7 @@ const BY_KIND: Record<Detected["kind"], Parser | undefined> = {
   eml: emlParser,
   msg: msgParser,
   mbox: mboxParser,
+  pst: pstParser,
   html: htmlParser,
   csv: csvParser,
   markdown: textParser,

@@ -8,19 +8,25 @@
  *   short chunk keeps the meaning given by its page.
  * - Every vector records the model that produced it (AGENTS.md invariant 3).
  * - Runs through the dispatcher at background priority: interactive queries go first.
+ * - Model change (`replaceStale`): chunks with a vector of another model count as pending, and
+ *   the task `reembed-vault` replaces them. Search compares only vectors of the current model,
+ *   so a vault being migrated answers with full-text for the chunks not yet done.
  */
 import type { Sql } from "@cb/db";
 import type { ModelDispatcher, Priority } from "@cb/models";
 import { normalizeModelName } from "@cb/models";
 import { createLogger } from "@cb/shared";
-import { defineTask } from "@cb/tasks";
+import { defineTask, submitTask } from "@cb/tasks";
 import { HEADING_SEPARATOR } from "./chunker.ts";
+import type { VaultStore } from "./vaults.ts";
 
 export interface IndexerOptions {
   model: string;
   /** Texts sent to the dispatcher per call (the dispatcher splits background calls further). */
   batch?: number;
   priority?: Priority;
+  /** Also replace the vectors of another model (the migration after a model change). */
+  replaceStale?: boolean;
 }
 
 export interface IndexResult {
@@ -42,6 +48,7 @@ export class EmbeddingIndexer {
   private readonly model: string;
   private readonly batch: number;
   private readonly priority: Priority;
+  private readonly stale: boolean;
 
   constructor(
     private readonly sql: Sql,
@@ -51,12 +58,14 @@ export class EmbeddingIndexer {
     this.model = normalizeModelName(opts.model);
     this.batch = opts.batch ?? 64;
     this.priority = opts.priority ?? 2;
+    this.stale = opts.replaceStale === true;
   }
 
   async pending(vaultId: string, sourceId?: string): Promise<number> {
     const [r] = await this.sql<{ n: number }[]>`
       select count(*)::int as n from chunks
-      where vault_id = ${vaultId} and embedding is null and (${sourceId ?? null}::text is null or source_id = ${sourceId ?? null})`;
+      where vault_id = ${vaultId} and (embedding is null or (${this.stale} and embedding_model is distinct from ${this.model}))
+        and (${sourceId ?? null}::text is null or source_id = ${sourceId ?? null})`;
     return r!.n;
   }
 
@@ -71,7 +80,7 @@ export class EmbeddingIndexer {
         from chunks c
         left join pages p on p.id = c.page_id
         left join sources s on s.id = c.source_id
-        where c.vault_id = ${vaultId} and c.embedding is null
+        where c.vault_id = ${vaultId} and (c.embedding is null or (${this.stale} and c.embedding_model is distinct from ${this.model}))
           and (${sourceId ?? null}::text is null or c.source_id = ${sourceId ?? null})
         order by c.id
         limit ${Math.min(this.batch, limit - result.embedded - result.reused)}`;
@@ -105,7 +114,8 @@ export class EmbeddingIndexer {
       await this.sql`
         update chunks c set embedding = u.e::halfvec, embedding_model = ${this.model}
         from unnest(${ids}::text[], ${vecs}::text[]) as u(id, e)
-        where c.vault_id = ${vaultId} and c.id = u.id and c.embedding is null`;
+        where c.vault_id = ${vaultId} and c.id = u.id
+          and (c.embedding is null or (${this.stale} and c.embedding_model is distinct from ${this.model}))`;
     }
     result.remaining = await this.pending(vaultId, sourceId);
     if (result.embedded || result.reused) log.info("indexed", { vaultId, ...result });
@@ -132,4 +142,101 @@ export function defineEmbedVaultTask(make: () => EmbeddingIndexer, perRound = 20
       },
     },
   });
+}
+
+export interface EmbeddingStatus {
+  /** Chunks with a vector of the current model. */
+  current: number;
+  /** Chunks with a vector of another model: search ignores them until `reembed-vault` replaces them. */
+  stale: number;
+  missing: number;
+  /** Models of the stale vectors. */
+  staleModels: string[];
+}
+
+/** Vectors of a vault by model: what a migration has still to do. */
+export async function embeddingStatus(sql: Sql, vaultId: string, model: string): Promise<EmbeddingStatus> {
+  const m = normalizeModelName(model);
+  const rows = await sql<{ model: string | null; n: number }[]>`
+    select case when embedding is null then null else embedding_model end as model, count(*)::int as n
+    from chunks where vault_id = ${vaultId} group by 1`;
+  const out: EmbeddingStatus = { current: 0, stale: 0, missing: 0, staleModels: [] };
+  for (const r of rows) {
+    if (r.model === null) out.missing += r.n;
+    else if (r.model === m) out.current += r.n;
+    else {
+      out.stale += r.n;
+      out.staleModels.push(r.model);
+    }
+  }
+  return out;
+}
+
+export interface ReembedResult {
+  embedded: number;
+  reused: number;
+  tokens: number;
+  /** The vector index was built again for the dimensions of the new model. */
+  indexRebuilt: boolean;
+}
+
+/**
+ * Durable task: moves a vault to the configured embedding model (plan §2.4, invariant 3).
+ *
+ * 1. `prepare`: when the vector index of the partition is for other dimensions, it is dropped
+ *    first: the index expression casts every vector to the old dimensions and would refuse the
+ *    new ones. Until the end, the vault answers with full-text only.
+ * 2. `round`: chunks without a vector or with a vector of another model get a new one, in
+ *    rounds with a checkpoint each; a restart continues where it stopped.
+ * 3. `index`: the dropped index is built for the new dimensions.
+ */
+export function defineReembedVaultTask(o: { vaults: () => VaultStore; dims: number; make: () => EmbeddingIndexer | null; perRound?: number }) {
+  return defineTask<{ vaultId: string; model: string }, ReembedResult & { dropped: boolean }, ReembedResult>({
+    name: "reembed-vault",
+    version: 1,
+    firstPhase: "prepare",
+    maxAttempts: 20,
+    initial: () => ({ embedded: 0, reused: 0, tokens: 0, indexRebuilt: false, dropped: false }),
+    phases: {
+      prepare: async (c) => {
+        const vaults = o.vaults();
+        const v = await vaults.get(c.task.input.vaultId);
+        if (!v) return c.done({ embedded: 0, reused: 0, tokens: 0, indexRebuilt: false });
+        const dims = v.vectorIndex === "none" ? null : await vaults.vectorIndexDims(v.id);
+        const dropped = v.vectorIndex !== "none" && dims !== o.dims;
+        if (dropped) await vaults.dropVectorIndex(v.id);
+        return c.next("round", { ...c.task.state, dropped });
+      },
+      round: async (c) => {
+        const indexer = o.make();
+        if (!indexer) throw new Error("no embedding model is configured");
+        const r = await indexer.run(c.task.input.vaultId, o.perRound ?? 2000, c.signal);
+        const state = { ...c.task.state, embedded: c.task.state.embedded + r.embedded, reused: c.task.state.reused + r.reused, tokens: c.task.state.tokens + r.tokens };
+        return r.remaining > 0 && r.embedded + r.reused > 0 ? c.next("round", state) : c.next("index", state);
+      },
+      index: async (c) => {
+        const { dropped, ...result } = c.task.state;
+        const vaults = o.vaults();
+        const v = await vaults.get(c.task.input.vaultId);
+        let rebuilt = false;
+        // also an index left missing by a migration interrupted between drop and create
+        if (v && v.vectorIndex !== "none" && (dropped || (await vaults.vectorIndexDims(v.id)) !== o.dims)) {
+          await vaults.setVectorIndex(v.id, v.vectorIndex);
+          rebuilt = true;
+        }
+        log.info("vault re-embedded", { vaultId: c.task.input.vaultId, model: c.task.input.model, ...result, indexRebuilt: rebuilt });
+        return c.done({ ...result, indexRebuilt: rebuilt });
+      },
+    },
+  });
+}
+export type ReembedVaultTask = ReturnType<typeof defineReembedVaultTask>;
+
+/** Starts the migration of a vault (id or slug) to `model`; one task per vault and model. */
+export async function startReembed(sql: Sql, task: ReembedVaultTask, vault: string, model: string): Promise<{ taskId: string; vaultId: string; created: boolean; status: EmbeddingStatus }> {
+  const [v] = await sql<{ id: string }[]>`select id from vaults where id = ${vault} or slug = ${vault}`;
+  if (!v) throw new Error(`Vault sconosciuto: ${vault}.`);
+  const m = normalizeModelName(model);
+  const t = await submitTask(sql, task, { vaultId: v.id, model: m }, { requestId: `reembed:${v.id}:${m}`, priority: 3 });
+  return { taskId: t.id, vaultId: v.id, created: t.created, status: await embeddingStatus(sql, v.id, m) };
 }

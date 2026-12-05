@@ -17,6 +17,8 @@ export const EXPLAIN_ADMIN: Record<string, string> = {
     t("Le sorgenti sono i documenti veri che sono stati caricati: PDF, email, fogli di calcolo. Il server li legge in quattro passi: li mette al sicuro (I0), legge le parole (I1), capisce il significato (I2), scrive una pagina di riassunto (I3). Con «Modifica» cambi il titolo e quanto è segreto un documento."),
   import:
     t("Un import prende tanti documenti tutti insieme da una cartella del server, come svuotare uno scatolone. Puoi dirgli di andare piano o di lavorare solo di notte, così il server non si stanca quando le persone lavorano."),
+  connettori:
+    t("Un connettore è come un postino che passa a intervalli: apre una casella di posta o una cartella condivisa, prende i documenti nuovi e li mette nel vault. Non cancella e non sposta niente dove li prende. La password resta chiusa in cassaforte sul server."),
   task:
     t("I task sono i lavori lunghi che il server fa da solo, uno dopo l'altro, come una lista di compiti. Se il server si spegne, ricomincia dal punto dove era. Un compito con priorità 0 passa davanti a tutti gli altri."),
   modelli:

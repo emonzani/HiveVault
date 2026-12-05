@@ -10,6 +10,12 @@
  * Facts change over time (seats increase, new technical contact, deadline moved, database
  * replaced): the expected answer is the latest value, which tests "compiled truth + timeline".
  *
+ * Question kinds: "lookup" (one fact, named subject), "updated" (the fact changed), "decision",
+ * "relational", "incrocio" (two documents), "contradiction" (a later document states a wrong
+ * value) and "parafrasi" (a lookup asked with other words than the documents use).
+ * The second wave of contradictions comes from its own random stream and is written after every
+ * other document: the documents of the first wave stay the same for a seed.
+ *
  * Usage: npm run corpus -- --seed 42 --clients 12 --noise 200 --out data/corpus/dev
  */
 import { mkdir, writeFile, rm } from "node:fs/promises";
@@ -57,7 +63,7 @@ interface Question {
   factIds: string[];
   sources: string[];
   /** "incrocio": two facts of two documents, joined by an entity (project -> client -> fact); the answer lists both ("client; value"). */
-  kind: "lookup" | "updated" | "relational" | "decision" | "contradiction" | "incrocio";
+  kind: "lookup" | "updated" | "relational" | "decision" | "contradiction" | "incrocio" | "parafrasi";
 }
 
 const args = parseArgs(process.argv.slice(2));
@@ -389,6 +395,54 @@ for (let i = 0; i < args.noise; i++) {
 }
 
 // ---------------------------------------------------------------------------
+// Second wave of contradictions: internal summaries that state an old or wrong value of the
+// seats or of the technical contact. Own random stream, written last (see the header).
+// ---------------------------------------------------------------------------
+const r2 = rng(args.seed + 7919);
+for (const c of world.clients) {
+  if (r2() >= 0.5) continue;
+  const seats = latest(c.id, "postazioni");
+  const tech = latest(c.id, "referente_tecnico");
+  const byTech = r2() < 0.5 && c.contacts.length > 2;
+  const wrongTech = byTech ? world.people.get(c.contacts.find((x) => P(x).name !== tech.value && x !== c.salesContact) ?? "")?.name : undefined;
+  const d = addDays(seats.validFrom > tech.validFrom ? seats.validFrom : tech.validFrom, 10 + Math.floor(r2() * 60));
+  const author = world.employees[Math.floor(r2() * world.employees.length)]!;
+  const reader = world.employees.find((e) => e !== author)!;
+  if (wrongTech) {
+    const e = email({
+      from: author,
+      to: [reader],
+      subject: `Riepilogo cliente ${c.name}`,
+      date: d,
+      dir: c.id.slice(4),
+      body: `Ciao ${firstName(reader)},
+
+ti giro un riepilogo veloce su ${c.name} prima della riunione: usano ${c.product} e per le questioni tecniche il contatto è ${wrongTech}.
+
+A dopo,
+${firstName(author)}`,
+    });
+    contradictions.push({ doc: e.path, factId: tech.id, statedValue: wrongTech, trueValue: tech.value });
+  } else {
+    const wrong = String(Math.max(5, Number(seats.value) - (1 + Math.floor(r2() * 4)) * 25));
+    const e = email({
+      from: author,
+      to: [reader],
+      subject: `Riepilogo cliente ${c.name}`,
+      date: d,
+      dir: c.id.slice(4),
+      body: `Ciao ${firstName(reader)},
+
+ti giro un riepilogo veloce su ${c.name} prima della riunione: hanno ${wrong} postazioni di ${c.product}.
+
+A dopo,
+${firstName(author)}`,
+    });
+    contradictions.push({ doc: e.path, factId: seats.id, statedValue: wrong, trueValue: seats.value });
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Evaluation questions from the latest facts
 // ---------------------------------------------------------------------------
 const questions: Question[] = [];
@@ -396,12 +450,19 @@ let qn = 0;
 const q = (question: string, f: Fact, kind: Question["kind"], answer = f.value) =>
   questions.push({ id: `q${++qn}`, question, answer, factIds: [f.id], sources: f.sources, kind });
 
+/** Kind of a question on the latest value of a fact: a contradicted fact first, then a changed one. */
+const kindOf = (f: Fact): Question["kind"] => (contradictions.some((x) => x.factId === f.id) ? "contradiction" : f.supersedes ? "updated" : "lookup");
 for (const c of world.clients) {
   const tech = latest(c.id, "referente_tecnico");
-  q(`Chi è il referente tecnico di ${c.name}?`, tech, tech.supersedes ? "updated" : "lookup");
+  q(`Chi è il referente tecnico di ${c.name}?`, tech, kindOf(tech));
   const seats = latest(c.id, "postazioni");
-  q(`Quante postazioni di ${c.product} ha ${c.name}?`, seats, seats.supersedes ? "updated" : "lookup");
+  q(`Quante postazioni di ${c.product} ha ${c.name}?`, seats, kindOf(seats));
   q(`Quando scade il contratto di ${c.name}?`, latest(c.id, "scadenza_contratto"), "lookup", itDate(latest(c.id, "scadenza_contratto").value));
+  q(`Qual è il canone mensile per postazione di ${c.name}?`, latest(c.id, "canone_postazione_eur"), "lookup");
+  q(`Chi è il referente acquisti di ${c.name}?`, latest(c.id, "referente_acquisti"), "lookup");
+  // other words than the documents use ("riferimento", "aspetti tecnici", "si rinnova")
+  if (!tech.supersedes && !contradictions.some((x) => x.factId === tech.id)) q(`A chi devo scrivere per i problemi tecnici di ${c.name}?`, tech, "parafrasi");
+  q(`Fino a quando siamo sotto contratto con ${c.name}?`, latest(c.id, "scadenza_contratto"), "parafrasi", itDate(latest(c.id, "scadenza_contratto").value));
 }
 for (const p of world.projects) {
   q(`Chi è il project manager del ${p.name}?`, latest(p.id, "project_manager"), "lookup");
@@ -418,6 +479,9 @@ for (const p of world.projects) {
   const dl = latest(p.id, "consegna");
   const contra = contradictions.find((x) => x.factId === dl.id);
   q(`Qual è la data di consegna del ${p.name}?`, dl, contra ? "contradiction" : dl.supersedes ? "updated" : "lookup", itDate(dl.value));
+  q(`Quale stack tecnologico usa il ${p.name}?`, latest(p.id, "stack"), "lookup");
+  q(`Per quale cliente lavoriamo nel ${p.name}?`, latest(p.id, "cliente"), "lookup");
+  if (!contra && !dl.supersedes) q(`Entro quando dobbiamo chiudere il ${p.name}?`, dl, "parafrasi", itDate(dl.value));
 }
 for (const e of world.employees) {
   const ps = world.projects.filter((p) => p.team.includes(e.id) || p.pm === e.id);

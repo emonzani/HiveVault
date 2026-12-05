@@ -7,6 +7,7 @@
   import { ADMIN_SECTIONS, ws, type AdminSection } from "../../../lib/workspace.svelte.ts";
   import Audit from "./Audit.svelte";
   import Backup from "./Backup.svelte";
+  import Connectors from "./Connectors.svelte";
   import Grants from "./Grants.svelte";
   import Imports from "./Imports.svelte";
   import Models from "./Models.svelte";
@@ -56,6 +57,8 @@
           <Sources vault={id} />
         {:else if section === "import"}
           <Imports />
+        {:else if section === "connettori"}
+          <Connectors />
         {:else if section === "task"}
           <Tasks selected={id} />
         {:else if section === "modelli"}

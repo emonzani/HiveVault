@@ -4,6 +4,7 @@ export * from "./pipeline.ts";
 export * from "./service.ts";
 export * from "./sources.ts";
 export * from "./import.ts";
+export * from "./connectors.ts";
 export * from "./idle.ts";
 export * from "./names.ts";
 export * from "./extract.ts";

@@ -190,14 +190,15 @@ export class IngestService {
   }
 
   /**
-   * Deletes the link sources replaced by a newer download once the newer one is compiled (I3, or
-   * indexed when it is not to compile) and no other page cites them; cited ones stay as sources
-   * of what those pages say. Returns how many went.
+   * Deletes the link sources replaced by a newer download, and the imported or connector files
+   * replaced by a changed version (import sync, connectors), once the newer one is compiled (I3, or indexed when it is not
+   * to compile) and no other page cites them; cited ones stay as sources of what those pages say.
+   * Returns how many went.
    */
   async dropReplaced(vaultId: string, limit = 50): Promise<number> {
     const rows = await this.sql<{ id: string }[]>`
       select o.id from sources o join sources n on n.id = o.meta->>'replacedBy'
-      where o.vault_id = ${vaultId} and o.origin = 'link' and o.parent_id is null
+      where o.vault_id = ${vaultId} and o.origin in ('link', 'import', 'connector') and o.parent_id is null
         and (n.level >= 3 or (not n.compile and n.level >= 1)) and not coalesce((o.meta->>'keep')::boolean, false)
       order by o.created_at limit ${limit}`;
     let n = 0;

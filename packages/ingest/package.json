@@ -15,6 +15,7 @@
     "@cb/models": "0.0.1",
     "@cb/parsers": "0.0.1",
     "@cb/shared": "0.0.1",
-    "@cb/tasks": "0.0.1"
+    "@cb/tasks": "0.0.1",
+    "imapflow": "^2.12.2"
   }
 }

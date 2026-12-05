@@ -7,12 +7,21 @@
  *           priority). Rate limit (files/s), time window ("19:00-07:00"), pause and cancel are
  *           checked between batches; every batch is a checkpoint.
  *
+ * Sync (migration 020): a job with `syncMinutes` sleeps after the store phase and scans again.
+ * A changed file replaces its earlier source (`meta.replacedBy`, deleted by `dropReplaced` once
+ * the new one is ready). A file not found by a complete scan becomes "gone"; with
+ * `removeMissing` its source is deleted, unless that is a mass change (`isMassChange`): then an
+ * administrator confirms (`ImportService.removeMissing`), and a checkpoint is saved first.
+ * A scan that could not read a folder, or found no file at all (a share not mounted), marks
+ * nothing as gone.
+ *
  * Safety: the root must be inside one of the allowed import roots (IMPORT_ROOTS), resolved
  * through symlinks — an admin cannot import arbitrary server files (the master key!).
  */
 import { constants, type BigIntStats } from "node:fs";
 import { lstat, open, opendir, readlink, realpath, stat, type FileHandle } from "node:fs/promises";
 import path from "node:path";
+import { CheckpointStore, isMassChange, PageStore } from "@cb/brain";
 import type { Sql } from "@cb/db";
 import { createLogger, newId } from "@cb/shared";
 import { defineTask, submitTask, type TaskDefinition, type TaskEngine } from "@cb/tasks";
@@ -32,6 +41,10 @@ export interface ImportJob {
   filesPerSec: number | null;
   windowHours: string | null;
   compile: boolean;
+  /** Minutes between two scans; null: the job scans once (and again on request). */
+  syncMinutes: number | null;
+  /** Delete the sources of files that are no longer in the folder. */
+  removeMissing: boolean;
   status: "queued" | "running" | "paused" | "done" | "failed" | "cancelled";
   taskId: string | null;
   stats: ImportStats;
@@ -54,10 +67,20 @@ export interface ImportStats {
   filesPerSec?: number;
   scanSeconds?: number;
   etaSeconds?: number | null;
+  /** Files no longer in the folder (last complete scan). */
+  gone?: number;
+  /** Sources of gone files deleted, and held for an administrator (mass change). */
+  removed?: number;
+  goneHeld?: number;
+  /** Earlier versions of changed files, replaced. */
+  replaced?: number;
+  /** The scan could not read every folder: nothing was marked as gone. */
+  incomplete?: boolean;
+  nextSyncAt?: string | null;
 }
 
 const JOB_COLS = `id, vault_id as "vaultId", root, include, exclude, classification, max_file_bytes as "maxFileBytes",
-  files_per_sec as "filesPerSec", window_hours as "windowHours", compile, status, task_id as "taskId", stats, error,
+  files_per_sec as "filesPerSec", window_hours as "windowHours", compile, sync_minutes as "syncMinutes", remove_missing as "removeMissing", status, task_id as "taskId", stats, error,
   created_by as "createdBy", created_at as "createdAt", updated_at as "updatedAt", started_at as "startedAt", finished_at as "finishedAt"`;
 
 /** Glob to RegExp: `**` any depth, `*` within a segment, `?` one character. Case-insensitive. */
@@ -187,6 +210,48 @@ export interface ImportDeps {
   name?: string;
   /** Files stored in parallel inside a batch (default 16). */
   concurrency?: number;
+  /** Deletes a source with its children and compiled page (`IngestService.remove`); without it, gone files keep their sources. */
+  remove?: (sourceId: string) => Promise<unknown>;
+}
+
+/**
+ * Deletes the sources of the files of a job that are no longer in its folder. A removal of more
+ * than a fifth of the vault (`isMassChange`) needs `confirm`; confirmed, a checkpoint of the
+ * vault is saved first. A source that other pages cite stays (the error of `remove`).
+ */
+export async function removeMissing(
+  sql: Sql,
+  jobId: string,
+  remove: (sourceId: string) => Promise<unknown>,
+  o: { confirm?: boolean; by?: string | null } = {},
+): Promise<{ removed: number; kept: number; held: number }> {
+  const [j] = await sql<{ vaultId: string; root: string }[]>`select vault_id as "vaultId", root from import_jobs where id = ${jobId}`;
+  if (!j) throw new ImportError("Import non trovato.");
+  const gone = await sql<{ rel_path: string; source_id: string }[]>`
+    select rel_path, source_id from import_files where job_id = ${jobId} and status = 'gone' and source_id is not null order by rel_path`;
+  if (!gone.length) return { removed: 0, kept: 0, held: 0 };
+  const [{ total }] = (await sql`select count(*)::int as total from sources where vault_id = ${j.vaultId} and parent_id is null`) as unknown as [{ total: number }];
+  if (isMassChange(total, gone.length)) {
+    if (!o.confirm) return { removed: 0, kept: 0, held: gone.length };
+    await new CheckpointStore(sql, new PageStore(sql)).create(j.vaultId, `Prima di togliere ${gone.length} file non più presenti in ${j.root}`.slice(0, 200), { by: o.by ?? null, kind: "auto" });
+  }
+  let removed = 0;
+  let kept = 0;
+  for (const g of gone) {
+    // another job, or an upload, may share the source (same bytes): it stays while another file has it
+    const [other] = await sql`select 1 from import_files where source_id = ${g.source_id} and status <> 'gone' limit 1`;
+    try {
+      if (!other) await remove(g.source_id);
+      removed++;
+    } catch (e) {
+      kept++;
+      log.info("gone file kept", { job: jobId, path: g.rel_path, reason: String((e as Error).message ?? e) });
+      await sql`update import_files set reason = ${`kept: ${String((e as Error).message ?? e)}`.slice(0, 300)} where job_id = ${jobId} and rel_path = ${g.rel_path}`;
+      continue;
+    }
+    await sql`update import_files set source_id = null, reason = 'removed' where job_id = ${jobId} and rel_path = ${g.rel_path}`;
+  }
+  return { removed, kept, held: 0 };
 }
 
 export type ImportTask = TaskDefinition<{ jobId: string }, { phaseStarted?: number }, { stored: number }>;
@@ -209,6 +274,9 @@ export function defineImportTask(d: ImportDeps): ImportTask {
         if (!j || j.status === "cancelled") return c.done({ stored: 0 });
         await sql`update import_jobs set status = 'running', started_at = coalesce(started_at, now()), error = null, updated_at = now() where id = ${j.id}`;
         const t0 = Date.now();
+        // files seen by this scan get seen_at >= scanStart; the others are no longer in the folder
+        const [{ scanStart }] = (await sql`select clock_timestamp() as "scanStart"`) as unknown as [{ scanStart: Date }];
+        let unreadable = 0;
         const include = j.include.map(globToRegExp);
         const exclude = j.exclude.map(globToRegExp);
         let scanned = 0;
@@ -222,7 +290,7 @@ export function defineImportTask(d: ImportDeps): ImportTask {
             on conflict (job_id, rel_path) do update set
               status = case
                 when import_files.size <> excluded.size or import_files.mtime_ms <> excluded.mtime_ms then excluded.status
-                when import_files.status = 'error' then 'pending'   -- a rescan retries errors
+                when import_files.status in ('error', 'gone') then 'pending'   -- a rescan retries errors; a file is back
                 else import_files.status end,
               size = excluded.size, mtime_ms = excluded.mtime_ms, reason = excluded.reason, seen_at = now()`;
           await setStats(j.id, { scanned });
@@ -236,6 +304,7 @@ export function defineImportTask(d: ImportDeps): ImportTask {
             dir = await opendir(path.join(j.root, rel));
           } catch (e) {
             log.warn("cannot read folder", { job: j.id, folder: rel, error: String(e) });
+            unreadable++;
             continue;
           }
           for await (const ent of dir) {
@@ -259,9 +328,17 @@ export function defineImportTask(d: ImportDeps): ImportTask {
           }
         }
         await flush();
-        const [{ pending }] = (await sql`select count(*)::int as pending from import_files where job_id = ${j.id} and status = 'pending'`) as unknown as [{ pending: number }];
-        await setStats(j.id, { scanned, pending, scanSeconds: Math.round((Date.now() - t0) / 1000) });
-        log.info("scan done", { job: j.id, scanned, pending });
+        // only a complete scan says a file is gone: an unreadable folder or an empty root (a share
+        // not mounted) would else make every file of the vault look deleted
+        const complete = unreadable === 0 && scanned > 0;
+        if (complete) {
+          await sql`update import_files set status = 'gone', reason = 'missing' where job_id = ${j.id} and seen_at < ${scanStart} and status <> 'gone'`;
+        } else log.warn("incomplete scan: no file marked as gone", { job: j.id, scanned, unreadable });
+        const [{ pending, gone }] = (await sql`
+          select count(*) filter (where status = 'pending')::int as pending, count(*) filter (where status = 'gone')::int as gone
+          from import_files where job_id = ${j.id}`) as unknown as [{ pending: number; gone: number }];
+        await setStats(j.id, { scanned, pending, gone, incomplete: !complete, nextSyncAt: null, scanSeconds: Math.round((Date.now() - t0) / 1000) });
+        log.info("scan done", { job: j.id, scanned, pending, gone });
         return c.next("store", { phaseStarted: Date.now() });
       },
 
@@ -274,26 +351,36 @@ export function defineImportTask(d: ImportDeps): ImportTask {
         if (j.status === "paused") return c.sleepUntil(new Date(Date.now() + 15_000), "store", c.task.state);
         if (!inWindow(j.windowHours)) return c.sleepUntil(nextWindowStart(j.windowHours!), "store", c.task.state);
 
-        const files = await sql<{ rel_path: string }[]>`
-          select rel_path from import_files where job_id = ${j.id} and status = 'pending' order by rel_path limit ${batch}`;
+        const files = await sql<{ rel_path: string; prev: string | null }[]>`
+          select rel_path, source_id as prev from import_files where job_id = ${j.id} and status = 'pending' order by rel_path limit ${batch}`;
         if (!files.length) {
+          let removal: { removed: number; held: number } = { removed: 0, held: 0 };
+          if (j.removeMissing && d.remove) removal = await removeMissing(sql, j.id, d.remove);
           const s = await sql<{ status: string; n: number }[]>`select status, count(*)::int as n from import_files where job_id = ${j.id} group by status`;
           const by = Object.fromEntries(s.map((r) => [r.status, r.n]));
-          await setStats(j.id, { pending: 0, stored: by.stored ?? 0, skipped: by.skipped ?? 0, errors: by.error ?? 0, etaSeconds: 0 });
+          const nextSync = j.syncMinutes ? new Date(Date.now() + j.syncMinutes * 60_000) : null;
+          await setStats(j.id, {
+            pending: 0, stored: by.stored ?? 0, skipped: by.skipped ?? 0, errors: by.error ?? 0, gone: by.gone ?? 0, etaSeconds: 0,
+            removed: (j.stats.removed ?? 0) + removal.removed, goneHeld: removal.held, nextSyncAt: nextSync?.toISOString() ?? null,
+          });
           await sql`update import_jobs set status = 'done', finished_at = now(), updated_at = now() where id = ${j.id}`;
-          await d.store.log(j.vaultId, "import", `Import completato: ${j.root}`, j.id, by);
+          await d.store.log(j.vaultId, "import", `Import completato: ${j.root}`, j.id, { ...by, ...removal });
+          if (removal.held) await d.store.log(j.vaultId, "import", `${removal.held} file non più presenti in ${j.root}: la rimozione aspetta la conferma di un amministratore`, j.id, { held: removal.held });
+          // sync: the same task scans again later (cancel ends it: the scan finds the job cancelled)
+          if (nextSync) return c.sleepUntil(nextSync, "scan", {});
           return c.done({ stored: by.stored ?? 0 });
         }
         const t0 = Date.now();
         let stored = 0;
         let duplicates = 0;
+        let replaced = 0;
         let errors = 0;
         let bytes = 0;
         // Files of a batch are stored in parallel (I/O bound: read, encrypt, write, 4 small
         // queries). With a rate limit the files go one by one, paced.
         const concurrency = j.filesPerSec ? 1 : (d.concurrency ?? 16);
         let next = 0;
-        const one = async (f: { rel_path: string }) => {
+        const one = async (f: { rel_path: string; prev: string | null }) => {
           c.signal.throwIfAborted();
           let fh: FileHandle | undefined;
           try {
@@ -314,6 +401,12 @@ export function defineImportTask(d: ImportDeps): ImportTask {
               const t = await submitTask(sql, d.ingestTask, { sourceId: source.id }, { requestId: `ingest:${source.id}:${source.sha256}`, priority: 2 });
               await sql`update sources set task_id = ${t.id} where id = ${source.id} and task_id is null`;
             } else duplicates++;
+            // a changed file: its earlier version goes once the new one is ready (dropReplaced), unless another file still has it
+            if (f.prev && f.prev !== source.id) {
+              await sql`update sources set meta = meta || ${sql.json({ replacedBy: source.id } as never)}
+                        where id = ${f.prev} and not exists (select 1 from import_files where source_id = ${f.prev} and status <> 'gone' and not (job_id = ${j.id} and rel_path = ${f.rel_path}))`;
+              replaced++;
+            }
             await sql`update import_files set status = 'stored', sha256 = ${source.sha256}, source_id = ${source.id}, reason = ${created ? null : "duplicate"} where job_id = ${j.id} and rel_path = ${f.rel_path}`;
             stored++;
             bytes += source.size;
@@ -341,6 +434,7 @@ export function defineImportTask(d: ImportDeps): ImportTask {
         await setStats(j.id, {
           stored: totalStored,
           duplicates: (prev.duplicates ?? 0) + duplicates,
+          replaced: (prev.replaced ?? 0) + replaced,
           errors: (prev.errors ?? 0) + errors,
           bytes: (prev.bytes ?? 0) + bytes,
           pending,
@@ -359,6 +453,7 @@ export class ImportService {
     private readonly engine: TaskEngine,
     private readonly task: ImportTask,
     private readonly roots: string[],
+    private readonly remove?: (sourceId: string) => Promise<unknown>,
   ) {}
 
   /** Resolves the root through symlinks and checks it is inside an allowed import root. */
@@ -378,14 +473,14 @@ export class ImportService {
     return real;
   }
 
-  async create(o: { vaultId: string; root: string; include?: string[]; exclude?: string[]; classification?: number; maxFileBytes?: number; filesPerSec?: number | null; windowHours?: string | null; compile?: boolean; createdBy?: string | null }): Promise<ImportJob> {
+  async create(o: { vaultId: string; root: string; include?: string[]; exclude?: string[]; classification?: number; maxFileBytes?: number; filesPerSec?: number | null; windowHours?: string | null; compile?: boolean; syncMinutes?: number | null; removeMissing?: boolean; createdBy?: string | null }): Promise<ImportJob> {
     const root = await this.checkRoot(o.root);
     if (o.windowHours && !/^\d{1,2}:\d{2}-\d{1,2}:\d{2}$/.test(o.windowHours)) throw new ImportError('Finestra oraria non valida: usa il formato "19:00-07:00".');
     const id = newId("imp");
     const [j] = await this.sql<ImportJob[]>`
-      insert into import_jobs (id, vault_id, root, include, exclude, classification, max_file_bytes, files_per_sec, window_hours, compile, created_by)
+      insert into import_jobs (id, vault_id, root, include, exclude, classification, max_file_bytes, files_per_sec, window_hours, compile, sync_minutes, remove_missing, created_by)
       values (${id}, ${o.vaultId}, ${root}, ${o.include ?? []}, ${o.exclude ?? []}, ${o.classification ?? 1}, ${o.maxFileBytes ?? 524_288_000},
-              ${o.filesPerSec ?? null}, ${o.windowHours ?? null}, ${o.compile ?? false}, ${o.createdBy ?? null})
+              ${o.filesPerSec ?? null}, ${o.windowHours ?? null}, ${o.compile ?? false}, ${o.syncMinutes ?? null}, ${o.removeMissing ?? false}, ${o.createdBy ?? null})
       returning ${this.sql.unsafe(JOB_COLS)}`;
     const t = await this.engine.submit(this.task, { jobId: id }, { requestId: `import:${id}:0`, priority: 2 });
     await this.sql`update import_jobs set task_id = ${t.id} where id = ${id}`;
@@ -398,7 +493,7 @@ export class ImportService {
    */
   async update(
     id: string,
-    o: { include?: string[]; exclude?: string[]; classification?: number; maxFileBytes?: number; filesPerSec?: number | null; windowHours?: string | null; compile?: boolean },
+    o: { include?: string[]; exclude?: string[]; classification?: number; maxFileBytes?: number; filesPerSec?: number | null; windowHours?: string | null; compile?: boolean; syncMinutes?: number | null; removeMissing?: boolean },
   ): Promise<ImportJob> {
     if (o.windowHours && !/^\d{1,2}:\d{2}-\d{1,2}:\d{2}$/.test(o.windowHours)) throw new ImportError('Finestra oraria non valida: usa il formato "19:00-07:00".');
     const has = (k: keyof typeof o) => k in o;
@@ -411,11 +506,32 @@ export class ImportService {
         files_per_sec = case when ${has("filesPerSec")} then ${o.filesPerSec ?? null}::float8 else files_per_sec end,
         window_hours = case when ${has("windowHours")} then ${o.windowHours ?? null} else window_hours end,
         compile = coalesce(${o.compile ?? null}::boolean, compile),
+        sync_minutes = case when ${has("syncMinutes")} then ${o.syncMinutes ?? null}::int else sync_minutes end,
+        remove_missing = coalesce(${o.removeMissing ?? null}::boolean, remove_missing),
         updated_at = now()
       where id = ${id}
       returning ${this.sql.unsafe(JOB_COLS)}`;
     if (!j) throw new ImportError("Import non trovato.");
+    // a job that now syncs and has finished: its task scans again at the next interval
+    if (has("syncMinutes") && j.syncMinutes && j.status === "done") await this.wake(j, new Date(Date.now() + j.syncMinutes * 60_000));
     return j;
+  }
+
+  /** The task of a finished job scans again at `at` (at once by default). A finished task gets a new one. */
+  private async wake(j: ImportJob, at = new Date()): Promise<void> {
+    const r = await this.sql`update tasks set run_after = ${at}, updated_at = now() where id = ${j.taskId} and status = 'sleeping'`;
+    if (r.count) return;
+    const t = await this.engine.submit(this.task, { jobId: j.id }, { requestId: `import:${j.id}:${Date.now()}`, priority: 2, runAfter: at });
+    await this.sql`update import_jobs set task_id = ${t.id} where id = ${j.id}`;
+  }
+
+  /** Deletes the sources of the files no longer in the folder; a mass change needs `confirm` (see `removeMissing`). */
+  async removeMissing(id: string, o: { confirm?: boolean; by?: string | null } = {}): Promise<{ removed: number; kept: number; held: number }> {
+    if (!this.remove) throw new ImportError("La rimozione non è disponibile in questo processo.");
+    const r = await removeMissing(this.sql, id, this.remove, o);
+    if (r.held) throw new ImportError(`La rimozione toglierebbe ${r.held} documenti, più di un quinto del vault. Conferma di nuovo: prima viene salvato un punto di ripristino.`);
+    await this.sql`update import_jobs set stats = stats || ${this.sql.json({ goneHeld: 0 } as never)} || jsonb_build_object('removed', coalesce((stats->>'removed')::int, 0) + ${r.removed}::int), updated_at = now() where id = ${id}`;
+    return r;
   }
 
   async get(id: string): Promise<(ImportJob & { ingest: Record<string, number> }) | undefined> {
@@ -434,9 +550,10 @@ export class ImportService {
   }
 
   async setStatus(id: string, status: "paused" | "running" | "cancelled"): Promise<void> {
+    // a syncing job between two scans can be cancelled: its task ends at the next scan
     const r = await this.sql`
       update import_jobs set status = ${status}, updated_at = now()
-      where id = ${id} and status in ('queued', 'running', 'paused')`;
+      where id = ${id} and (status in ('queued', 'running', 'paused') or (${status} = 'cancelled' and status = 'done' and sync_minutes is not null))`;
     if (!r.count) throw new ImportError("L'import non è in corso.");
   }
 
@@ -447,9 +564,10 @@ export class ImportService {
     if (j.status === "running" || j.status === "queued") throw new ImportError("L'import è ancora in corso.");
     await this.checkRoot(j.root);
     await this.sql`update import_jobs set status = 'queued', finished_at = null, stats = stats - 'etaSeconds', updated_at = now() where id = ${id}`;
-    const t = await this.engine.submit(this.task, { jobId: id }, { requestId: `import:${id}:${Date.now()}`, priority: 2 });
-    await this.sql`update import_jobs set task_id = ${t.id} where id = ${id}`;
-    return t.id;
+    // a syncing job has a sleeping task: it scans now instead of a second task
+    await this.wake(j);
+    const [row] = await this.sql<{ taskId: string }[]>`select task_id as "taskId" from import_jobs where id = ${id}`;
+    return row!.taskId;
   }
 }
 

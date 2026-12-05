@@ -1,12 +1,12 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { AuthService } from "@cb/auth";
+import { AuthService, SecretBox } from "@cb/auth";
 import { createS3Client, FsBlobStore, loadBlobConfig, loadMasterKey, S3BlobStore, type BlobStore } from "@cb/blobs";
 import { checkClusterConfig, connectRedis, limitFor, loadClusterConfig, RedisRateCounter, RedisSemaphore, serverKey, type RateCounter, type Redis } from "@cb/cluster";
-import { EmbeddingIndexer, PageStore, SearchEngine, VaultStore } from "@cb/brain";
+import { defineReembedVaultTask, EmbeddingIndexer, PageStore, SearchEngine, VaultStore, type ReembedVaultTask } from "@cb/brain";
 import { createDb, migrate, type Sql } from "@cb/db";
 import { Curator, defineDreamScheduler, defineDreamTask, defineLinkTask, type DreamTask } from "@cb/hive";
-import { Compiler, defineIdleCompileTask, defineImportTask, defineIngestTask, ImportService, IngestService, SourceStore, type IngestTask } from "@cb/ingest";
+import { Compiler, ConnectorService, defineConnectorTask, defineIdleCompileTask, defineImportTask, defineIngestTask, ImportService, IngestService, SourceStore, type IngestTask } from "@cb/ingest";
 import { MetricsService } from "@cb/metrics";
 import { createModelsRuntime, EXTRACT_POOL, type ModelsRuntime } from "@cb/models";
 import { PARSER_VERSIONS, ParserPool } from "@cb/parsers";
@@ -28,6 +28,7 @@ export interface Services {
   /** The compiler of the ingest pipeline (benchmarks call it directly). */
   compiler: Compiler;
   imports: ImportService;
+  connectors: ConnectorService;
   engine: TaskEngine;
   egress: EgressGuard;
   curator: Curator;
@@ -39,6 +40,8 @@ export interface Services {
   /** Request counter shared by the nodes (Redis); null without REDIS_URL. */
   sharedRateCounter: RateCounter | null;
   dream: DreamTask;
+  reembed: ReembedVaultTask;
+  embedModel: string;
   settings: Settings;
   metrics: MetricsService;
   modelsAdmin: ModelsAdmin;
@@ -137,7 +140,8 @@ export async function createServices(cfg: ServerConfig, o: { models?: boolean; w
       };
     },
   });
-  const importTask = defineImportTask({ sql: workerSql, store, ingestTask, roots: cfg.importRoots });
+  // sources of files deleted from an import folder (sync with removeMissing); `ingest` exists when the task runs
+  const importTask = defineImportTask({ sql: workerSql, store, ingestTask, roots: cfg.importRoots, remove: (id) => ingest.remove(id) });
   const pages = new PageStore(workerSql);
   const dreamTask = defineDreamTask({
     sql: workerSql,
@@ -160,6 +164,15 @@ export async function createServices(cfg: ServerConfig, o: { models?: boolean; w
     live: () => settings.get("dream"),
   });
   const dreamScheduler = defineDreamScheduler({ sql: workerSql, dream: dreamTask, window: cfg.dream.window, liveWindow: () => settings.get("dream").window, retention: () => ({ auditDays: cfg.dream.auditDays, taskDays: cfg.dream.taskDays, readDays: settings.get("privacy").readRetentionDays }) });
+  // migration to the configured embedding model (after a model change), started by an administrator
+  const reembedTask = defineReembedVaultTask({
+    vaults: () => new VaultStore(workerSql, dims),
+    dims,
+    make: () => (embedConfigured ? new EmbeddingIndexer(workerSql, models.dispatcher, { model: modelsCfg.embed.modelId, replaceStale: true }) : null),
+  });
+  // mailboxes and file shares read at an interval; the password sealed with a key of the master key
+  const connectorSecrets = new SecretBox(masterKey, "connectors");
+  const connectorTask = defineConnectorTask({ sql: workerSql, store, ingestTask, secrets: connectorSecrets, remove: (id) => ingest.remove(id) });
   const linkTask = defineLinkTask({ sql: workerSql, pages: new PageStore(workerSql), intervalMs: cfg.linkIntervalMinutes * 60_000 });
   // imports compiled while the chat model is free (M3): only a real model, never the extractive page alone
   const idleTask = defineIdleCompileTask({
@@ -169,8 +182,18 @@ export async function createServices(cfg: ServerConfig, o: { models?: boolean; w
     intervalMs: 60_000,
   });
   // with IDLE_COMPILE=false the task is not registered: a row left by an earlier run stays asleep
-  const engine = new TaskEngine(workerSql, { concurrency: cfg.ingestWorkers }).register(ingestTask, importTask, dreamTask, dreamScheduler, linkTask, ...(cfg.idleCompile ? [idleTask] : []));
-  const imports = new ImportService(workerSql, engine, importTask, cfg.importRoots);
+  const engine = new TaskEngine(workerSql, { concurrency: cfg.ingestWorkers }).register(ingestTask, importTask, dreamTask, dreamScheduler, linkTask, reembedTask, connectorTask, ...(cfg.idleCompile ? [idleTask] : []));
+  const imports = new ImportService(workerSql, engine, importTask, cfg.importRoots, (id) => ingest.remove(id));
+  // a connector host: only while it resolves to a private address, unless the operator listed it (invariant 12)
+  const connectors = new ConnectorService(workerSql, engine, connectorTask, connectorSecrets, {
+    allowHost: (url) => {
+      const host = new URL(url).hostname.toLowerCase();
+      if (cfg.connectorPublicHosts.includes(host)) egress.allow(host);
+      else egress.allowUrls([url], { privateOnly: true });
+    },
+    remove: (id) => ingest.remove(id),
+  });
+  await connectors.allowAll();
   const ingest = new IngestService(workerSql, store, engine, ingestTask, egress, { compileUploads: cfg.compileUploads });
   const modelsAdmin = new ModelsAdmin(models, settings, egress, modelsCfg.apiKey || undefined, modelsCfg);
   const metricsService = new MetricsService(sql);
@@ -201,6 +224,7 @@ export async function createServices(cfg: ServerConfig, o: { models?: boolean; w
     ingestTask,
     compiler,
     imports,
+    connectors,
     engine,
     egress,
     pages,
@@ -208,6 +232,8 @@ export async function createServices(cfg: ServerConfig, o: { models?: boolean; w
     fsBlobs,
     sharedRateCounter: redis ? new RedisRateCounter(redis) : null,
     dream: dreamTask,
+    reembed: reembedTask,
+    embedModel: modelsCfg.embed.modelId,
     curator: new Curator(workerSql, pages),
     settings,
     metrics: metricsService,

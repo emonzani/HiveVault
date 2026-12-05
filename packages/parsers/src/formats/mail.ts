@@ -6,7 +6,8 @@
  * - Quoted replies and signatures are removed: in a thread every message repeats the
  *   previous ones, and indexing them again would multiply the same text.
  * - Message-ID / In-Reply-To / References go into meta: the compiler rebuilds the thread.
- * - Attachments become child sources; a mailbox becomes one child source per message.
+ * - Attachments become child sources; a mailbox becomes one child source per message
+ *   (Outlook .pst files too, in `pst.ts`).
  */
 import MsgReaderModule, { type FieldsData } from "@kenjiuno/msgreader";
 import { simpleParser, type AddressObject } from "mailparser";

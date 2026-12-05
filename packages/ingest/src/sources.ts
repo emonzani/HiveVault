@@ -5,7 +5,7 @@ import { bumpVersion, chunkMarkdown, isPersonalOwner, PERSONAL, PersonalClassifi
 import type { Sql } from "@cb/db";
 import { estimateTokens, newId } from "@cb/shared";
 
-export type SourceOrigin = "upload" | "import" | "link" | "attachment";
+export type SourceOrigin = "upload" | "import" | "link" | "attachment" | "connector";
 export type SourceStatus = "stored" | "parsed" | "indexed" | "embedded" | "compiled" | "unsupported" | "failed";
 
 export interface Source {

@@ -11,7 +11,7 @@ import type { Sql } from "@cb/db";
 import type { ConnectorService, ImportService, IngestService } from "@cb/ingest";
 import { readFileSync } from "node:fs";
 import type { RateCounter } from "@cb/cluster";
-import { installHttp } from "./http.ts";
+import { installHttp, requireUser } from "./http.ts";
 import { adminRoutes } from "./routes/admin.ts";
 import { authRoutes } from "./routes/auth.ts";
 import { brainRoutes } from "./routes/brain.ts";
@@ -101,6 +101,12 @@ export async function buildApp(d: AppDeps): Promise<FastifyInstance> {
   if (d.hive) hiveRoutes(app, d.sql, d.auth, d.hive);
   if (d.mcp) mcpRoutes(app, { sql: d.sql, auth: d.auth, search: d.search, ...(d.ingest ? { ingest: d.ingest } : {}), ...d.mcp });
   if (d.bots && d.mcp) botRoutes(app, { sql: d.sql, auth: d.auth, search: d.search, pages: d.mcp.pages, ...(d.mcp.dispatcher ? { dispatcher: d.mcp.dispatcher } : {}), ...d.bots });
+  // no bot: "My account" learns it from an answer, not from a 404 in the browser console
+  else
+    app.get("/api/me/bots/mattermost", async (req) => {
+      requireUser(req);
+      return { available: false, linked: null, codeMinutes: 0 };
+    });
   if (d.ops) opsRoutes(app, { sql: d.sql, auth: d.auth, ...d.ops, ...(d.ingest ? { queue: () => d.ingest!.compileQueue() } : {}) });
   if (d.imports) importRoutes(app, d.auth, d.imports);
   if (d.connectors) connectorRoutes(app, d.auth, d.connectors);

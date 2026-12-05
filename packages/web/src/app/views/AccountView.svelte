@@ -65,6 +65,32 @@
       api.get<NonNullable<typeof digest>>("/api/me/digest").then((d) => (digest = d), () => {});
     }),
   );
+  // Mattermost: the section shows only when the server has the bot
+  let mm = $state<{ available: boolean; linked: { name: string | null; at: string } | null; codeMinutes: number } | null>(null);
+  let mmCode = $state<{ code: string; expiresAt: string } | null>(null);
+  $effect(() =>
+    untrack(() => {
+      api.get<NonNullable<typeof mm>>("/api/me/bots/mattermost").then((d) => (mm = d), () => {});
+    }),
+  );
+  async function mmNewCode() {
+    try {
+      mmCode = await api.post<{ code: string; expiresAt: string }>("/api/me/bots/mattermost/code", {});
+    } catch (e) {
+      ui.toast((e as Error).message, "error");
+    }
+  }
+  async function mmUnlink() {
+    try {
+      await api.del("/api/me/bots/mattermost");
+      mm = { ...mm!, linked: null };
+      mmCode = null;
+      ui.toast(t("Account Mattermost scollegato."), "ok");
+    } catch (e) {
+      ui.toast((e as Error).message, "error");
+    }
+  }
+
   async function setDigest(on: boolean) {
     digestBusy = true;
     try {
@@ -169,6 +195,22 @@
       </section>
     {/if}
 
+    {#if mm?.available}
+      <section aria-labelledby="mm-h">
+        <h2 id="mm-h">Mattermost</h2>
+        <p class="small">{t("Con il comando /memoria in Mattermost fai domande alla memoria aziendale. La risposta usa i tuoi permessi, fino a «interno», e la vedi solo tu.")}</p>
+        {#if mm.linked}
+          <p class="small">{t("Collegato all'account Mattermost {name} il {at}.", { name: mm.linked.name ?? "?", at: when(mm.linked.at) })}</p>
+          <Button size="sm" variant="quiet" onclick={mmUnlink}>{t("Scollega")}</Button>
+        {:else if mmCode}
+          <p class="small">{t("In Mattermost scrivi questo comando entro {minutes} minuti:", { minutes: String(mm.codeMinutes) })}</p>
+          <p><code class="mm-code">/memoria collega {mmCode.code}</code></p>
+        {:else}
+          <Button size="sm" onclick={mmNewCode}>{t("Collega Mattermost")}</Button>
+        {/if}
+      </section>
+    {/if}
+
     <section>
       <h2>{t("L'agente cloud e i tuoi dati")}</h2>
       <p class="small">{@html tHtml("Il testo compilato delle pagine **pubblico** e **interno** può essere letto dall'agente cloud (un servizio esterno) tramite gli account API autorizzati dall'amministratore. I documenti originali non escono mai dal server.")}</p>
@@ -178,6 +220,10 @@
 </div>
 
 <style>
+  .mm-code {
+    font-size: 1.1rem;
+    user-select: all;
+  }
   .check {
     display: flex;
     gap: 0.5rem;

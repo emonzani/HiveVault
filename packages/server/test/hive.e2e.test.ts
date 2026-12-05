@@ -201,3 +201,18 @@ describe("embeddings of a vault", () => {
     expect((await member.call("GET", `/api/admin/vaults/${v.id}/embeddings`)).statusCode).toBe(403);
   });
 });
+
+describe("near-duplicate pairs in the curator queue", () => {
+  db()("a pair the curator cannot read is not listed, not counted, not decided", async () => {
+    const v = await vaults!.create({ kind: "space", slug: `hnd-${run}`, name: "ND" });
+    const cur = await user("member", [[v.id, "curate"]]);
+    const before = (await cur.call("GET", "/api/curator/counts")).json().byVault[v.id] ?? 0;
+    // sources the caller cannot read (here: not in the vault at all)
+    const it = await upsertCuratorItem(sql!, v.id, "near_duplicate", `near|x-${run}`, "Contratto", null, { a: { id: `src_x1${run}` }, b: { id: `src_x2${run}` }, similarity: 0.9 });
+    expect(it.created).toBe(true);
+    expect((await upsertCuratorItem(sql!, v.id, "near_duplicate", `near|x-${run}`, "Contratto", null, {})).created).toBe(false);
+    expect((await cur.call("GET", `/api/curator?vault=${v.id}`)).json()).toHaveLength(0);
+    expect((await cur.call("GET", "/api/curator/counts")).json().byVault[v.id] ?? 0).toBe(before);
+    expect((await cur.call("POST", `/api/curator/${it.id}/dismiss`, {})).statusCode).toBe(404);
+  });
+});

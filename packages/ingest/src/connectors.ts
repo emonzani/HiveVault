@@ -260,8 +260,16 @@ export async function smbShare(url: string, username: string, password: string):
   const t = smbTarget(url);
   const client = new Client(t.host, { port: t.port, connectTimeout: 15_000, requestTimeout: 120_000 });
   client.on("error", () => {}); // a socket error fails the pending request; nothing else listens
-  const session = await client.authenticate({ ...smbUser(username), password, forceNtlmVersion: "v2" });
-  const tree = await session.connectTree(t.share);
+  let session: Awaited<ReturnType<typeof client.authenticate>>;
+  let tree: Awaited<ReturnType<typeof session.connectTree>>;
+  try {
+    session = await client.authenticate({ ...smbUser(username), password, forceNtlmVersion: "v2" });
+    tree = await session.connectTree(t.share);
+  } catch (e) {
+    // wrong password or share: the socket must not stay open until the next pass
+    await client.close().catch(() => {});
+    throw e;
+  }
   const full = (p: string) => [t.base, p].filter(Boolean).join("/");
   return {
     async list(o = {}) {

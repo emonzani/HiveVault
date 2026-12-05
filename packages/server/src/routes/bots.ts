@@ -4,21 +4,24 @@
  *
  * - Mattermost calls POST /api/bots/mattermost with the token of the slash command. Only a token
  *   listed in BOT_MATTERMOST_TOKENS is accepted (timing-safe compare).
- * - The Mattermost user name must be the HiveVault user name of an active person: the answer
- *   uses that person's vaults and clearance, capped at "interno" like the cloud agent
+ * - The person is found by the Mattermost user id, never by the user name (a Mattermost user can
+ *   change it). The id is linked once: the person creates a code in "My account"
+ *   (POST /api/me/bots/mattermost/code, valid 15 minutes) and sends `/memoria collega <code>`.
+ *   The answer uses that person's vaults and clearance, capped at "interno" like the cloud agent
  *   (invariant 16), and never the person's personal vaults.
  * - The answer is ephemeral (only the person sees it). It goes back through the `response_url` of
  *   the command, which must be on the Mattermost server of BOT_MATTERMOST_URL (no other host).
  * - The question is audited (`bot.ask`), every page read too (`via: "mattermost"`).
  */
-import { timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { FastifyInstance } from "fastify";
-import type { AuthService } from "@cb/auth";
+import { base32Encode, type AuthService } from "@cb/auth";
 import type { PageStore, SearchEngine } from "@cb/brain";
 import type { Sql } from "@cb/db";
 import { brainAskRaw, ToolError } from "@cb/mcp";
 import type { ModelDispatcher } from "@cb/models";
 import { createLogger } from "@cb/shared";
+import { meta, requireUser } from "../http.ts";
 
 const log = createLogger("bot");
 
@@ -36,10 +39,15 @@ export interface BotDeps {
 
 interface SlashCommand {
   token?: string;
+  user_id?: string;
   user_name?: string;
   text?: string;
   response_url?: string;
 }
+
+/** Minutes a link code is valid. */
+export const LINK_CODE_MINUTES = 15;
+const hashCode = (code: string) => createHash("sha256").update(code.trim().toUpperCase()).digest("hex");
 
 const same = (a: string, b: string) => {
   const x = Buffer.from(a);
@@ -74,6 +82,33 @@ export function botRoutes(app: FastifyInstance, d: BotDeps): void {
       if (!r.ok) throw new Error(`Mattermost: HTTP ${r.status}`);
     });
 
+  // the person's side of the link: a code to send from Mattermost, the linked account, unlink
+  app.get("/api/me/bots/mattermost", async (req) => {
+    const a = requireUser(req);
+    const [l] = await d.sql<{ name: string | null; at: Date }[]>`
+      select external_name as name, linked_at as at from bot_links where provider = 'mattermost' and principal_id = ${a.principal.id}`;
+    return { available: true, linked: l ? { name: l.name, at: l.at } : null, codeMinutes: LINK_CODE_MINUTES };
+  });
+
+  app.post("/api/me/bots/mattermost/code", async (req) => {
+    const a = requireUser(req);
+    const code = base32Encode(randomBytes(5)); // 8 characters, 40 bits, valid for minutes
+    const expiresAt = new Date(Date.now() + LINK_CODE_MINUTES * 60_000);
+    await d.sql.begin(async (tx) => {
+      await tx`delete from bot_link_codes where principal_id = ${a.principal.id} or expires_at < now()`;
+      await tx`insert into bot_link_codes (code_hash, provider, principal_id, expires_at) values (${hashCode(code)}, 'mattermost', ${a.principal.id}, ${expiresAt})`;
+    });
+    await d.auth.audit.writeNow({ principalId: a.principal.id, action: "me.bot.code", resource: "mattermost", ...meta(req) });
+    return { code, expiresAt };
+  });
+
+  app.delete("/api/me/bots/mattermost", async (req) => {
+    const a = requireUser(req);
+    await d.sql`delete from bot_links where provider = 'mattermost' and principal_id = ${a.principal.id}`;
+    await d.auth.audit.writeNow({ principalId: a.principal.id, action: "me.bot.unlink", resource: "mattermost", ...meta(req) });
+    return { linked: null };
+  });
+
   void app.register(async (sub) => {
     // Mattermost sends slash commands as a form
     sub.addContentTypeParser("application/x-www-form-urlencoded", { parseAs: "string", bodyLimit: 16_384 }, (_req, body, done) => {
@@ -86,7 +121,7 @@ export function botRoutes(app: FastifyInstance, d: BotDeps): void {
       const ephemeral = (text: string) => ({ response_type: "ephemeral", text });
       const question = (b.text ?? "").trim();
       if (!question || /^(aiuto|help)$/i.test(question)) {
-        return ephemeral("Scrivi `/memoria` e una domanda, per esempio `/memoria chi è il referente acquisti di Acme?`. La risposta usa i vault che puoi leggere, fino a «interno», e cita le fonti.");
+        return ephemeral("Scrivi `/memoria` e una domanda, per esempio `/memoria chi è il referente acquisti di Acme?`. La risposta usa i vault che puoi leggere, fino a «interno», e cita le fonti. La prima volta collega il tuo account: crea un codice in «Il mio account» e scrivi `/memoria collega <codice>`.");
       }
       if (question.length > 2000) return ephemeral("La domanda è troppo lunga (al massimo 2000 caratteri).");
       // the delayed answer goes only to the Mattermost server of the configuration
@@ -98,9 +133,31 @@ export function botRoutes(app: FastifyInstance, d: BotDeps): void {
       }
       if (target.origin !== base.origin) return reply.status(400).send(ephemeral("response_url non è sul server Mattermost configurato."));
 
-      const principal = b.user_name ? await d.auth.principals.getByName(b.user_name.toLowerCase()) : undefined;
+      const userId = (b.user_id ?? "").trim();
+      if (!userId || userId.length > 64) return reply.status(400).send(ephemeral("Manca user_id."));
+
+      // `/memoria collega <codice>`: links this Mattermost account to the person who made the code
+      const link = /^collega\s+(\S{4,32})$/i.exec(question);
+      if (link) {
+        const [code] = await d.sql<{ principalId: string }[]>`
+          delete from bot_link_codes where code_hash = ${hashCode(link[1]!)} and provider = 'mattermost' and expires_at > now()
+          returning principal_id as "principalId"`;
+        if (!code) {
+          d.auth.audit.write({ principalId: null, action: "bot.link", resource: "mattermost", outcome: "denied", ip: req.ip, data: { mattermostUser: userId } });
+          return ephemeral("Il codice non è valido o è scaduto. Crea un codice nuovo in «Il mio account».");
+        }
+        await d.sql.begin(async (tx) => {
+          await tx`delete from bot_links where provider = 'mattermost' and (external_id = ${userId} or principal_id = ${code.principalId})`;
+          await tx`insert into bot_links (provider, external_id, principal_id, external_name) values ('mattermost', ${userId}, ${code.principalId}, ${(b.user_name ?? "").slice(0, 64) || null})`;
+        });
+        await d.auth.audit.writeNow({ principalId: code.principalId, action: "bot.link", resource: "mattermost", ip: req.ip, data: { mattermostUser: userId } });
+        return ephemeral("Account collegato. Ora scrivi `/memoria` e una domanda.");
+      }
+
+      const [linked] = await d.sql<{ principalId: string }[]>`select principal_id as "principalId" from bot_links where provider = 'mattermost' and external_id = ${userId}`;
+      const principal = linked ? await d.auth.principals.get(linked.principalId) : undefined;
       if (!principal || principal.kind !== "user" || principal.status !== "active") {
-        return ephemeral(`Il nome utente «${(b.user_name ?? "").slice(0, 64)}» non corrisponde a una persona attiva della memoria aziendale. Chiedi a un amministratore di usare lo stesso nome utente.`);
+        return ephemeral("Il tuo account Mattermost non è collegato alla memoria aziendale. In HiveVault apri «Il mio account», crea un codice per Mattermost e scrivi `/memoria collega <codice>`.");
       }
       const ctx = await d.auth.access.context(principal);
       const vaults = new Map([...ctx.vaults.entries()].filter(([v]) => !ctx.personal.includes(v)));

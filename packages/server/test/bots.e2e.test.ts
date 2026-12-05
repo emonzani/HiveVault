@@ -2,7 +2,7 @@
 // vaults capped at "interno", numbered citations, audit rows with via "mattermost".
 import { randomBytes } from "node:crypto";
 import { afterAll, describe, expect, it } from "vitest";
-import { AuthService } from "@cb/auth";
+import { AuthService, base32Decode, totp } from "@cb/auth";
 import { EmbeddingIndexer, PageStore, SearchEngine, VaultStore } from "@cb/brain";
 import type { Sql } from "@cb/db";
 import { setupTestDb } from "@cb/db/testing";
@@ -82,15 +82,33 @@ describe("Mattermost bot", () => {
     await new EmbeddingIndexer(sql!, dispatcher, { model: MOCK_EMBED_MODEL }).run(v.id);
     const person = await auth!.principals.createUser({ username: `bot${run}`, displayName: "Mario", role: "member", clearance: 3 });
     await auth!.access.grant(person.id, v.id, "read", null);
-    const base = { token: "tok-b", user_name: `Bot${run}`, response_url: "https://chat.test/hooks/commands/abc" };
+    const { code: enrol } = await auth!.totp.createEnrollment(person.id, null);
+    const st = await auth!.totp.startEnrollment(enrol);
+    const session = (await auth!.enrollConfirm(enrol, totp(base32Decode(st.secretBase32)))).session;
+    const me = (method: "GET" | "POST" | "DELETE", url: string) =>
+      app!.inject({ method, url, headers: { cookie: `cb_session=${session.token}`, ...(method !== "GET" ? { "x-cb-csrf": session.csrf } : {}) } });
+    const base = { token: "tok-b", user_id: `mm${run}`, user_name: `bot${run}`, response_url: "https://chat.test/hooks/commands/abc" };
 
     expect((await slash({ ...base, token: "tok-x", text: "ciao" })).statusCode).toBe(401);
     expect((await slash({ ...base, response_url: "https://evil.test/x", text: "ciao" })).statusCode).toBe(400);
     expect((await slash({ ...base, text: "aiuto" })).json().text).toContain("/memoria");
-    const unknown = await slash({ ...base, user_name: "nessuno", text: "ciao" });
+    expect((await slash({ ...base, user_id: "", text: "ciao" })).statusCode).toBe(400);
+    // the user name alone is never trusted: a Mattermost user can rename itself
+    const unknown = await slash({ ...base, text: "ciao" });
     expect(unknown.json()).toMatchObject({ response_type: "ephemeral" });
-    expect(unknown.json().text).toContain("non corrisponde");
+    expect(unknown.json().text).toContain("non è collegato");
     expect(posted).toHaveLength(0);
+
+    // link: a code from "My account", sent once from Mattermost
+    expect((await me("GET", "/api/me/bots/mattermost")).json().linked).toBeNull();
+    const { code } = (await me("POST", "/api/me/bots/mattermost/code")).json() as { code: string };
+    expect(code).toMatch(/^[A-Z2-7]{8}$/);
+    expect((await slash({ ...base, text: "collega ZZZZZZZZ" })).json().text).toContain("non è valido");
+    expect((await slash({ ...base, text: `collega ${code.toLowerCase()}` })).json().text).toContain("Account collegato");
+    expect((await slash({ ...base, user_id: "altro", text: `collega ${code}` })).json().text).toContain("non è valido"); // used once
+    expect((await me("GET", "/api/me/bots/mattermost")).json().linked).toMatchObject({ name: `bot${run}` });
+    // another Mattermost account with the same user name is not the person
+    expect((await slash({ ...base, user_id: "impostore", text: "ciao" })).json().text).toContain("non è collegato");
 
     const done = new Promise<void>((r) => (delivered = r));
     const r = await slash({ ...base, text: `Quante postazioni ha Acme ${run}?` });
@@ -110,7 +128,11 @@ describe("Mattermost bot", () => {
     await new Promise((res) => setTimeout(res, 1200));
     const audit = await sql!<{ action: string; via: string | null }[]>`
       select action, data->>'via' as via from audit_log where principal_id = ${person.id} order by id`;
-    expect(audit.map((a) => a.action)).toContain("bot.ask");
+    expect(audit.map((a) => a.action)).toEqual(expect.arrayContaining(["me.bot.code", "bot.link", "bot.ask"]));
     expect(audit.some((a) => a.via === "mattermost")).toBe(true);
+
+    // unlink: the next question is refused
+    expect((await me("DELETE", "/api/me/bots/mattermost")).json().linked).toBeNull();
+    expect((await slash({ ...base, text: "ciao" })).json().text).toContain("non è collegato");
   });
 });

@@ -67,9 +67,13 @@ describe("import sync", () => {
     let j = await waitDone(job.id, t);
     expect(j.stats.stored).toBe(12);
     expect(j.stats.nextSyncAt).toBeTruthy();
-    // the task sleeps until the next sync instead of ending
-    const [task] = await sql!<{ status: string }[]>`select status from tasks where id = ${j.taskId}`;
-    expect(task!.status).toBe("sleeping");
+    // the task sleeps until the next sync instead of ending (the job is marked done just before)
+    let status = "";
+    for (let i = 0; i < 100 && status !== "sleeping"; i++) {
+      status = (await sql!<{ status: string }[]>`select status from tasks where id = ${j.taskId}`)[0]!.status;
+      if (status !== "sleeping") await new Promise((r) => setTimeout(r, 50));
+    }
+    expect(status).toBe("sleeping");
 
     // a changed file and a deleted file
     const before = await sourceOf(job.id, "contratto-0.md");

@@ -97,9 +97,9 @@ People can ask the memory from a self-hosted Mattermost with the slash command `
 
 1. In Mattermost, open **Integrations → Slash commands → Add**. Set the trigger word `memoria`, the method POST, and the request URL `https://<hivevault>/api/bots/mattermost`. Copy the token.
 2. On the server, set `BOT_MATTERMOST_URL` (the address of the Mattermost server) and `BOT_MATTERMOST_TOKENS` (the token). Restart the service.
-3. The Mattermost user name must be the same as the HiveVault user name. A person without a match receives a message and no answer.
+3. Each person links their Mattermost account once: **My account → Mattermost → Link Mattermost** shows a code valid for 15 minutes. The person sends `/memoria collega <code>` in Mattermost. The bot identifies the person by the Mattermost user ID, never by the user name, because a Mattermost user can change the user name. An account that is not linked receives a message and no answer. **Unlink** in the same section removes the link.
 
-The bot needs the local chat model. Each question writes the audit event `bot.ask`. Each page read writes `page.read` with `via: mattermost`.
+The bot needs the local chat model. Each question writes the audit event `bot.ask`. Links write `me.bot.code`, `bot.link` and `me.bot.unlink`. Each page read writes `page.read` with `via: mattermost`.
 
 **Rotating a key:** select the account → **New key (rotation)**. Update the client with the new key. Then revoke the old key.
 

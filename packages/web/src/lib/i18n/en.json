@@ -1411,5 +1411,11 @@
   "Segnato come gestito.": "Marked as handled.",
   "Gestito": "Handled",
   "Segnato come documenti diversi.": "Marked as different documents.",
-  "Sono documenti diversi": "They are different documents"
+  "Sono documenti diversi": "They are different documents",
+  "Account Mattermost scollegato.": "Mattermost account unlinked.",
+  "Con il comando /memoria in Mattermost fai domande alla memoria aziendale. La risposta usa i tuoi permessi, fino a «interno», e la vedi solo tu.": "With the /memoria command in Mattermost you ask the company memory. The answer uses your permissions, up to «internal», and only you see it.",
+  "Collegato all'account Mattermost {name} il {at}.": "Linked to the Mattermost account {name} on {at}.",
+  "Scollega": "Unlink",
+  "In Mattermost scrivi questo comando entro {minutes} minuti:": "In Mattermost, send this command within {minutes} minutes:",
+  "Collega Mattermost": "Link Mattermost"
 }

@@ -329,7 +329,8 @@ export const STEPS: Step[] = [
           b: p.b,
           similarity: p.similarity,
         });
-        if (r.status === "open") queued++;
+        // a pair already open is found again when one of its sources changes: counted once
+        if (r.created) queued++;
       }
       metrics.inc("dream_near_duplicates", {}, queued);
       return { done: !next, cursor: next, report: { coppie: queued } };

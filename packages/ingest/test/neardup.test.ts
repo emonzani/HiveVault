@@ -65,6 +65,10 @@ describe("near-duplicate documents", () => {
     await sql!`update sources set meta = meta || ${sql!.json({ replacedBy: b.id } as never)} where id = ${a.id}`;
     expect((await findNearDuplicates(sql!, v.id)).pairs).toHaveLength(0);
     await sql!`update sources set meta = meta - 'replacedBy' where id = ${a.id}`;
+    // a "personale" source is never paired (invariant 19)
+    await sql!`update sources set classification = 4 where id = ${b.id}`;
+    expect((await findNearDuplicates(sql!, v.id)).pairs).toHaveLength(0);
+    await sql!`update sources set classification = 1 where id = ${b.id}`;
 
     // the dream step: one curator item per pair, the same pair again does not open a second one
     const step = STEPS.find((s) => s.name === "neardup")!;
@@ -74,6 +78,8 @@ describe("near-duplicate documents", () => {
     const items = await sql!<{ kind: string; data: { a: { id: string }; b: { id: string } } }[]>`select kind, data from curator_items where space_id = ${v.id}`;
     expect(items).toHaveLength(1);
     expect(items[0]!.kind).toBe("near_duplicate");
+    // found again while open: not counted a second time
+    expect((await step.run(ctx)).report).toEqual({ coppie: 0 });
     await sql!`update curator_items set status = 'dismissed' where space_id = ${v.id}`;
     expect((await step.run(ctx)).report).toEqual({ coppie: 0 });
     expect(await sql!`select 1 from curator_items where space_id = ${v.id}`).toHaveLength(1);

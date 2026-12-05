@@ -1411,5 +1411,11 @@
   "Segnato come gestito.": "Als erledigt markiert.",
   "Gestito": "Erledigt",
   "Segnato come documenti diversi.": "Als verschiedene Dokumente markiert.",
-  "Sono documenti diversi": "Es sind verschiedene Dokumente"
+  "Sono documenti diversi": "Es sind verschiedene Dokumente",
+  "Account Mattermost scollegato.": "Mattermost-Konto getrennt.",
+  "Con il comando /memoria in Mattermost fai domande alla memoria aziendale. La risposta usa i tuoi permessi, fino a «interno», e la vedi solo tu.": "Mit dem Befehl /memoria in Mattermost fragen Sie das Unternehmensgedächtnis. Die Antwort nutzt Ihre Berechtigungen bis «intern», und nur Sie sehen sie.",
+  "Collegato all'account Mattermost {name} il {at}.": "Mit dem Mattermost-Konto {name} verbunden am {at}.",
+  "Scollega": "Trennen",
+  "In Mattermost scrivi questo comando entro {minutes} minuti:": "Senden Sie diesen Befehl innerhalb von {minutes} Minuten in Mattermost:",
+  "Collega Mattermost": "Mattermost verbinden"
 }

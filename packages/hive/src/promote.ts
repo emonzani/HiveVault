@@ -366,15 +366,15 @@ async function upsertItem(
   subject: string,
   predicate: string | null,
   data: Record<string, unknown>,
-): Promise<{ id: string; status: string; resolution: unknown }> {
-  const [row] = await sql<{ id: string; status: string; resolution: unknown }[]>`
+): Promise<{ id: string; status: string; resolution: unknown; created: boolean }> {
+  const [row] = await sql<{ id: string; status: string; resolution: unknown; created: boolean }[]>`
     insert into curator_items (id, space_id, kind, fingerprint, subject, predicate, data)
     values (${newId("cur")}, ${spaceId}, ${kind}, ${fingerprint}, ${subject}, ${predicate}, ${sql.json(data as never)})
     on conflict (space_id, fingerprint) do update
       set data = excluded.data,
           -- an item superseded earlier comes back when the same values return
           status = case when curator_items.status = 'superseded' then 'open' else curator_items.status end
-    returning id, status, resolution`;
+    returning id, status, resolution, (xmax = 0) as created`;
   return row!;
 }
 

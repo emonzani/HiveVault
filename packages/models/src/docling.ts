@@ -87,8 +87,11 @@ export class DoclingEndpoint implements Endpoint {
       const v = (await (await this.call("/version", {}, signal, 5000)).json()) as Record<string, unknown>;
       const ver = v["docling-serve"] ?? v["docling_serve"] ?? v.version;
       if (typeof ver === "string" && ver) model = `docling-serve-${ver}`.toLowerCase();
-    } catch {
-      /* version info turned off (403): the generic name */
+    } catch (e) {
+      // version info turned off (403/404): the generic name, kept; a network error or a timeout
+      // is not cached, so the version is read again once the server answers
+      const status = e instanceof EndpointError ? e.status : undefined;
+      if (status !== 403 && status !== 404) return { model };
     }
     this.cachedIdentity = { model };
     return this.cachedIdentity;

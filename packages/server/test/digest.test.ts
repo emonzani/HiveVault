@@ -82,8 +82,13 @@ describe("weekly digest", () => {
       expect(mine[0]!.text).not.toContain("Stipendi");
       expect(mine[0]!.text).not.toContain("Fuori");
       expect(sent.some((m) => m.to.includes(`bruno-${run}`))).toBe(false);
-      const [row] = await sql!<{ at: Date | null }[]>`select digest_sent_at as at from principals where id = ${anna.id}`;
-      expect(row!.at).not.toBeNull();
+      // the send is journaled first, digest_sent_at follows in the same phase: wait for it
+      let at: Date | null = null;
+      for (let i = 0; i < 100 && !at; i++) {
+        at = (await sql!<{ at: Date | null }[]>`select digest_sent_at as at from principals where id = ${anna.id}`)[0]!.at;
+        if (!at) await new Promise((r) => setTimeout(r, 50));
+      }
+      expect(at).not.toBeNull();
       // the same week again: no second email
       await sql!`update tasks set run_after = now() where id = ${t.id}`;
       await new Promise((r) => setTimeout(r, 600));

@@ -30,10 +30,22 @@ export function hiveRoutes(app: FastifyInstance, sql: Sql, auth: AuthService, d:
     return { a, ids: [...a.ctx.vaults.keys()].filter((v) => Access.can(a.ctx, "vault.curate", v)) };
   };
 
+  /** Near-duplicate items whose two sources the caller may not both read (classification). */
+  async function hiddenPairs(a: ReturnType<typeof requireUser>, items: { id: string; kind: string; data: Record<string, unknown> }[]): Promise<Set<string>> {
+    const near = items.filter((i) => i.kind === "near_duplicate");
+    const ids = near.flatMap((i) => [(i.data.a as { id?: string } | undefined)?.id, (i.data.b as { id?: string } | undefined)?.id]).filter((x): x is string => !!x);
+    if (!ids.length) return new Set(near.map((i) => i.id));
+    const readable = new Set(
+      (await withReader(sql, Access.toReader(a.ctx), (tx) => tx<{ id: string }[]>`select id from sources where id = any(${ids})`)).map((r) => r.id),
+    );
+    const both = (i: (typeof near)[number]) => readable.has((i.data.a as { id?: string } | undefined)?.id ?? "") && readable.has((i.data.b as { id?: string } | undefined)?.id ?? "");
+    return new Set(near.filter((i) => !both(i)).map((i) => i.id));
+  }
+
   async function item(req: FastifyRequest, id: string) {
     const a = requireUser(req);
     const it = await d.curator.get(id);
-    if (!it || !Access.can(a.ctx, "vault.curate", it.spaceId)) throw new AuthError("not_found", "Voce non trovata.");
+    if (!it || !Access.can(a.ctx, "vault.curate", it.spaceId) || (await hiddenPairs(a, [it])).size) throw new AuthError("not_found", "Voce non trovata.");
     return { a, it };
   }
 
@@ -89,8 +101,12 @@ export function hiveRoutes(app: FastifyInstance, sql: Sql, auth: AuthService, d:
   );
 
   app.get("/api/curator/counts", async (req) => {
-    const { ids } = curated(req);
+    const { a, ids } = curated(req);
     const counts = await d.curator.counts(ids);
+    // the open near-duplicate pairs the caller cannot read are not counted (the list hides them)
+    const near = await d.curator.list(ids, { status: "open", kind: "near_duplicate", limit: 1000 });
+    const hidden = await hiddenPairs(a, near);
+    for (const i of near) if (hidden.has(i.id) && counts[i.spaceId]) counts[i.spaceId]!--;
     return { total: Object.values(counts).reduce((a, b) => a + b, 0), byVault: counts, curates: ids.length > 0 };
   });
 

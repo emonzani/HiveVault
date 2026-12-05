@@ -66,7 +66,7 @@ export function renderDigest(d: Digest, o: { name: string; publicUrl: string; si
     for (const p of pages) lines.push(`- ${p.created ? "nuova: " : ""}${p.title.replace(/\s+/g, " ").slice(0, 200)}`, `  ${o.publicUrl}/#/p/${encodeURIComponent(p.id)}`);
     lines.push("");
   }
-  if (d.more) lines.push(`Altre ${d.more} pagine cambiate: aprile dalla memoria aziendale.`);
+  if (d.more) lines.push(`Altre ${d.more} pagine cambiate: le trovi nella memoria aziendale.`);
   if (d.hidden) lines.push(`${d.hidden} pagine riservate cambiate: i titoli non sono nell'email.`);
   lines.push("", `Per non ricevere più questo riepilogo: ${o.publicUrl}/#/account`);
   const n = d.pages.length + d.more + d.hidden;

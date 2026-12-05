@@ -1411,5 +1411,11 @@
   "Segnato come gestito.": "Marqué comme traité.",
   "Gestito": "Traité",
   "Segnato come documenti diversi.": "Marqué comme documents différents.",
-  "Sono documenti diversi": "Ce sont des documents différents"
+  "Sono documenti diversi": "Ce sont des documents différents",
+  "Account Mattermost scollegato.": "Compte Mattermost dissocié.",
+  "Con il comando /memoria in Mattermost fai domande alla memoria aziendale. La risposta usa i tuoi permessi, fino a «interno», e la vedi solo tu.": "Avec la commande /memoria dans Mattermost, vous interrogez la mémoire de l'entreprise. La réponse utilise vos droits, jusqu'à « interne », et vous seul la voyez.",
+  "Collegato all'account Mattermost {name} il {at}.": "Associé au compte Mattermost {name} le {at}.",
+  "Scollega": "Dissocier",
+  "In Mattermost scrivi questo comando entro {minutes} minuti:": "Dans Mattermost, envoyez cette commande dans les {minutes} minutes :",
+  "Collega Mattermost": "Associer Mattermost"
 }

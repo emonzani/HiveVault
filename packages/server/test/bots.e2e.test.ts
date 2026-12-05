@@ -31,6 +31,8 @@ await dispatcher.addEndpoint(
 );
 const posted: { url: string; body: { text: string; response_type: string } }[] = [];
 let delivered: () => void = () => {};
+// the delivery of an answer can be held, to ask again while the first question is still open
+let hold: Promise<void> = Promise.resolve();
 const auth = sql ? new AuthService(sql, { masterKey: randomBytes(32), webauthn: { rpId: "localhost", rpName: "x", origins: ["http://localhost"] } }) : undefined;
 const vaults = sql ? new VaultStore(sql, DIMS) : undefined;
 const pages = sql ? new PageStore(sql, { minTokens: 1 }) : undefined;
@@ -49,6 +51,7 @@ const app = sql
         post: async (url, body) => {
           posted.push({ url, body: body as { text: string; response_type: string } });
           delivered();
+          await hold;
         },
       },
     })
@@ -110,11 +113,17 @@ describe("Mattermost bot", () => {
     // another Mattermost account with the same user name is not the person
     expect((await slash({ ...base, user_id: "impostore", text: "ciao" })).json().text).toContain("non è collegato");
 
+    let release: () => void = () => {};
+    hold = new Promise<void>((r) => (release = r));
     const done = new Promise<void>((r) => (delivered = r));
     const r = await slash({ ...base, text: `Quante postazioni ha Acme ${run}?` });
     expect(r.statusCode).toBe(200);
     expect(r.json()).toEqual({ response_type: "ephemeral", text: "Cerco nella memoria aziendale…" });
     await done;
+    // one question at a time per person: the first answer is still being delivered
+    expect((await slash({ ...base, text: "e i referenti?" })).json().text).toContain("ancora rispondendo");
+    release();
+    await new Promise((res) => setTimeout(res, 50));
     expect(posted[0]!.url).toBe(base.response_url);
     expect(posted[0]!.body.response_type).toBe("ephemeral");
     expect(posted[0]!.body.text).toContain("120 postazioni [1]");

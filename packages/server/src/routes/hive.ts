@@ -76,12 +76,9 @@ export function hiveRoutes(app: FastifyInstance, sql: Sql, auth: AuthService, d:
       // rectifications list the cited pages and documents: only those the caller may read
       type Ref = { id: string };
       const rect = items.filter((i) => i.kind === "rectification");
-      const near = items.filter((i) => i.kind === "near_duplicate");
-      const refIds = [
-        ...rect.flatMap((i) => [...((i.data.pages as Ref[] | undefined) ?? []), ...((i.data.sources as Ref[] | undefined) ?? [])].map((r) => r.id)),
-        // near-duplicate documents: the pair shows only when the caller may read both
-        ...near.flatMap((i) => [(i.data.a as Ref | undefined)?.id, (i.data.b as Ref | undefined)?.id].filter((x): x is string => !!x)),
-      ];
+      const refIds = rect.flatMap((i) => [...((i.data.pages as Ref[] | undefined) ?? []), ...((i.data.sources as Ref[] | undefined) ?? [])].map((r) => r.id));
+      // near-duplicate documents: the pair shows only when the caller may read both
+      const hidden = await hiddenPairs(a, items);
       const readable = new Set(
         refIds.length
           ? (await withReader(sql, Access.toReader(a.ctx), (tx) => tx<{ id: string }[]>`
@@ -91,7 +88,7 @@ export function hiveRoutes(app: FastifyInstance, sql: Sql, auth: AuthService, d:
       const only = (list: unknown) => ((list as Ref[] | undefined) ?? []).filter((r) => readable.has(r.id));
       return items
         .filter((i) => !i.pageId || visible.has(i.pageId))
-        .filter((i) => i.kind !== "near_duplicate" || (readable.has((i.data.a as Ref | undefined)?.id ?? "") && readable.has((i.data.b as Ref | undefined)?.id ?? "")))
+        .filter((i) => !hidden.has(i.id))
         .map((i) => ({
           ...i,
           ...(i.kind === "rectification" ? { data: { ...i.data, pages: only(i.data.pages), sources: only(i.data.sources) } } : {}),
@@ -232,10 +229,10 @@ export function hiveRoutes(app: FastifyInstance, sql: Sql, auth: AuthService, d:
     if (!d.embedModel) throw new AuthError("invalid_request", "Nessun modello di embedding configurato.");
     const [v] = await sql<{ id: string }[]>`select id from vaults where id = ${req.params.id}`;
     if (!v) throw new AuthError("not_found", "Vault non trovato.");
-    // the latest migration of this vault: its phase while it runs, its result when done
+    // the migration of this vault to the configured model (its request id, the unique index of
+    // tasks: the console polls this while it runs): its phase, or its result when done
     const [task] = await sql<{ id: string; status: string; phase: string; error: string | null; updatedAt: Date }[]>`
-      select id, status, phase, error, updated_at as "updatedAt" from tasks
-      where name = 'reembed-vault' and input->>'vaultId' = ${v.id} order by created_at desc limit 1`;
+      select id, status, phase, error, updated_at as "updatedAt" from tasks where request_id = ${`reembed:${v.id}:${d.embedModel}`}`;
     return { model: d.embedModel, ...(await embeddingStatus(sql, v.id, d.embedModel)), task: task ?? null };
   });
 

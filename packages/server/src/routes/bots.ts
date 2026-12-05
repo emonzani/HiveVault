@@ -109,6 +109,10 @@ export function botRoutes(app: FastifyInstance, d: BotDeps): void {
     return { linked: null };
   });
 
+  // one question at a time per person: the chat model serves one request at a time (invariant 2)
+  // and a burst of slash commands would hold back the compilation of everybody else
+  const asking = new Set<string>();
+
   void app.register(async (sub) => {
     // Mattermost sends slash commands as a form
     sub.addContentTypeParser("application/x-www-form-urlencoded", { parseAs: "string", bodyLimit: 16_384 }, (_req, body, done) => {
@@ -159,11 +163,13 @@ export function botRoutes(app: FastifyInstance, d: BotDeps): void {
       if (!principal || principal.kind !== "user" || principal.status !== "active") {
         return ephemeral("Il tuo account Mattermost non è collegato alla memoria aziendale. In HiveVault apri «Il mio account», crea un codice per Mattermost e scrivi `/memoria collega <codice>`.");
       }
+      if (asking.has(principal.id)) return ephemeral("Sto ancora rispondendo alla tua domanda precedente: aspetta la risposta.");
       const ctx = await d.auth.access.context(principal);
       const vaults = new Map([...ctx.vaults.entries()].filter(([v]) => !ctx.personal.includes(v)));
       d.auth.audit.write({ principalId: principal.id, action: "bot.ask", resource: "mattermost", ip: req.ip, data: { chars: question.length } });
 
       // the model may take a while: the answer follows through response_url
+      asking.add(principal.id);
       void (async () => {
         let text: string;
         try {
@@ -186,7 +192,7 @@ export function botRoutes(app: FastifyInstance, d: BotDeps): void {
           if (!(e instanceof ToolError)) log.warn("bot answer failed", { error: String((e as Error).message ?? e).slice(0, 300) });
         }
         await post(target.toString(), ephemeral(text)).catch((e) => log.warn("bot answer not delivered", { error: String((e as Error).message ?? e).slice(0, 200) }));
-      })();
+      })().finally(() => asking.delete(principal.id));
       return ephemeral("Cerco nella memoria aziendale…");
     });
   });

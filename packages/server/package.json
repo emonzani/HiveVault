@@ -10,8 +10,8 @@
   "dependencies": {
     "@cb/auth": "0.0.1",
     "@cb/blobs": "0.0.1",
-    "@cb/cluster": "0.0.1",
     "@cb/brain": "0.0.1",
+    "@cb/cluster": "0.0.1",
     "@cb/db": "0.0.1",
     "@cb/hive": "0.0.1",
     "@cb/ingest": "0.0.1",
@@ -28,9 +28,11 @@
     "@modelcontextprotocol/sdk": "1.32.1",
     "fastify": "^5.12.7",
     "jszip": "^3.10.2",
+    "nodemailer": "^10.6.3",
     "qrcode": "^1.5.4"
   },
   "devDependencies": {
+    "@types/nodemailer": "^8.0.2",
     "@types/qrcode": "^1.5.6"
   }
 }

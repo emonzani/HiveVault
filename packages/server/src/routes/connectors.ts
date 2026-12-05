@@ -46,14 +46,14 @@ export function connectorRoutes(app: FastifyInstance, auth: AuthService, connect
     return { ...rest, ...(password ? { password: "changed" } : {}) };
   };
 
-  app.post<{ Body: Settings & { vaultId: string; kind: "imap" | "webdav"; url: string; name: string; username: string; password: string } }>(
+  app.post<{ Body: Settings & { vaultId: string; kind: "imap" | "webdav" | "smb"; url: string; name: string; username: string; password: string } }>(
     "/api/admin/connectors",
     {
       schema: {
         body: {
           type: "object",
           required: ["vaultId", "kind", "name", "url", "username", "password"],
-          properties: { vaultId: str(64), kind: { enum: ["imap", "webdav"] }, url: str(1000), ...SETTINGS },
+          properties: { vaultId: str(64), kind: { enum: ["imap", "webdav", "smb"] }, url: str(1000), ...SETTINGS },
           additionalProperties: false,
         },
       },

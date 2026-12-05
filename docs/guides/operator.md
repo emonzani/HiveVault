@@ -212,9 +212,16 @@ Every filename in `data/blobs/` is an HMAC of the document's SHA-256 digest usin
 docker compose exec postgres psql -U brain -d brain -c "explain (analyze, buffers) <query>"
 ```
 
+### 5.4 CI and nightly eval
+
+The repository has two workflows in `.gitea/workflows/` (Gitea Actions):
+
+- `ci.yml` runs at every push: lint, tests with Postgres, IMAP and SMB test servers, web check and end-to-end tests in both themes. Every Monday it also runs `npm run deps:audit`. An advisory that `audit-allow.json` does not accept stops the run.
+- `eval-nightly.yml` runs the retrieval eval with the real models every morning at 06:15, after the dream window. It needs a self-hosted runner with the label `models` in the company network, and the repository variables `EVAL_REMOTE_EMBED_URLS`, `EVAL_REMOTE_RERANK_URLS` and `EVAL_LLAMA_SERVER_URL`. The run fails below the release thresholds (recall@5 0.95, hit@1 0.75, correct answers 0.85) or when a "riservato" canary comes back. The trend is in `/var/lib/cb-eval/trend.jsonl` on the runner, with the table `trend.md` next to it. The log reports a fall of more than 0.02 from the previous run.
+
 ## 6. Automatic maintenance
 
-The nightly cycle (window configured in **Console → Settings**) maintains vaults: re-parsing with updated parsers, computing missing vectors, deduplicating entities, linking mentions, generating summaries, promoting to the Hive, rebuilding indexes, and running `VACUUM (ANALYZE)` on partitions when more than 10% of rows are dead. The scheduler also prunes completed tasks (30 days) and expired audit rows (400 days).
+The nightly cycle (window configured in **Console → Settings**) maintains vaults: re-parsing with updated parsers, computing missing vectors, deduplicating entities, finding near-duplicate documents (MinHash, same vault only, never "personal" documents), linking mentions, generating summaries, promoting to the Hive, rebuilding indexes, and running `VACUUM (ANALYZE)` on partitions when more than 10% of rows are dead. The scheduler also prunes completed tasks (30 days) and expired audit rows (400 days).
 
 The cycle links mentions and writes summaries only for pages changed since the previous cycle. After an update that changes these rules, trigger a full cycle on the server:
 
@@ -236,6 +243,7 @@ cd ~/hivevault/current && npm run cb -- reembed --all
 - The server runs one durable task per vault (**Console → Tasks**, name `reembed-vault`). The task continues after a restart.
 - If the dimensions change, the task removes the vector index of the vault first and builds it again at the end. Until then, search in that vault uses full-text only.
 - Run the command immediately after the restart. With new dimensions, the ingestion of new documents into a vault fails until its task removes the old index.
+- **Console → Vaults and spaces → vault → Embeddings** shows the same counts for one vault and the state of its last migration. **Compute the vectors again** starts the task for that vault.
 - `GET /api/admin/vaults/<id>/embeddings` shows the same counts for one vault. `POST /api/admin/vaults/<id>/reembed` starts the task for one vault.
 
 One-minute metrics are kept for 14 days; hourly rollups for 400 days.

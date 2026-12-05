@@ -63,7 +63,7 @@ export const MAX_DEPTH = 4;
 
 export class SourceStore {
   constructor(
-    private readonly sql: Sql,
+    readonly sql: Sql,
     readonly blobs: BlobStore,
   ) {}
 

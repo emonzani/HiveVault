@@ -45,7 +45,7 @@ export async function verifyPage(sql: Sql, pages: PageStore, pageId: string, by:
 export interface CuratorItem {
   id: string;
   spaceId: string;
-  kind: "conflict" | "duplicate" | "lint" | "low_confidence" | "proposal" | "mass_change" | "rectification" | "review";
+  kind: "conflict" | "duplicate" | "lint" | "low_confidence" | "proposal" | "mass_change" | "rectification" | "review" | "near_duplicate";
   subject: string;
   predicate: string | null;
   pageId: string | null;

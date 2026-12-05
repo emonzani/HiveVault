@@ -13,8 +13,11 @@
  * 4. No canary may come back, by search or by id.
  *
  * Usage: npx tsx bench/phase6/eval.ts [--corpus data/corpus/dev] [--ask 30] [--keep]
- *        [--min-recall5 0.95] [--min-hit1 0.75] [--min-correct 0.85]
- * With a --min-* option the eval is a release gate: it exits with code 1 when a value is lower.
+ *        [--min-recall5 0.95] [--min-hit1 0.75] [--min-correct 0.85] [--trend data/eval/trend.jsonl]
+ * With a --min-* option the eval is a release gate: it exits with code 1 when a value is lower,
+ * or when a canary or a result above "interno" comes back.
+ * With --trend the run is appended to a JSON-lines file and `<file>.md` shows the last runs; a
+ * fall of more than 0.02 from the previous run is reported (EVAL_COMMIT names the commit).
  * Needs the local embedding and reranker models (LOCAL_MODELS_ENABLED) and, for --ask, the
  * chat model. Stop the development server first: the eval starts its own model processes.
  */
@@ -24,6 +27,7 @@ import path from "node:path";
 import { estimateTokens } from "@cb/shared";
 import { brainAskRaw, brainRead, brainSearch, brainSearchRaw, MCP_MAX_CLASSIFICATION, ToolError, type ToolContext } from "@cb/mcp";
 import { normalizeTitle } from "@cb/brain";
+import { recordTrend } from "./trend.ts";
 import { loadServerConfig } from "../../packages/server/src/config.ts";
 import { createServices } from "../../packages/server/src/services.ts";
 
@@ -35,6 +39,7 @@ const opt = (k: string, d: string) => {
 const CORPUS = opt("corpus", "data/corpus/dev");
 const ASK = Number(opt("ask", "30"));
 const KEEP = args.includes("--keep");
+const TREND = opt("trend", "");
 const MIN = { recall5: Number(opt("min-recall5", "0")), hit1: Number(opt("min-hit1", "0")), correct: Number(opt("min-correct", "0")) };
 
 interface Question {
@@ -325,7 +330,32 @@ log("rapporto: docs/spikes/phase6-eval.md");
 
 if (!KEEP) await s.vaults.delete(vault.id);
 await s.stop();
+let regressed: string[] = [];
+if (TREND) {
+  const t = await recordTrend(TREND, {
+    at: new Date().toISOString(),
+    run,
+    commit: process.env.EVAL_COMMIT?.trim() || null,
+    questions: rows.length,
+    recall5,
+    hit1,
+    mrr,
+    avgTokens: avgTok,
+    p50Ms: p50,
+    askCorrect: askN ? askCorrect : null,
+    citePrecision: allCites ? citePrecision : null,
+    canaryLeaks,
+    aboveInterno,
+    models: eps.map((e) => e.id),
+  });
+  regressed = t.regressions;
+  log(`andamento: ${t.report}`);
+  if (regressed.length) log(`PEGGIORAMENTO rispetto all'esecuzione precedente: ${regressed.join("; ")}`);
+}
+const gate = MIN.recall5 > 0 || MIN.hit1 > 0 || MIN.correct > 0;
 const below = [
+  gate && canaryLeaks ? `canarini restituiti: ${canaryLeaks}` : "",
+  gate && aboveInterno ? `risposte sopra interno: ${aboveInterno}` : "",
   recall5 < MIN.recall5 ? `recall@5 ${recall5.toFixed(3)} < ${MIN.recall5}` : "",
   hit1 < MIN.hit1 ? `hit@1 ${hit1.toFixed(3)} < ${MIN.hit1}` : "",
   askN && askCorrect < MIN.correct ? `risposte corrette ${askCorrect.toFixed(3)} < ${MIN.correct}` : "",

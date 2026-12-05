@@ -18,6 +18,7 @@
  * (the company network), unless the operator lists it in CONNECTOR_PUBLIC_HOSTS (invariant 12).
  * The password is sealed with a key from the master key and never returned.
  */
+import type { ConnectionOptions } from "node:tls";
 import { CheckpointStore, isMassChange, PageStore } from "@cb/brain";
 import type { Sql } from "@cb/db";
 import { createLogger, newId } from "@cb/shared";
@@ -27,7 +28,7 @@ import type { SourceStore } from "./sources.ts";
 
 const log = createLogger("ingest.connectors");
 
-export type ConnectorKind = "imap" | "webdav";
+export type ConnectorKind = "imap" | "webdav" | "smb";
 
 export interface Connector {
   id: string;
@@ -93,7 +94,7 @@ export interface MailClient {
 }
 
 /** IMAP through imapflow. `imaps://host[:993]` uses TLS; `imap://host[:143]` requires STARTTLS. */
-export async function imapClient(url: string, username: string, password: string): Promise<MailClient> {
+export async function imapClient(url: string, username: string, password: string, o: { tls?: ConnectionOptions } = {}): Promise<MailClient> {
   const { ImapFlow } = await import("imapflow");
   const u = new URL(url);
   const secure = u.protocol === "imaps:";
@@ -106,6 +107,7 @@ export async function imapClient(url: string, username: string, password: string
     logger: false,
     disableAutoIdle: true,
     socketTimeout: 120_000,
+    ...(o.tls ? { tls: o.tls } : {}),
   });
   return {
     connect: () => client.connect(),
@@ -214,6 +216,112 @@ export async function davGet(base: string, href: string, username: string, passw
 }
 
 // ---------------------------------------------------------------------------
+// SMB (Windows shares, NAS)
+// ---------------------------------------------------------------------------
+
+/** A file of a share, below the base folder of the connector. */
+export interface ShareFile {
+  /** Path below the base folder, with "/" ("Contratti/2026/offerta.pdf"). */
+  path: string;
+  /** Changes when the file changes (last write time and size). */
+  version: string;
+  size: number;
+}
+
+export interface FileShare {
+  /** `complete` is false when a folder could not be read or the limit was reached. */
+  list(o?: { maxFiles?: number }): Promise<{ files: ShareFile[]; complete: boolean }>;
+  get(path: string, maxBytes: number): Promise<Buffer>;
+  close(): Promise<void>;
+}
+
+/** "DOMINIO\utente" -> domain and user name; "utente@dominio" goes as it is (NTLM accepts it). */
+export function smbUser(username: string): { domain: string; username: string } {
+  const back = username.indexOf("\\");
+  if (back > 0) return { domain: username.slice(0, back), username: username.slice(back + 1) };
+  return { domain: "", username };
+}
+
+/** `smb://host[:445]/share/folder` -> host, port, share and the folder inside the share. */
+export function smbTarget(url: string): { host: string; port: number; share: string; base: string } {
+  const u = new URL(url);
+  const parts = decodeURIComponent(u.pathname).split("/").filter(Boolean);
+  if (!parts.length) throw new ConnectorError("Manca il nome della cartella condivisa: smb://server/condivisione.");
+  return { host: u.hostname, port: Number(u.port) || 445, share: parts[0]!, base: parts.slice(1).join("/") };
+}
+
+/**
+ * SMB 2 through node-smb2 (pure JavaScript, so the egress guard sees the connection). NTLMv2
+ * only: a server that offers only NTLMv1 is refused. SMB 2 does not encrypt the files on the
+ * network: use it inside the company network.
+ */
+export async function smbShare(url: string, username: string, password: string): Promise<FileShare> {
+  const { Client } = (await import("node-smb2")).default;
+  const t = smbTarget(url);
+  const client = new Client(t.host, { port: t.port, connectTimeout: 15_000, requestTimeout: 120_000 });
+  client.on("error", () => {}); // a socket error fails the pending request; nothing else listens
+  const session = await client.authenticate({ ...smbUser(username), password, forceNtlmVersion: "v2" });
+  const tree = await session.connectTree(t.share);
+  const full = (p: string) => [t.base, p].filter(Boolean).join("/");
+  return {
+    async list(o = {}) {
+      const files: ShareFile[] = [];
+      let complete = true;
+      const queue = [""];
+      while (queue.length) {
+        const dir = queue.shift()!;
+        let entries;
+        try {
+          entries = await tree.readDirectory(`/${full(dir)}`);
+        } catch (e) {
+          if (!dir) throw e; // the base folder itself: the pass fails
+          complete = false;
+          log.warn("smb folder not readable", { error: String((e as Error).message ?? e) });
+          continue;
+        }
+        for (const e of entries) {
+          // node-smb2 gives names as "./name"
+          const name = e.filename.replace(/^\.\//, "");
+          if (!name || name === "." || name === ".." || name.includes("/")) continue;
+          const rel = dir ? `${dir}/${name}` : name;
+          if (e.type === "Directory") {
+            queue.push(rel);
+            continue;
+          }
+          if (files.length >= (o.maxFiles ?? 100_000)) {
+            complete = false;
+            queue.length = 0;
+            break;
+          }
+          const size = Number(e.fileSize);
+          files.push({ path: rel, size, version: `${e.lastWriteTime.toISOString()}/${size}` });
+        }
+      }
+      return { files, complete };
+    },
+    async get(path, maxBytes) {
+      const stream = await tree.createFileReadStream(`/${full(path)}`);
+      const parts: Buffer[] = [];
+      let n = 0;
+      for await (const chunk of stream as AsyncIterable<Buffer>) {
+        n += chunk.length;
+        if (n > maxBytes) {
+          stream.destroy();
+          throw new Error("too_large");
+        }
+        parts.push(chunk);
+      }
+      return Buffer.concat(parts);
+    },
+    async close() {
+      await tree.disconnect().catch(() => {});
+      await session.logoff().catch(() => {});
+      await client.close().catch(() => {});
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Task
 // ---------------------------------------------------------------------------
 
@@ -228,8 +336,12 @@ export interface ConnectorDeps {
   mail?: (url: string, username: string, password: string) => Promise<MailClient>;
   /** fetch for WebDAV (tests). */
   fetch?: typeof fetch;
+  /** SMB share of a connector (default: node-smb2). */
+  smb?: (url: string, username: string, password: string) => Promise<FileShare>;
   /** Items stored per phase (default 100). */
   batch?: number;
+  /** Runs before every pass (`ConnectorService.syncEgress`). */
+  beforePass?: () => Promise<void>;
   name?: string;
 }
 
@@ -324,34 +436,34 @@ export function defineConnectorTask(d: ConnectorDeps): ConnectorTask {
     return p;
   }
 
-  async function davPass(c: Connector, password: string, signal: AbortSignal): Promise<Pass> {
+  /** One pass over a file share (WebDAV or SMB): new and changed files stored, deleted ones marked. */
+  async function filePass(c: Connector, list: { files: ShareFile[]; complete: boolean }, get: (path: string) => Promise<Buffer>, where: (path: string) => string, signal: AbortSignal): Promise<Pass> {
     const p: Pass = { stored: 0, duplicates: 0, skipped: 0, errors: 0, replaced: 0, more: false };
-    const list = await davList(c.url, c.username, password, { ...(d.fetch ? { fetch: d.fetch } : {}) });
     const known = new Map(
       (await sql<{ key: string; version: string | null; source_id: string | null; status: string }[]>`select key, version, source_id, status from connector_items where connector_id = ${c.id}`).map((r) => [r.key, r]),
     );
     // new files, and files with another version; an error is tried again at the next pass
     const todo = list.files.filter((f) => {
       const k = known.get(f.path);
-      return !k || k.status === "gone" || k.version !== f.etag || k.status === "error";
+      return !k || k.status === "gone" || k.version !== f.version || k.status === "error";
     });
     for (const f of todo.slice(0, batch)) {
       signal.throwIfAborted();
       if (f.size > c.maxFileBytes) {
-        await failItem(c, f.path, f.etag, "skipped", "too_large");
+        await failItem(c, f.path, f.version, "skipped", "too_large");
         p.skipped++;
         continue;
       }
       const prev = known.get(f.path)?.source_id ?? null;
       try {
-        const data = await davGet(c.url, f.href, c.username, password, c.maxFileBytes, { ...(d.fetch ? { fetch: d.fetch } : {}) });
-        const what = await storeItem(c, { key: f.path, version: f.etag, name: f.path.split("/").pop() || f.path, path: new URL(f.href, c.url).toString(), prev }, data);
+        const data = await get(f.path);
+        const what = await storeItem(c, { key: f.path, version: f.version, name: f.path.split("/").pop() || f.path, path: where(f.path), prev }, data);
         if (what === "stored") p.stored++;
         else p.duplicates++;
         if (prev) p.replaced++;
       } catch (e) {
         const msg = String((e as Error).message ?? e);
-        await failItem(c, f.path, msg === "too_large" ? f.etag : null, msg === "too_large" ? "skipped" : "error", msg);
+        await failItem(c, f.path, msg === "too_large" ? f.version : null, msg === "too_large" ? "skipped" : "error", msg);
         if (msg === "too_large") p.skipped++;
         else p.errors++;
       }
@@ -366,6 +478,30 @@ export function defineConnectorTask(d: ConnectorDeps): ConnectorTask {
       await sql`update connector_items set status = 'gone', reason = 'missing' where connector_id = ${c.id} and status <> 'gone' and not (key = any(${present}))`;
     }
     return p;
+  }
+
+  async function davPass(c: Connector, password: string, signal: AbortSignal): Promise<Pass> {
+    const f = d.fetch ? { fetch: d.fetch } : {};
+    const list = await davList(c.url, c.username, password, f);
+    const href = new Map(list.files.map((x) => [x.path, x.href]));
+    return filePass(
+      c,
+      { files: list.files.map((x) => ({ path: x.path, version: x.etag, size: x.size })), complete: list.complete },
+      (path) => davGet(c.url, href.get(path)!, c.username, password, c.maxFileBytes, f),
+      (path) => new URL(href.get(path)!, c.url).toString(),
+      signal,
+    );
+  }
+
+  async function smbPass(c: Connector, password: string, signal: AbortSignal): Promise<Pass> {
+    const share = await (d.smb ?? smbShare)(c.url, c.username, password);
+    try {
+      const list = await share.list();
+      const base = c.url.endsWith("/") ? c.url : `${c.url}/`;
+      return await filePass(c, list, (path) => share.get(path, c.maxFileBytes), (path) => base + path.split("/").map(encodeURIComponent).join("/"), signal);
+    } finally {
+      await share.close();
+    }
   }
 
   return defineTask<{ connectorId: string }, Record<string, never>, { stopped: string }>({
@@ -385,8 +521,9 @@ export function defineConnectorTask(d: ConnectorDeps): ConnectorTask {
         if (conn.status === "paused") return c.sleepUntil(next, "pass", {});
         let pass: Pass;
         try {
+          await d.beforePass?.();
           const password = d.secrets.open(((await sql<{ s: Buffer }[]>`select secret_enc as s from connectors where id = ${conn.id}`)[0]!).s, conn.id).toString("utf8");
-          pass = conn.kind === "imap" ? await imapPass(conn, password, c.signal) : await davPass(conn, password, c.signal);
+          pass = conn.kind === "imap" ? await imapPass(conn, password, c.signal) : conn.kind === "smb" ? await smbPass(conn, password, c.signal) : await davPass(conn, password, c.signal);
         } catch (e) {
           if (c.signal.aborted) throw e;
           const msg = String((e as Error).message ?? e).slice(0, 500);
@@ -472,11 +609,22 @@ export function checkConnectorUrl(kind: ConnectorKind, raw: string): URL {
   } catch {
     throw new ConnectorError("Indirizzo non valido.");
   }
-  const schemes = kind === "imap" ? ["imaps:", "imap:"] : ["https:", "http:"];
-  if (!schemes.includes(u.protocol)) throw new ConnectorError(kind === "imap" ? "Usa un indirizzo imaps:// (o imap:// con STARTTLS)." : "Usa un indirizzo https:// della cartella WebDAV.");
+  const schemes = kind === "imap" ? ["imaps:", "imap:"] : kind === "smb" ? ["smb:"] : ["https:", "http:"];
+  if (!schemes.includes(u.protocol))
+    throw new ConnectorError(kind === "imap" ? "Usa un indirizzo imaps:// (o imap:// con STARTTLS)." : kind === "smb" ? "Usa un indirizzo smb://server/condivisione/cartella." : "Usa un indirizzo https:// della cartella WebDAV.");
+  if (kind === "smb") smbTarget(u.toString());
   if (!u.hostname) throw new ConnectorError("L'indirizzo non ha un host.");
   if (u.username || u.password) throw new ConnectorError("Scrivi utente e password nei loro campi, non nell'indirizzo.");
   return u;
+}
+
+/** The egress guard as the connectors see it: one revocable entry per connector. */
+export interface ConnectorEgress {
+  /** Opens the host of a connector (private addresses, or a listed public host). */
+  open(connectorId: string, url: string): void;
+  close(connectorId: string): void;
+  /** Connectors with an open entry. */
+  ids(): string[];
 }
 
 export class ConnectorService {
@@ -486,15 +634,21 @@ export class ConnectorService {
     private readonly task: ConnectorTask,
     private readonly secrets: SecretSealer,
     private readonly o: {
-      /** Opens the egress guard for the host of a connector (private addresses, or a listed public host). */
-      allowHost: (url: string) => void;
+      egress: ConnectorEgress;
       remove?: (sourceId: string) => Promise<unknown>;
     },
   ) {}
 
-  /** Opens the hosts of the existing connectors (server start). */
-  async allowAll(): Promise<void> {
-    for (const r of await this.sql<{ url: string }[]>`select url from connectors`) this.o.allowHost(r.url);
+  /**
+   * Makes the egress guard of this process match the connectors table: the host of every
+   * connector open, the host of a deleted one closed. Runs at the start and before every pass,
+   * so a node also follows connectors created or deleted on another node.
+   */
+  async syncEgress(): Promise<void> {
+    const rows = await this.sql<{ id: string; url: string }[]>`select id, url from connectors`;
+    const ids = new Set(rows.map((r) => r.id));
+    for (const r of rows) this.o.egress.open(r.id, r.url);
+    for (const id of this.o.egress.ids()) if (!ids.has(id)) this.o.egress.close(id);
   }
 
   async create(n: NewConnector): Promise<Connector> {
@@ -506,7 +660,7 @@ export class ConnectorService {
       values (${id}, ${n.vaultId}, ${n.kind}, ${n.name.trim()}, ${url}, ${n.username}, ${this.secrets.seal(Buffer.from(n.password, "utf8"), id)},
               ${n.folders ?? []}, ${n.classification ?? 1}, ${n.intervalMinutes ?? 60}, ${n.maxFileBytes ?? 524_288_000}, ${n.removeMissing ?? false}, ${n.createdBy ?? null})
       returning ${this.sql.unsafe(COLS)}`;
-    this.o.allowHost(url);
+    this.o.egress.open(id, url);
     return { ...c!, taskId: await this.start(id) };
   }
 
@@ -562,6 +716,7 @@ export class ConnectorService {
   /** Deletes the connector; the sources it stored stay in the vault. */
   async delete(id: string): Promise<boolean> {
     const r = await this.sql`delete from connectors where id = ${id}`;
+    this.o.egress.close(id);
     return r.count > 0;
   }
 

@@ -39,6 +39,8 @@ export class EgressGuard {
   private readonly allowed = new Set<string>();
   /** Hosts allowed only while they resolve to private addresses (not in `allowed`). */
   private readonly allowedPrivate = new Set<string>();
+  /** Revocable entries by owner key (e.g. one per connector): public and private-only hosts. */
+  private readonly grants = new Map<string, { hosts: Set<string>; privateHosts: Set<string> }>();
   private readonly scope = new AsyncLocalStorage<{ hosts: Set<string>; publicOnly: Set<string> }>();
   private original: typeof net.Socket.prototype.connect | undefined;
   blocked = 0;
@@ -69,10 +71,47 @@ export class EgressGuard {
     }
   }
 
+  /**
+   * Allows the hosts of `urls` for the owner `key`, replacing what that key had. `revoke(key)`
+   * takes them away again; a host that another entry allows stays allowed.
+   */
+  grant(key: string, urls: string[], o: { privateOnly?: boolean } = {}): void {
+    const g = { hosts: new Set<string>(), privateHosts: new Set<string>() };
+    for (const u of urls) {
+      try {
+        const h = new URL(u).hostname.toLowerCase().replace(/^\[|\]$/g, "");
+        if (h) (o.privateOnly ? g.privateHosts : g.hosts).add(h);
+      } catch {
+        /* not a URL: ignore */
+      }
+    }
+    this.grants.set(key, g);
+  }
+
+  revoke(key: string): boolean {
+    return this.grants.delete(key);
+  }
+
+  /** Keys of the revocable entries that start with `prefix`. */
+  grantKeys(prefix = ""): string[] {
+    return [...this.grants.keys()].filter((k) => k.startsWith(prefix));
+  }
+
+  private granted(h: string, kind: "hosts" | "privateHosts"): boolean {
+    for (const g of this.grants.values()) if (g[kind].has(h)) return true;
+    return false;
+  }
+
+  /** A host allowed only while it resolves to private addresses. */
+  isPrivateAllowed(host: string): boolean {
+    const h = host.toLowerCase().replace(/^\[|\]$/g, "");
+    return this.allowedPrivate.has(h) || this.granted(h, "privateHosts");
+  }
+
   isAllowed(host: string, port: number): boolean {
     const h = host.toLowerCase().replace(/^\[|\]$/g, "");
     if (LOOPBACK(h)) return true;
-    if (this.allowed.has(h) || this.allowed.has(`${h}:${port}`)) return true;
+    if (this.allowed.has(h) || this.allowed.has(`${h}:${port}`) || this.granted(h, "hosts")) return true;
     const scoped = this.scope.getStore();
     return !!scoped && (scoped.hosts.has(h) || scoped.hosts.has(`${h}:${port}`));
   }
@@ -129,13 +168,16 @@ export class EgressGuard {
       if (!isPath && !guard.isAllowed(host, port)) {
         // a private-only host: an address literal is checked here, a name when the socket resolves it
         const h = host.toLowerCase().replace(/^\[|\]$/g, "");
-        if (!guard.allowedPrivate.has(h)) return guard.block(this, host, port);
+        if (!guard.isPrivateAllowed(h)) return guard.block(this, host, port);
         if (net.isIP(h)) {
           if (!isPrivateAddress(h)) return guard.block(this, host, port);
         } else if (typeof a0 === "object" && a0 !== null) {
           (a0 as { lookup?: unknown }).lookup = privateLookup;
+        } else if (typeof a0 === "number" || typeof a0 === "string") {
+          // connect(port, host[, cb]): the same call in the options form, with a lookup that checks the address
+          const cb = args.find((x) => typeof x === "function");
+          return original.apply(this, [{ port, host, lookup: privateLookup }, ...(cb ? [cb] : [])] as unknown as Parameters<typeof original>);
         } else {
-          // connect(port, host): no lookup to check the resolved address
           return guard.block(this, host, port);
         }
       }

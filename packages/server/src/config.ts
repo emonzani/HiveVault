@@ -36,6 +36,12 @@ export interface ServerConfig {
   webDir: string;
   /** Bearer token for Prometheus at GET /metrics (empty = administrators only). */
   metricsToken: string;
+  /** SMTP server for the weekly digest (empty url: no email). */
+  smtp: { url: string; user: string; password: string; from: string };
+  /** Slash command of a self-hosted Mattermost (BOT_MATTERMOST_URL, BOT_MATTERMOST_TOKENS); empty url = off. */
+  bots: { mattermost: { url: string; tokens: string[] } };
+  /** Weekly digest: day of the week (0 = Sunday) and hour (server time zone). */
+  digest: { day: number; hour: number };
   /** Dream cycle (plan §5): night window, budget per vault and night, retention. */
   dream: { enabled: boolean; window: string; minutes: number; tokens: number; compilePerNight: number; useModel: boolean; auditDays: number; taskDays: number; linkRefreshDays: number };
   /** Links during the day (crosslink, claims, hive promotion of the changed pages): minutes between passes, 0 = off. */
@@ -120,6 +126,9 @@ export function loadServerConfig(): ServerConfig {
     connectorPublicHosts: listEnv("CONNECTOR_PUBLIC_HOSTS").map((h) => h.toLowerCase()),
     webDir: strEnv("WEB_DIR", "packages/web/dist"),
     metricsToken: strEnv("METRICS_TOKEN"),
+    bots: { mattermost: { url: strEnv("BOT_MATTERMOST_URL", ""), tokens: listEnv("BOT_MATTERMOST_TOKENS") } },
+    smtp: { url: strEnv("SMTP_URL", ""), user: strEnv("SMTP_USER", ""), password: strEnv("SMTP_PASSWORD", ""), from: strEnv("SMTP_FROM", "") },
+    digest: { day: Math.min(6, numEnv("DIGEST_DAY", 1, { min: 0 })), hour: Math.min(23, numEnv("DIGEST_HOUR", 8, { min: 0 })) },
     dream: {
       enabled: boolEnv("DREAM_ENABLED", true),
       window: strEnv("DREAM_WINDOW", "22:00-06:00"),

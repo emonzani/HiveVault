@@ -40,7 +40,8 @@ This document is not legal advice. The company's Data Protection Officer (DPO) o
 - Original documents stay on the server, encrypted with AES-256-GCM using a per-vault key (`data/blobs/`). They never leave the server.
 - Parsers, embeddings, reranking, OCR, and compilation use local models only.
 - Every outbound connection passes through the egress guard: only allowlisted hosts are reachable.
-- Model hosts (`LLAMA_SERVER_URL`, `REMOTE_EMBED_URLS`, `REMOTE_RERANK_URLS`, `OCR_URLS`) receive document text and are always allowed. The software ships with no default model host: the installer configures them, and they must be company-owned hosts.
+- Model hosts (`LLAMA_SERVER_URL`, `REMOTE_EMBED_URLS`, `REMOTE_RERANK_URLS`, `OCR_URLS`, `DOCLING_URLS`) receive document text and are always allowed. The software ships with no default model host: the installer configures them, and they must be company-owned hosts.
+- The weekly digest (`SMTP_URL`, off for every person until that person turns it on) sends to the person's own address the titles of changed "public" and "internal" pages that the person may read, the vault names, and links. It sends no page text. Changed pages above "internal" are only counted.
 - The cloud agent reads via MCP only the compiled text of "public" and "internal" pages. The MCP server never serves any higher classification, regardless of the API account's clearance (`MCP_MAX_CLASSIFICATION`).
 
 ### 3.2 Classification levels

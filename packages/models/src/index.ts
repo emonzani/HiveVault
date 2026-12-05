@@ -2,12 +2,14 @@ import path from "node:path";
 import { createLogger, type ModelsConfig } from "@cb/shared";
 import { ModelDispatcher, type ConcurrencyGate } from "./dispatcher.ts";
 import { LlamaEndpoint } from "./llama.ts";
+import { DoclingEndpoint } from "./docling.ts";
 import { MockEndpoint } from "./mock.ts";
 import { LocalModelSupervisor } from "./supervisor.ts";
 
 export * from "./types.ts";
 export * from "./dispatcher.ts";
 export * from "./llama.ts";
+export * from "./docling.ts";
 export * from "./mock.ts";
 export * from "./supervisor.ts";
 
@@ -39,7 +41,7 @@ export function createModelsRuntime(cfg: ModelsConfig, o: { gate?: ConcurrencyGa
     ...(o.gate ? { gate: o.gate } : {}),
   }).start();
 
-  const add = (ep: LlamaEndpoint | MockEndpoint, fallback = false, pool?: string) =>
+  const add = (ep: LlamaEndpoint | MockEndpoint | DoclingEndpoint, fallback = false, pool?: string) =>
     void dispatcher.addEndpoint(ep, { fallback, ...(pool ? { pool } : {}) }).catch((e) => log.error("add endpoint", { id: ep.id, error: String(e) }));
 
   if (cfg.chat.url) {
@@ -111,6 +113,19 @@ export function createModelsRuntime(cfg: ModelsConfig, o: { gate?: ConcurrencyGa
 
   cfg.ocr.remoteUrls.forEach((url, i) =>
     add(new LlamaEndpoint({ id: `remote-ocr-${i + 1}`, kind: "ocr", origin: "remote", url, slots: 1, apiKey: cfg.apiKey, timeoutMs: cfg.chat.requestTimeoutMs, ocrPrompt: cfg.ocr.prompt })),
+  );
+
+  cfg.ocr.doclingUrls.forEach((url, i) =>
+    add(
+      new DoclingEndpoint({
+        id: `remote-docling-${i + 1}`,
+        url,
+        timeoutMs: cfg.chat.requestTimeoutMs,
+        tableMode: cfg.ocr.doclingTableMode,
+        ...(cfg.ocr.doclingApiKey ? { apiKey: cfg.ocr.doclingApiKey } : {}),
+        ...(cfg.ocr.doclingLang.length ? { ocrLang: cfg.ocr.doclingLang } : {}),
+      }),
+    ),
   );
 
   if (cfg.offlineMode === "mock") {

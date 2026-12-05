@@ -28,11 +28,11 @@
     id: string;
     spaceId: string;
     vaultName: string;
-    kind: "conflict" | "duplicate" | "lint" | "low_confidence" | "proposal" | "mass_change" | "rectification" | "review";
+    kind: "conflict" | "duplicate" | "lint" | "low_confidence" | "proposal" | "mass_change" | "rectification" | "review" | "near_duplicate";
     subject: string;
     predicate: string | null;
     pageId: string | null;
-    data: { title?: string; values?: Value[]; body?: string; before?: string; rationale?: string; by?: string; section?: string | null; a?: { id: string; title: string; tldr?: string }; b?: { id: string; title: string; tldr?: string }; similarity?: number; value?: string; confidence?: number; origin?: string; subjects?: string[]; total?: number; pages?: { id: string; title: string; vaultName: string }[]; sources?: { id: string; name: string; vaultName: string }[]; reviewAfter?: string };
+    data: { title?: string; values?: Value[]; body?: string; before?: string; rationale?: string; by?: string; section?: string | null; a?: { id: string; title: string | null; tldr?: string; name?: string }; b?: { id: string; title: string | null; tldr?: string; name?: string }; similarity?: number; value?: string; confidence?: number; origin?: string; subjects?: string[]; total?: number; pages?: { id: string; title: string; vaultName: string }[]; sources?: { id: string; name: string; vaultName: string }[]; reviewAfter?: string };
     status: string;
     resolution: Record<string, unknown> | null;
     resolvedAt: string | null;
@@ -84,8 +84,8 @@
     }));
   }
   const NL = String.fromCharCode(10);
-  const KINDS: [string, string][] = [["", t("Tutte")], ["conflict", t("Conflitti")], ["proposal", t("Proposte dell'agente cloud")], ["duplicate", t("Duplicati")], ["low_confidence", t("Da verificare")], ["mass_change", t("Modifiche di massa")], ["rectification", t("Rettifiche")], ["review", t("Da ricontrollare")]];
-  const KIND: Record<string, string> = { proposal: t("Proposta di modifica"), conflict: t("Conflitto"), duplicate: t("Possibile duplicato"), low_confidence: t("Da verificare"), lint: t("Controllo"), mass_change: t("Modifica di massa"), rectification: t("Rettifica"), review: t("Da ricontrollare") };
+  const KINDS: [string, string][] = [["", t("Tutte")], ["conflict", t("Conflitti")], ["proposal", t("Proposte dell'agente cloud")], ["duplicate", t("Duplicati")], ["near_duplicate", t("Documenti quasi uguali")], ["low_confidence", t("Da verificare")], ["mass_change", t("Modifiche di massa")], ["rectification", t("Rettifiche")], ["review", t("Da ricontrollare")]];
+  const KIND: Record<string, string> = { proposal: t("Proposta di modifica"), conflict: t("Conflitto"), duplicate: t("Possibile duplicato"), near_duplicate: t("Documenti quasi uguali"), low_confidence: t("Da verificare"), lint: t("Controllo"), mass_change: t("Modifica di massa"), rectification: t("Rettifica"), review: t("Da ricontrollare") };
   const title = (it: Item) => it.data.title ?? it.subject;
   const open = (e: MouseEvent, id: string) => (e.preventDefault(), ws.open({ kind: "page", id }, target(e)));
   const decision = (it: Item) => {
@@ -212,6 +212,22 @@
               </div>
               {#if it.data.similarity}<p class="dim small">{t("Somiglianza dei titoli: {round}%", { round: Math.round(it.data.similarity * 100) })}</p>{/if}
               {#if status === "open"}<div class="row"><Button size="sm" variant="quiet" busy={busy === it.id} onclick={() => act(it, "dismiss", {}, t("Segnato come non duplicato."))}>{t("Non sono la stessa cosa")}</Button></div>{/if}
+            {:else if it.kind === "near_duplicate" && it.data.a && it.data.b}
+              <div class="pair">
+                {#each [it.data.a, it.data.b] as d (d.id)}
+                  <div class="side">
+                    <a href="#/sorgente/{encodeURIComponent(d.id)}" onclick={(e) => (e.preventDefault(), ws.open({ kind: "source", id: d.id }, target(e)))}>{d.title || d.name}</a>
+                    {#if d.title && d.name}<p class="dim small mono">{d.name}</p>{/if}
+                  </div>
+                {/each}
+              </div>
+              <p class="dim small">{t("Testo uguale al {round}%: forse due versioni dello stesso documento. Se una è superata, eliminala dalla pagina del documento.", { round: Math.round((it.data.similarity ?? 0) * 100) })}</p>
+              {#if status === "open"}
+                <div class="row">
+                  <Button size="sm" busy={busy === it.id} onclick={() => act(it, "resolve", {}, t("Segnato come gestito."))}>{t("Gestito")}</Button>
+                  <Button size="sm" variant="quiet" busy={busy === it.id} onclick={() => act(it, "dismiss", {}, t("Segnato come documenti diversi."))}>{t("Sono documenti diversi")}</Button>
+                </div>
+              {/if}
             {:else}
               {#if it.data.value}<p>{t("Valore:")} <strong>{it.data.value}</strong>{#if it.data.confidence !== undefined} {t("· fiducia della compilazione {round}%", { round: Math.round((it.data.confidence ?? 0) * 100) })}{/if}</p>{/if}
               {#if status === "open"}

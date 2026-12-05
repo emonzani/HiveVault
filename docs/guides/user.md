@@ -95,6 +95,7 @@ If you are a curator of a space, the **Curator queue** shows:
 
 - **Conflicts**: two cells report different values. Pick the right value or enter a new one.
 - **Duplicates**: two pages describe the same subject. Pick the page to keep.
+- **Near-duplicate documents**: two documents of the vault have at least 80% of their text in common, for example two versions of a contract. Open them. If one is out of date, delete it from its document page, then press **Handled**. Otherwise press **They are different documents**.
 - **Cloud agent proposals**: the cloud agent proposes an edit. Inspect the diff, then select **Approve and apply** or **Reject**.
 - **To review**: the page passed its review date. Read it, fix it if needed, then press **It is correct**.
 - **Mass changes**: the nightly cycle wants to remove many Hive pages at once (more than one fifth). This happens if a cell was unlinked or emptied by mistake. Select **Confirm removal** if it is intentional, or **Keep pages** otherwise.
@@ -102,3 +103,5 @@ If you are a curator of a space, the **Curator queue** shows:
 ## 10. My account
 
 **My account** shows your sessions, passkeys, and signing keys. Close any session you do not recognize.
+
+**Weekly digest**: when the server has a mail server, you can receive one email a week with the pages that changed in the vaults you read. The email contains only the titles of "public" and "internal" pages, with a link. Other changed pages are only counted. Your account needs an email address: an administrator sets it. The option is off until you turn it on.

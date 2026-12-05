@@ -88,7 +88,7 @@ describe("EgressGuard", () => {
       answer = ["127.0.0.1", "203.0.113.7"];
       const mixed = await fetch("http://models.lan.test:18082/").catch((e) => e);
       expect(String(mixed.cause?.code ?? mixed.code)).toBe("EGRESS_BLOCKED");
-      // a public address literal, and a raw socket that gives no lookup to check
+      // a public address literal, and a raw socket connect(port, host): the resolved address is checked too
       const literal = await fetch("http://203.0.113.9:8080/").catch((e) => e);
       expect(String(literal.cause?.code ?? literal.code)).toBe("EGRESS_BLOCKED");
       const sock = await new Promise<NodeJS.ErrnoException>((res) => {
@@ -97,11 +97,45 @@ describe("EgressGuard", () => {
         s.connect(p2, "models.lan.test");
       });
       expect(sock.code).toBe("EGRESS_BLOCKED");
-      expect(blocked).toEqual(expect.arrayContaining(["203.0.113.9:8080", `models.lan.test:${p2}`]));
+      answer = ["127.0.0.1"];
+      const ok = await new Promise<string>((res, rej) => {
+        const s = new net.Socket();
+        s.on("error", rej);
+        s.connect(p2, "models.lan.test", () => {
+          s.destroy();
+          res("connected");
+        });
+      });
+      expect(ok).toBe("connected");
+      answer = ["127.0.0.1", "203.0.113.7"];
+      expect(blocked).toEqual(expect.arrayContaining(["203.0.113.9:8080"]));
     } finally {
       spy.mockRestore();
       await new Promise((r) => other.close(r));
     }
+  });
+
+  it("grant opens hosts for an owner until revoke; another entry for the same host keeps it open", async () => {
+    const g = new EgressGuard({ allow: [] });
+    g.grant("connector:a", ["imaps://posta.example.test"]);
+    g.grant("connector:b", ["https://dav.example.test/x", "https://posta.example.test"]);
+    g.grant("connector:c", ["https://nas.lan.test"], { privateOnly: true });
+    expect(g.isAllowed("posta.example.test", 993)).toBe(true);
+    expect(g.isAllowed("nas.lan.test", 443)).toBe(false);
+    expect(g.isPrivateAllowed("nas.lan.test")).toBe(true);
+    expect(g.grantKeys("connector:").sort()).toEqual(["connector:a", "connector:b", "connector:c"]);
+    g.revoke("connector:a");
+    expect(g.isAllowed("posta.example.test", 993)).toBe(true); // still granted to b
+    g.revoke("connector:b");
+    expect(g.isAllowed("posta.example.test", 993)).toBe(false);
+    expect(g.isAllowed("dav.example.test", 443)).toBe(false);
+    g.revoke("connector:c");
+    expect(g.isPrivateAllowed("nas.lan.test")).toBe(false);
+    // a new grant of the same key replaces the old hosts
+    g.grant("connector:d", ["https://uno.example.test"]);
+    g.grant("connector:d", ["https://due.example.test"]);
+    expect(g.isAllowed("uno.example.test", 443)).toBe(false);
+    expect(g.isAllowed("due.example.test", 443)).toBe(true);
   });
 
   it("classifies private and public addresses (SSRF)", () => {

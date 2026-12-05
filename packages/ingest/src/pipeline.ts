@@ -15,6 +15,7 @@ import type { EmbeddingIndexer, Principal } from "@cb/brain";
 import type { ParseResult } from "@cb/parsers";
 import { detectLang, UnsupportedFormatError } from "@cb/parsers";
 import { createLogger, metrics } from "@cb/shared";
+import { writeSignature } from "@cb/hive";
 import { defineTask, type TaskDefinition } from "@cb/tasks";
 import type { Compiler } from "./compiler.ts";
 import { MAX_DEPTH, type Source, type SourceStore } from "./sources.ts";
@@ -282,6 +283,8 @@ export function defineIngestTask(d: PipelineDeps): IngestTask {
         if (!src) return c.fail("source deleted");
         const md = (await d.store.readBlob(src.vaultId, src.extractedSha!)).toString("utf8");
         const n = await d.store.writeChunks(src, md, c.task.state.lang ?? "italian", d.chunk);
+        // MinHash of the text: the dream cycle finds near-duplicate documents of the vault with it
+        await writeSignature(d.store.sql, src, md);
         await d.store.update(src.id, { status: "indexed", level: 1 });
         await d.store.log(src.vaultId, "ingest", src.title ?? src.name, src.id, { chunks: n, origin: src.origin }, src.classification);
         return c.next("embed", c.task.state);

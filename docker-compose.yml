@@ -116,6 +116,28 @@ services:
     volumes:
       - spike_timescale:/home/postgres/pgdata/data
 
+  # ---------------------------------------------------------------------------
+  # Test servers for the connectors (docker compose --profile test up -d <service>).
+  # Loopback only. greenmail: any user name and password log in; samba: mario / nas-pw.
+  # ---------------------------------------------------------------------------
+  greenmail:
+    image: greenmail/standalone:2.1.3
+    profiles: [test]
+    environment:
+      GREENMAIL_OPTS: "-Dgreenmail.setup.test.imaps -Dgreenmail.hostname=0.0.0.0 -Dgreenmail.auth.disabled"
+    ports:
+      - "127.0.0.1:3993:3993"
+
+  samba:
+    image: dockurr/samba:4.21
+    profiles: [test]
+    environment:
+      NAME: dati
+      USER: mario
+      PASS: nas-pw
+    ports:
+      - "127.0.0.1:4445:445"
+
 volumes:
   pgdata:
   pgbackrest:

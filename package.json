@@ -28,7 +28,8 @@
     "start": "tsx packages/server/src/index.ts",
     "cb": "tsx packages/server/src/cli.ts",
     "e2e": "npm run e2e -w @cb/web",
-    "backup": "tsx scripts/backup.ts"
+    "backup": "tsx scripts/backup.ts",
+    "deps:audit": "tsx scripts/deps-audit.ts"
   },
   "devDependencies": {
     "@types/node": "^22.13.9",

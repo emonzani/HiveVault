@@ -1,0 +1,96 @@
+# CI of the private repository (Gitea Actions; the same file works on GitHub Actions).
+# Every push and pull request: lint, unit and database tests (Postgres with pgvector as a
+# service), IMAP and SMB tests against test servers, web check, end-to-end tests in both themes.
+# Every Monday: the dependency check also runs alone, so a new advisory shows without a push.
+name: ci
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+env:
+  CI: "true"
+  # services are reached by their name inside the job network
+  DATABASE_URL: postgres://brain:brain@postgres:5432/brain
+  LOG_LEVEL: error
+  MODELS_OFFLINE_MODE: mock
+  LOCAL_MODELS_ENABLED: "false"
+
+jobs:
+  deps:
+    runs-on: ubuntu-latest
+    container: node:22-bookworm
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm ci --no-audit --no-fund
+      # exit 1: an advisory that audit-allow.json does not accept, or an acceptance that expired
+      - run: npm run deps:audit
+
+  test:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    container: node:22-bookworm
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: brain
+          POSTGRES_PASSWORD: brain
+          POSTGRES_DB: brain
+        options: >-
+          --health-cmd "pg_isready -U brain" --health-interval 5s --health-timeout 5s --health-retries 20
+      greenmail:
+        image: greenmail/standalone:2.1.3
+        env:
+          GREENMAIL_OPTS: "-Dgreenmail.setup.test.imaps -Dgreenmail.hostname=0.0.0.0 -Dgreenmail.auth.disabled"
+      samba:
+        image: dockurr/samba:4.21
+        env:
+          NAME: dati
+          USER: mario
+          PASS: nas-pw
+    env:
+      IMAP_TEST_URL: imaps://greenmail:3993
+      SMB_TEST_URL: smb://samba:445/dati
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm ci --no-audit --no-fund
+      - run: npm run lint
+      - run: npm test
+      - run: npm run check -w @cb/web
+
+  e2e:
+    if: github.event_name != 'schedule'
+    needs: test
+    runs-on: ubuntu-latest
+    # keep the tag equal to the @playwright/test version of packages/web
+    container: mcr.microsoft.com/playwright:v1.64.1-noble
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: brain
+          POSTGRES_PASSWORD: brain
+          POSTGRES_DB: brain
+        options: >-
+          --health-cmd "pg_isready -U brain" --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      # the Chromium of the Playwright image, not the Edge of the development machine
+      E2E_CHANNEL: chromium
+      DATA_DIR: /tmp/cb-data
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm ci --no-audit --no-fund
+      # both themes and the axe WCAG 2.1 AA check
+      - run: npm run e2e
+      - if: failure()
+        uses: actions/upload-artifact@v3
+        with:
+          name: e2e-results
+          path: |
+            packages/web/e2e/.results
+            packages/web/e2e/.report
+          retention-days: 14

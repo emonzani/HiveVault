@@ -54,6 +54,8 @@ export interface ToolContext {
   /** Readable vaults (from Access.toReader) and their permission. */
   vaults: Map<string, string>;
   meta?: { ip?: string | null; userAgent?: string | null };
+  /** Channel recorded in the audit rows (default "mcp"), e.g. "mattermost" for the chat bot. */
+  via?: string;
   /** Ingestion of the server: a note captured with `compile` becomes a source (I1–I3). */
   ingest?: SourceSink;
 }
@@ -94,7 +96,7 @@ async function resolveVaults(ctx: ToolContext, refs?: string[]): Promise<string[
 }
 
 function audit(ctx: ToolContext, action: string, resource: string | null, data: Record<string, unknown>) {
-  ctx.audit?.write({ principalId: ctx.account.id, action, resource, ...ctx.meta, data: { ...data, via: "mcp" } });
+  ctx.audit?.write({ principalId: ctx.account.id, action, resource, ...ctx.meta, data: { ...data, via: ctx.via ?? "mcp" } });
 }
 
 const tok = (n: number) => `${n.toLocaleString("it-IT")} token`;

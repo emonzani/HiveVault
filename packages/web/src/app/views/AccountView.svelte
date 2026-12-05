@@ -57,6 +57,27 @@
     }
   }
 
+  // weekly digest by email
+  let digest = $state<{ available: boolean; digest: "off" | "weekly"; email: string | null; sentAt: string | null } | null>(null);
+  let digestBusy = $state(false);
+  $effect(() =>
+    untrack(() => {
+      api.get<NonNullable<typeof digest>>("/api/me/digest").then((d) => (digest = d), () => {});
+    }),
+  );
+  async function setDigest(on: boolean) {
+    digestBusy = true;
+    try {
+      await api.put("/api/me/digest", { digest: on ? "weekly" : "off" });
+      digest = { ...digest!, digest: on ? "weekly" : "off" };
+      ui.toast(on ? t("Riceverai il riepilogo ogni settimana.") : t("Riepilogo settimanale disattivato."), "ok");
+    } catch (e) {
+      ui.toast((e as Error).message, "error");
+    } finally {
+      digestBusy = false;
+    }
+  }
+
   const me = $derived(session.me!.principal);
   const browser = (ua: string | null) => (!ua ? t("Sconosciuto") : /Edg\//.test(ua) ? t("Edge") : /Chrome\//.test(ua) ? t("Chrome") : /Firefox\//.test(ua) ? t("Firefox") : /Safari\//.test(ua) ? t("Safari") : /node|undici|curl/i.test(ua) ? t("Riga di comando") : t("Browser"));
   const METHOD: Record<string, string> = { totp: t("Codice TOTP"), passkey: t("Passkey"), signature: t("Firma"), recovery: t("Codice di recupero"), enroll: t("Attivazione") };
@@ -135,6 +156,19 @@
       {/if}
     {/if}
 
+    {#if digest?.available}
+      <section aria-labelledby="digest-h">
+        <h2 id="digest-h">{t("Riepilogo settimanale")}</h2>
+        <p class="small">{t("Una email alla settimana con le pagine cambiate nei vault che leggi. Contiene solo i titoli delle pagine «pubblico» e «interno»; le altre sono solo contate.")}</p>
+        {#if digest.email}
+          <label class="check"><input type="checkbox" checked={digest.digest === "weekly"} disabled={digestBusy} onchange={(e) => setDigest((e.currentTarget as HTMLInputElement).checked)} /> {t("Mandami il riepilogo a {email}", { email: digest.email })}</label>
+          {#if digest.sentAt}<p class="dim small">{t("Ultimo riepilogo {sentAt}.", { sentAt: when(digest.sentAt) })}</p>{/if}
+        {:else}
+          <p class="dim small">{t("Il tuo account non ha un indirizzo email: chiedilo a un amministratore.")}</p>
+        {/if}
+      </section>
+    {/if}
+
     <section>
       <h2>{t("L'agente cloud e i tuoi dati")}</h2>
       <p class="small">{@html tHtml("Il testo compilato delle pagine **pubblico** e **interno** può essere letto dall'agente cloud (un servizio esterno) tramite gli account API autorizzati dall'amministratore. I documenti originali non escono mai dal server.")}</p>
@@ -144,6 +178,11 @@
 </div>
 
 <style>
+  .check {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+  }
   .av {
     overflow-y: auto;
     min-height: 0;

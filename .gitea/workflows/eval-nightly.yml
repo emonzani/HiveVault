@@ -1,0 +1,67 @@
+# Nightly eval with the real models (plan §10, phase 6): bench/phase6/eval.ts on the synthetic
+# corpus, with the release thresholds. The trend stays on the runner (EVAL_TREND_FILE, one JSON
+# line per run, and a Markdown table next to it); the report of the run is an artifact.
+#
+# Needs a self-hosted runner with the label "models" in the company network (the model endpoints
+# are not reachable from elsewhere) and these repository variables:
+#   EVAL_REMOTE_EMBED_URLS, EVAL_REMOTE_RERANK_URLS  embedding and reranker endpoints
+#   EVAL_LLAMA_SERVER_URL                            chat model (empty: the brain_ask part is skipped)
+#   EVAL_TREND_FILE                                  default /var/lib/cb-eval/trend.jsonl
+# The chat endpoint has parallelism 1 and the dream cycle of the server uses it until 06:00:
+# the run starts at 06:15 Italian winter time (05:15 UTC), after the window.
+name: eval-nightly
+
+on:
+  schedule:
+    - cron: "15 5 * * *"
+  workflow_dispatch:
+
+jobs:
+  eval:
+    runs-on: models
+    container:
+      image: node:22-bookworm
+      # the trend file outlives the job
+      volumes:
+        - /var/lib/cb-eval:/var/lib/cb-eval
+    timeout-minutes: 180
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: brain
+          POSTGRES_PASSWORD: brain
+          POSTGRES_DB: brain
+        options: >-
+          --health-cmd "pg_isready -U brain" --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      DATABASE_URL: postgres://brain:brain@postgres:5432/brain
+      DATA_DIR: /tmp/cb-data
+      LOG_LEVEL: warn
+      LOCAL_MODELS_ENABLED: "false"
+      # never the fake models: a missing endpoint makes the run wait and fail, not pass
+      MODELS_OFFLINE_MODE: queue
+      REMOTE_EMBED_URLS: ${{ vars.EVAL_REMOTE_EMBED_URLS }}
+      REMOTE_RERANK_URLS: ${{ vars.EVAL_REMOTE_RERANK_URLS }}
+      LLAMA_SERVER_URL: ${{ vars.EVAL_LLAMA_SERVER_URL }}
+      EVAL_COMMIT: ${{ github.sha }}
+      EVAL_TREND_FILE: ${{ vars.EVAL_TREND_FILE || '/var/lib/cb-eval/trend.jsonl' }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm ci --no-audit --no-fund
+      - run: npm run corpus -- --seed 42 --clients 12 --noise 200 --out data/corpus/dev
+      - run: >-
+          npx tsx bench/phase6/eval.ts --corpus data/corpus/dev --ask 30
+          --min-recall5 0.95 --min-hit1 0.75 --min-correct 0.85
+          --trend "$EVAL_TREND_FILE"
+      - if: always()
+        run: |
+          mkdir -p eval-report
+          cp docs/spikes/phase6-eval.md eval-report/ 2>/dev/null || true
+          cp "${EVAL_TREND_FILE%.jsonl}.md" eval-report/trend.md 2>/dev/null || true
+      - if: always()
+        uses: actions/upload-artifact@v3
+        with:
+          name: eval-report
+          path: eval-report
+          retention-days: 90

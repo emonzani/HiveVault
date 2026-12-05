@@ -23,6 +23,7 @@ const app = await buildApp({
   connectors: services.connectors,
   webDir: cfg.webDir || null,
   mcp: { pages: services.pages, dispatcher: services.models.dispatcher },
+  ...(cfg.bots.mattermost.url && cfg.bots.mattermost.tokens.length ? { bots: { publicUrl: cfg.publicUrl, mattermost: cfg.bots.mattermost } } : {}),
   hive: { curator: services.curator, pages: services.pages, engine: services.engine, dream: services.dream, dreamWindow: cfg.dream.window, reembed: services.reembed, embedModel: services.embedModel },
   ops: {
     metrics: services.metrics,

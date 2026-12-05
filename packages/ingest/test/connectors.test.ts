@@ -13,7 +13,7 @@ import { setupTestDb } from "@cb/db/testing";
 import { parseFile } from "@cb/parsers";
 import { ulid } from "@cb/shared";
 import { TaskEngine } from "@cb/tasks";
-import { checkConnectorUrl, Compiler, ConnectorError, ConnectorService, davList, defineConnectorTask, defineIngestTask, SourceStore, type MailClient, type MailMessage } from "../src/index.ts";
+import { checkConnectorUrl, Compiler, ConnectorError, ConnectorService, davList, defineConnectorTask, defineIngestTask, smbTarget, smbUser, SourceStore, type FileShare, type MailClient, type MailMessage } from "../src/index.ts";
 
 const sql: Sql | undefined = await setupTestDb();
 const run = ulid().slice(-6).toLowerCase();
@@ -74,6 +74,26 @@ await new Promise<void>((r) => dav.listen(0, "127.0.0.1", r));
 const davBase = `http://127.0.0.1:${(dav.address() as AddressInfo).port}/remote.php/dav/files/mario/Contratti/`;
 const put = (rel: string, body: string, etag: string) => files.set(`/remote.php/dav/files/mario/Contratti/${rel}`, { body, etag });
 
+// --- a fake SMB share: files below smb://nas.azienda.lan/dati/Commerciale ---------------------------
+const smbFiles = new Map<string, { body: string; at: Date }>();
+let smbLogin = "";
+let smbClosed = 0;
+const fakeSmb = async (url: string, user: string, pass: string): Promise<FileShare> => {
+  smbLogin = `${user}:${pass}@${smbTarget(url).host}/${smbTarget(url).share}`;
+  if (pass !== "nas-pw") throw new Error("STATUS_LOGON_FAILURE");
+  return {
+    async list() {
+      return { files: [...smbFiles].map(([path, f]) => ({ path, size: Buffer.byteLength(f.body), version: `${f.at.toISOString()}/${Buffer.byteLength(f.body)}` })), complete: true };
+    },
+    async get(path) {
+      return Buffer.from(smbFiles.get(path)!.body);
+    },
+    async close() {
+      smbClosed++;
+    },
+  };
+};
+
 const removed: string[] = [];
 const store = sql ? new SourceStore(sql, new FsBlobStore(path.join(tmp, "blobs"), randomBytes(32))) : undefined;
 const ingestTask = sql
@@ -86,10 +106,19 @@ const ingestTask = sql
       name: `ingest-con-${run}`,
     })
   : undefined;
-const task = sql ? defineConnectorTask({ sql, store: store!, ingestTask: ingestTask!, secrets, mail: fakeMail, remove: async (id) => void removed.push(id), batch: 3, name: `connector-${run}` }) : undefined;
+const task = sql ? defineConnectorTask({ sql, store: store!, ingestTask: ingestTask!, secrets, mail: fakeMail, smb: fakeSmb, remove: async (id) => void removed.push(id), batch: 3, name: `connector-${run}` }) : undefined;
 const engine = sql ? new TaskEngine(sql, { pollMs: 50, concurrency: 4 }).register(ingestTask!, task!) : undefined;
+const open = new Map<string, string>(); // connector id -> host the egress guard lets through
 const hosts: string[] = [];
-const service = sql ? new ConnectorService(sql, engine!, task!, secrets, { allowHost: (u) => void hosts.push(new URL(u).host), remove: async (id) => void removed.push(id) }) : undefined;
+const egress = {
+  open: (id: string, u: string) => {
+    open.set(id, new URL(u).host);
+    hosts.push(new URL(u).host);
+  },
+  close: (id: string) => void open.delete(id),
+  ids: () => [...open.keys()],
+};
+const service = sql ? new ConnectorService(sql, engine!, task!, secrets, { egress, remove: async (id) => void removed.push(id) }) : undefined;
 await engine?.start();
 afterAll(async () => {
   await engine?.stop();
@@ -219,5 +248,71 @@ describe("WebDAV connector", () => {
     await service!.update(c.id, { password: "sbagliata" });
     for (let i = 0; i < 200 && !(await service!.get(c.id))!.error; i++) await new Promise((r) => setTimeout(r, 50));
     expect((await service!.get(c.id))!.error).toMatch(/401/);
+  });
+});
+
+describe("SMB connector", () => {
+  it("reads share, folder and domain from the address and the user name", () => {
+    expect(smbTarget("smb://nas.azienda.lan/dati/Commerciale/Offerte")).toEqual({ host: "nas.azienda.lan", port: 445, share: "dati", base: "Commerciale/Offerte" });
+    expect(smbTarget("smb://10.0.0.5:4445/pubblica")).toEqual({ host: "10.0.0.5", port: 4445, share: "pubblica", base: "" });
+    expect(() => checkConnectorUrl("smb", "smb://nas.azienda.lan/")).toThrow(ConnectorError);
+    expect(() => checkConnectorUrl("smb", "https://nas.azienda.lan/dati")).toThrow(ConnectorError);
+    expect(smbUser("AZIENDA\\mario")).toEqual({ domain: "AZIENDA", username: "mario" });
+    expect(smbUser("mario@azienda.lan")).toEqual({ domain: "", username: "mario@azienda.lan" });
+  });
+
+  db()("stores the files of a share, a changed file again, and closes the connection", async () => {
+    smbFiles.clear();
+    smbFiles.set("listino.md", { body: `# Listino ${run}
+
+Prezzi 2026.`, at: new Date("2026-11-01T10:00:00Z") });
+    smbFiles.set("Clienti/Alpi/offerta.md", { body: `# Offerta Alpi ${run}
+
+Quaranta postazioni.`, at: new Date("2026-11-02T10:00:00Z") });
+    const v = await new VaultStore(sql!, 16).create({ kind: "space", slug: `smb-${run}`, name: "smb" });
+    let t = Date.now();
+    const c = await service!.create({ vaultId: v.id, kind: "smb", name: "NAS commerciale", url: "smb://nas.azienda.lan/dati/Commerciale", username: "AZIENDA\\mario", password: "nas-pw" });
+    expect(open.get(c.id)).toBe("nas.azienda.lan");
+    let s = await waitIdle(c.id, t);
+    expect(smbLogin).toBe("AZIENDA\\mario:nas-pw@nas.azienda.lan/dati");
+    expect(s.stats.stored).toBe(2);
+    const [src] = await sql!<{ path: string; origin: string }[]>`select path, origin from sources where vault_id = ${v.id} and name = 'offerta.md'`;
+    expect(src).toEqual({ path: "smb://nas.azienda.lan/dati/Commerciale/Clienti/Alpi/offerta.md", origin: "connector" });
+    expect(smbClosed).toBeGreaterThan(0);
+
+    smbFiles.set("listino.md", { body: `# Listino ${run}
+
+Prezzi 2027.`, at: new Date("2026-12-01T10:00:00Z") });
+    t = Date.now();
+    await service!.runNow(c.id);
+    s = await waitIdle(c.id, t);
+    expect(s.stats.replaced).toBe(1);
+
+    t = Date.now();
+    await service!.update(c.id, { password: "sbagliata" });
+    for (let i = 0; i < 200 && !(await service!.get(c.id))!.error; i++) await new Promise((r) => setTimeout(r, 50));
+    expect((await service!.get(c.id))!.error).toMatch(/LOGON_FAILURE/);
+    await service!.delete(c.id);
+  });
+});
+
+describe("egress of connectors", () => {
+  db()("a deleted connector closes its host; syncEgress follows connectors created or deleted elsewhere", async () => {
+    const v = await new VaultStore(sql!, 16).create({ kind: "space", slug: `egress-${run}`, name: "egress" });
+    const c = await service!.create({ vaultId: v.id, kind: "imap", name: "Da chiudere", url: "imaps://chiusa.azienda.lan", username: "u", password: "p" });
+    expect(open.get(c.id)).toBe("chiusa.azienda.lan");
+    await service!.update(c.id, { status: "paused" });
+    expect(await service!.delete(c.id)).toBe(true);
+    expect(open.has(c.id)).toBe(false);
+
+    // another node: an entry for a connector that no longer exists is closed, a missing one opened
+    open.set("con_sparito", "vecchio.azienda.lan");
+    const d = await service!.create({ vaultId: v.id, kind: "imap", name: "Altro nodo", url: "imaps://altro.azienda.lan", username: "u", password: "p" });
+    await service!.update(d.id, { status: "paused" });
+    open.delete(d.id);
+    await service!.syncEgress();
+    expect(open.has("con_sparito")).toBe(false);
+    expect(open.get(d.id)).toBe("altro.azienda.lan");
+    await service!.delete(d.id);
   });
 });

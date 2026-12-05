@@ -13,6 +13,7 @@ import { PARSER_VERSIONS, ParserPool } from "@cb/parsers";
 import { createLogger, databaseUrl, EgressGuard, loadModelsConfig, metrics as registry } from "@cb/shared";
 import { TaskEngine } from "@cb/tasks";
 import type { ServerConfig } from "./config.ts";
+import { defineDigestTask, smtpMailer, type Mailer } from "./digest.ts";
 import { registerCollectors } from "./ops/collectors.ts";
 import { ModelsAdmin } from "./ops/models.ts";
 import { Settings } from "./ops/settings.ts";
@@ -42,6 +43,8 @@ export interface Services {
   dream: DreamTask;
   reembed: ReembedVaultTask;
   embedModel: string;
+  /** An SMTP server is configured: people can turn the weekly digest on. */
+  digestAvailable: boolean;
   settings: Settings;
   metrics: MetricsService;
   modelsAdmin: ModelsAdmin;
@@ -76,10 +79,13 @@ export async function createServices(cfg: ServerConfig, o: { models?: boolean; w
       auth?.audit.write({ action: "egress.blocked", resource: `${e.host}:${e.port}`, outcome: "denied" });
     },
   });
-  egress.allowUrls([databaseUrl(), modelsCfg.chat.url, ...modelsCfg.chat.extractUrls, ...modelsCfg.embed.remoteUrls, ...modelsCfg.rerank.remoteUrls, ...modelsCfg.ocr.remoteUrls]);
+  egress.allowUrls([databaseUrl(), modelsCfg.chat.url, ...modelsCfg.chat.extractUrls, ...modelsCfg.embed.remoteUrls, ...modelsCfg.rerank.remoteUrls, ...modelsCfg.ocr.remoteUrls, ...modelsCfg.ocr.doclingUrls]);
   // Redis and the object store are inside the company network: allowed only on private addresses
   // (the documents never leave it, invariant 1)
   egress.allowUrls([clusterCfg.redisUrl, ...(blobCfg.store === "s3" ? [blobCfg.s3.endpoint] : [])].filter(Boolean), { privateOnly: true });
+  // the SMTP server of the digest: set by the operator, like the database and the model servers
+  if (cfg.smtp.url) egress.allowUrls([cfg.smtp.url]);
+  if (cfg.bots.mattermost.url) egress.allowUrls([cfg.bots.mattermost.url]);
   egress.install();
   const redis: Redis | null = clusterCfg.redisUrl ? await connectRedis(clusterCfg.redisUrl) : null;
 
@@ -172,7 +178,7 @@ export async function createServices(cfg: ServerConfig, o: { models?: boolean; w
   });
   // mailboxes and file shares read at an interval; the password sealed with a key of the master key
   const connectorSecrets = new SecretBox(masterKey, "connectors");
-  const connectorTask = defineConnectorTask({ sql: workerSql, store, ingestTask, secrets: connectorSecrets, remove: (id) => ingest.remove(id) });
+  const connectorTask = defineConnectorTask({ sql: workerSql, store, ingestTask, secrets: connectorSecrets, remove: (id) => ingest.remove(id), beforePass: () => connectors.syncEgress() });
   const linkTask = defineLinkTask({ sql: workerSql, pages: new PageStore(workerSql), intervalMs: cfg.linkIntervalMinutes * 60_000 });
   // imports compiled while the chat model is free (M3): only a real model, never the extractive page alone
   const idleTask = defineIdleCompileTask({
@@ -182,18 +188,25 @@ export async function createServices(cfg: ServerConfig, o: { models?: boolean; w
     intervalMs: 60_000,
   });
   // with IDLE_COMPILE=false the task is not registered: a row left by an earlier run stays asleep
-  const engine = new TaskEngine(workerSql, { concurrency: cfg.ingestWorkers }).register(ingestTask, importTask, dreamTask, dreamScheduler, linkTask, reembedTask, connectorTask, ...(cfg.idleCompile ? [idleTask] : []));
+  let mailer: Mailer | null = null;
+  if (cfg.smtp.url) {
+    if (!cfg.smtp.from) throw new Error("SMTP_FROM is required with SMTP_URL.");
+    mailer = await smtpMailer({ url: cfg.smtp.url, from: cfg.smtp.from, ...(cfg.smtp.user ? { user: cfg.smtp.user, password: cfg.smtp.password } : {}) });
+  }
+  const digestTask = defineDigestTask({ sql: workerSql, readerOf: (id) => auth!.access.readerOf(id), mailer: () => mailer, publicUrl: cfg.publicUrl, day: cfg.digest.day, hour: cfg.digest.hour });
+  const engine = new TaskEngine(workerSql, { concurrency: cfg.ingestWorkers }).register(ingestTask, importTask, dreamTask, dreamScheduler, linkTask, reembedTask, connectorTask, digestTask, ...(cfg.idleCompile ? [idleTask] : []));
   const imports = new ImportService(workerSql, engine, importTask, cfg.importRoots, (id) => ingest.remove(id));
-  // a connector host: only while it resolves to a private address, unless the operator listed it (invariant 12)
+  // a connector host: only while it resolves to a private address, unless the operator listed it (invariant 12);
+  // one revocable entry per connector, closed when the connector is deleted
   const connectors = new ConnectorService(workerSql, engine, connectorTask, connectorSecrets, {
-    allowHost: (url) => {
-      const host = new URL(url).hostname.toLowerCase();
-      if (cfg.connectorPublicHosts.includes(host)) egress.allow(host);
-      else egress.allowUrls([url], { privateOnly: true });
+    egress: {
+      open: (id, url) => egress.grant(`connector:${id}`, [url], { privateOnly: !cfg.connectorPublicHosts.includes(new URL(url).hostname.toLowerCase()) }),
+      close: (id) => void egress.revoke(`connector:${id}`),
+      ids: () => egress.grantKeys("connector:").map((k) => k.slice("connector:".length)),
     },
     remove: (id) => ingest.remove(id),
   });
-  await connectors.allowAll();
+  await connectors.syncEgress();
   const ingest = new IngestService(workerSql, store, engine, ingestTask, egress, { compileUploads: cfg.compileUploads });
   const modelsAdmin = new ModelsAdmin(models, settings, egress, modelsCfg.apiKey || undefined, modelsCfg);
   const metricsService = new MetricsService(sql);
@@ -212,6 +225,8 @@ export async function createServices(cfg: ServerConfig, o: { models?: boolean; w
     // links of the pages written during the day: minutes after a compilation, not the next night
     if (cfg.linkIntervalMinutes > 0) await engine.submit(linkTask, {}, { requestId: "links", priority: 4 });
     if (cfg.idleCompile) await engine.submit(idleTask, {}, { requestId: "idle-compile", priority: 4 });
+    // weekly digest by email: only with an SMTP server
+    if (mailer) await engine.submit(digestTask, {}, { requestId: "weekly-digest", priority: 5 });
   }
 
   return {
@@ -234,6 +249,7 @@ export async function createServices(cfg: ServerConfig, o: { models?: boolean; w
     dream: dreamTask,
     reembed: reembedTask,
     embedModel: modelsCfg.embed.modelId,
+    digestAvailable: !!mailer,
     curator: new Curator(workerSql, pages),
     settings,
     metrics: metricsService,

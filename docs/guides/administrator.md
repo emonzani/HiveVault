@@ -91,6 +91,16 @@ npm run -s cb -- api create agent-first.last --scopes read,projects --user first
 
 An account with only the `projects` scope (without `read`) writes only the six project sections and cannot use MCP.
 
+### Chat bot (Mattermost)
+
+People can ask the memory from a self-hosted Mattermost with the slash command `/memoria <question>`. The answer is visible only to the person who asks. It uses the vaults of that person, never above "internal" and never the personal vaults, and it cites the pages with numbered links.
+
+1. In Mattermost, open **Integrations → Slash commands → Add**. Set the trigger word `memoria`, the method POST, and the request URL `https://<hivevault>/api/bots/mattermost`. Copy the token.
+2. On the server, set `BOT_MATTERMOST_URL` (the address of the Mattermost server) and `BOT_MATTERMOST_TOKENS` (the token). Restart the service.
+3. The Mattermost user name must be the same as the HiveVault user name. A person without a match receives a message and no answer.
+
+The bot needs the local chat model. Each question writes the audit event `bot.ask`. Each page read writes `page.read` with `via: mattermost`.
+
 **Rotating a key:** select the account → **New key (rotation)**. Update the client with the new key. Then revoke the old key.
 
 ## 4. Vaults and spaces
@@ -180,10 +190,11 @@ Documents added from a URL are re-downloaded during the nightly cycle after `LIN
 
 ### Connectors
 
-**Console → Connectors** reads a mailbox (IMAP) or a shared folder (WebDAV, for example Nextcloud) at an interval and ingests the documents into a vault.
+**Console → Connectors** reads a mailbox (IMAP) or a shared folder (WebDAV, for example Nextcloud, or SMB, for example a Windows server or a NAS) at an interval and ingests the documents into a vault.
 
 - **IMAP**: use `imaps://host` (TLS) or `imap://host` (the server requires STARTTLS). The server opens each mail folder read-only: it does not change flags and does not delete messages. It reads only messages that arrived after the last read. Emails become at least "confidential", as uploaded emails.
 - **WebDAV**: use the `https://` address of the folder (Nextcloud: `https://<host>/remote.php/dav/files/<user>/<folder>/`). New files and changed files are ingested. A changed file replaces its earlier version. **Remove from the vault the documents deleted from the folder** works as for imports, with the same confirmation for large removals.
+- **SMB**: use `smb://<server>/<share>/<folder>`. Write the user as `DOMAIN\user` for a domain account. The server uses SMB 2 with NTLMv2 and reads the folder and its subfolders. New, changed, and deleted files work as for WebDAV. SMB 2 does not encrypt the files on the network: use it only inside the company network.
 - The password goes to the server and never comes back. The server encrypts it with a key derived from the master key. To change it, enter a **New password**.
 - The server connects only to addresses inside the company network. To reach a public host (for example, a mail server in the cloud), the operator adds the host to `CONNECTOR_PUBLIC_HOSTS` in `.env`. The console cannot add public hosts.
 - **Read now** starts a read immediately. **Pause** stops the reads; **Resume** starts them again. **Delete** removes the connector; the documents already read stay in the vault.
@@ -205,6 +216,7 @@ A compilation waiting on the chat model (single concurrency slot) stays "Waiting
 
 - **Test** checks the endpoint with a minimal request.
 - **OCR (images)**: a vision model that reads images. The server uses it for photos and scanned PDF pages (pages without embedded text). Works with `llama-server` running a vision model (`--mmproj`), or Baidu Unlimited-OCR on SGLang (`OCR_PROMPT=unlimited-ocr`; requires an NVIDIA GPU). The server sends `OCR_PAGES_PER_REQUEST` pages together so tables spanning two pages stay intact. When you add the first OCR endpoint, the nightly cycle re-processes documents waiting for OCR.
+- **OCR with docling**: `DOCLING_URLS` in `.env` adds docling-serve servers (image `quay.io/docling-project/docling-serve-cpu`, port 5001) as OCR endpoints. Docling keeps tables as Markdown tables and reads multi-column layouts in order. It reads one page image per request. `DOCLING_OCR_LANG` sets the OCR languages (for example `it,en`), `DOCLING_TABLE_MODE` sets `accurate` or `fast`, `DOCLING_API_KEY` sets the key when docling-serve runs with `DOCLING_SERVE_API_KEY`. Put docling-serve on a server of the company network: the server sends it the page images.
 - **Local processes**: start, stop, restart; thread count and schedule apply without restarting the server.
 - **Add a remote endpoint**: the address must be inside the company network. The console rejects public IP addresses so document text never leaves the network.
 - **Edit** changes a remote endpoint's address under the same rule; the dispatcher re-checks model identity. For endpoints defined in `.env`, the console saves the override in settings (badge "address changed from console") and keeps it across restarts; to revert to `.env`, enter the original address again.

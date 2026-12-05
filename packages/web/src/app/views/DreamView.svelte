@@ -22,6 +22,7 @@
     reparse: t("1 · Nuova lettura con parser aggiornati"),
     backlog: "2 · Backlog I2/I3",
     dedup: "3 · Deduplica",
+    neardup: t("3b · Documenti quasi uguali"),
     crosslink: t("4 · Collegamento delle menzioni"),
     lint: "5 · Controlli",
     tldr: "6 · Sintesi",
@@ -58,6 +59,7 @@
     if (g("promote", "scritte")) out.push(t("{g} pagine d'alveare aggiornate", { g: g("promote", "scritte") }));
     if (g("promote", "conflitti")) out.push(`${g("promote", "conflitti")} conflitti aperti`);
     if (g("dedup", "unite")) out.push(`${g("dedup", "unite")} duplicati uniti`);
+    if (g("neardup", "coppie")) out.push(t("{n} coppie di documenti quasi uguali", { n: g("neardup", "coppie")! }));
     if (g("crosslink", "link aggiunti")) out.push(`${g("crosslink", "link aggiunti")} link aggiunti`);
     if (g("backlog", "vettori")) out.push(`${fmt(g("backlog", "vettori")!)} vettori`);
     if (g("tldr", "sintesi")) out.push(`${g("tldr", "sintesi")} sintesi`);

@@ -22,6 +22,7 @@ import { mcpRoutes, type McpDeps } from "./routes/mcp.ts";
 import { opsRoutes, type OpsDeps } from "./routes/ops.ts";
 import { sourceRoutes } from "./routes/sources.ts";
 import { workspaceRoutes } from "./routes/workspace.ts";
+import { botRoutes, type BotDeps } from "./routes/bots.ts";
 import { projectRoutes } from "./routes/projects.ts";
 
 const LLMS_TXT = (() => {
@@ -34,6 +35,8 @@ const LLMS_TXT = (() => {
 
 export interface AppDeps {
   sql: Sql;
+  /** An SMTP server is configured: the weekly digest can be turned on. */
+  digestAvailable?: boolean;
   auth: AuthService;
   vaults: VaultStore;
   search: SearchEngine;
@@ -45,6 +48,8 @@ export interface AppDeps {
   hive?: HiveDeps;
   /** Optional: MCP server for the cloud agent at /mcp. */
   mcp?: Omit<McpDeps, "sql" | "auth" | "search">;
+  /** Optional: chat bot of a self-hosted Mattermost at /api/bots/mattermost (needs `mcp` for the pages and the model). */
+  bots?: Omit<BotDeps, "sql" | "auth" | "search" | "pages" | "dispatcher">;
   /** Optional: console operations (metrics, tasks, models, settings, backup). */
   ops?: Omit<OpsDeps, "sql" | "auth">;
   uploadMaxBytes?: number;
@@ -91,10 +96,11 @@ export async function buildApp(d: AppDeps): Promise<FastifyInstance> {
   authRoutes(app, d.auth, d.secureCookies);
   adminRoutes(app, d.auth, d.vaults, d.ops ? () => d.ops!.settings.get("defaults").classification : undefined, d.ingest);
   brainRoutes(app, d.sql, d.auth, d.search, d.ingest);
-  workspaceRoutes(app, d.sql, d.auth);
+  workspaceRoutes(app, d.sql, d.auth, { digestAvailable: d.digestAvailable ?? false });
   projectRoutes(app, d.sql, d.auth, d.vaults, d.ingest);
   if (d.hive) hiveRoutes(app, d.sql, d.auth, d.hive);
   if (d.mcp) mcpRoutes(app, { sql: d.sql, auth: d.auth, search: d.search, ...(d.ingest ? { ingest: d.ingest } : {}), ...d.mcp });
+  if (d.bots && d.mcp) botRoutes(app, { sql: d.sql, auth: d.auth, search: d.search, pages: d.mcp.pages, ...(d.mcp.dispatcher ? { dispatcher: d.mcp.dispatcher } : {}), ...d.bots });
   if (d.ops) opsRoutes(app, { sql: d.sql, auth: d.auth, ...d.ops, ...(d.ingest ? { queue: () => d.ingest!.compileQueue() } : {}) });
   if (d.imports) importRoutes(app, d.auth, d.imports);
   if (d.connectors) connectorRoutes(app, d.auth, d.connectors);

@@ -69,7 +69,7 @@ function keepGeneratedMarks(cur: { frontmatter: Record<string, unknown>; path: s
   return serializeDocument(fm, doc.body);
 }
 
-export function workspaceRoutes(app: FastifyInstance, sql: Sql, auth: AuthService): void {
+export function workspaceRoutes(app: FastifyInstance, sql: Sql, auth: AuthService, o: { digestAvailable?: boolean } = {}): void {
   const pages = new PageStore(sql);
   const reader = (req: FastifyRequest, only?: string[]) => {
     const a = requireAuth(req);
@@ -399,6 +399,32 @@ export function workspaceRoutes(app: FastifyInstance, sql: Sql, auth: AuthServic
     await auth.audit.writeNow({ principalId: a.principal.id, action: "me.notice.ack", resource: "cloud-agent", ...meta(req) });
     return { acknowledgedAt: r!.at };
   });
+
+  // ---------------------------------------------------------------------------
+  // Weekly digest by email (opt-in)
+  // ---------------------------------------------------------------------------
+  app.get("/api/me/digest", async (req) => {
+    const a = requireUser(req);
+    const [r] = await sql<{ digest: "off" | "weekly"; email: string | null; sentAt: Date | null }[]>`
+      select digest, email, digest_sent_at as "sentAt" from principals where id = ${a.principal.id}`;
+    return { available: !!o.digestAvailable, digest: r?.digest ?? "off", email: r?.email ?? null, sentAt: r?.sentAt ?? null };
+  });
+
+  app.put<{ Body: { digest: "off" | "weekly" } }>(
+    "/api/me/digest",
+    { schema: { body: { type: "object", required: ["digest"], properties: { digest: { enum: ["off", "weekly"] } }, additionalProperties: false } } },
+    async (req) => {
+      const a = requireUser(req);
+      if (req.body.digest === "weekly") {
+        if (!o.digestAvailable) throw new AuthError("invalid_request", "Il server non ha un server di posta configurato.");
+        const [p] = await sql<{ email: string | null }[]>`select email from principals where id = ${a.principal.id}`;
+        if (!p?.email?.includes("@")) throw new AuthError("invalid_request", "Il tuo account non ha un indirizzo email: chiedilo a un amministratore.");
+      }
+      await sql`update principals set digest = ${req.body.digest}, updated_at = now() where id = ${a.principal.id}`;
+      auth.audit.write({ principalId: a.principal.id, action: "me.digest", resource: req.body.digest, ...meta(req) });
+      return { digest: req.body.digest };
+    },
+  );
 
   /** Reads by API accounts (the cloud agent) of pages in the caller's own cell vaults, last 30 days. */
   app.get<{ Querystring: { days?: number } }>("/api/me/agent-reads", { schema: { querystring: { type: "object", properties: { days: int(1, 365) } } } }, async (req) => {

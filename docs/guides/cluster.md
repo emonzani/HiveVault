@@ -66,7 +66,7 @@ If Redis stops while the cluster runs:
 
 ## 5. Models
 
-In a cluster, the nodes do not start model processes. Set `LOCAL_MODELS_ENABLED=false` and give the model servers as URLs (`LLAMA_SERVER_URL`, `REMOTE_EMBED_URLS`, `REMOTE_RERANK_URLS`, `OCR_URLS`).
+In a cluster, the nodes do not start model processes. Set `LOCAL_MODELS_ENABLED=false` and give the model servers as URLs (`LLAMA_SERVER_URL`, `REMOTE_EMBED_URLS`, `REMOTE_RERANK_URLS`, `OCR_URLS`, `DOCLING_URLS`).
 
 All the nodes share one limit for each model server:
 

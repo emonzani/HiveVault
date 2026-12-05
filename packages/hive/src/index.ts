@@ -6,3 +6,4 @@ export * from "./dream.ts";
 export * from "./rectify.ts";
 export * from "./links.ts";
 export * from "./matcher.ts";
+export * from "./neardup.ts";

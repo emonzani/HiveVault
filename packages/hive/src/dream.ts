@@ -35,6 +35,7 @@ import {
   type CrosslinkCursor,
   type UpkeepOptions,
 } from "./maintenance.ts";
+import { findNearDuplicates } from "./neardup.ts";
 import { feedsOf, promoteSpace, upsertCuratorItem } from "./promote.ts";
 
 const log = createLogger("dream");
@@ -314,6 +315,24 @@ export const STEPS: Step[] = [
       metrics.inc("dream_duplicates", { outcome: "merged" }, merged);
       metrics.inc("dream_duplicates", { outcome: "queued" }, queued);
       return { done: !next, cursor: next, tokens, report: { unite: merged, "da rivedere": queued } };
+    },
+  },
+  {
+    name: "neardup",
+    title: "Documenti quasi uguali",
+    async run({ deps, vaultId, cursor, since }): Promise<StepOut> {
+      const { pairs, next } = await findNearDuplicates(deps.sql, vaultId, { since: since ? new Date(since) : null, after: (cursor as string) ?? "" });
+      let queued = 0;
+      for (const p of pairs) {
+        const r = await upsertCuratorItem(deps.sql, vaultId, "near_duplicate", claimHash(`near|${[p.a.id, p.b.id].sort().join("|")}`), p.a.title ?? p.a.name, null, {
+          a: p.a,
+          b: p.b,
+          similarity: p.similarity,
+        });
+        if (r.status === "open") queued++;
+      }
+      metrics.inc("dream_near_duplicates", {}, queued);
+      return { done: !next, cursor: next, report: { coppie: queued } };
     },
   },
   {

@@ -185,6 +185,39 @@
     }
   }
 
+  // embeddings: vectors of the configured model, of another model (to migrate) and missing
+  type Embeddings = { model: string; current: number; stale: number; missing: number; staleModels: string[]; task: { id: string; status: string; phase: string; error: string | null } | null };
+  let emb = $state<Embeddings | null>(null);
+  let embError = $state("");
+  const embRunning = $derived(!!emb?.task && ["queued", "running", "sleeping"].includes(emb.task.status));
+  const embTotal = $derived(emb ? emb.current + emb.stale + emb.missing : 0);
+  async function loadEmbeddings(id: string) {
+    try {
+      const e = await api.get<Embeddings>(`/api/admin/vaults/${id}/embeddings`);
+      if (current?.id === id) (emb = e), (embError = "");
+    } catch (e) {
+      if (current?.id === id) embError = e instanceof ApiError ? e.message : String(e);
+    }
+  }
+  $effect(() => {
+    const id = current?.id;
+    emb = null;
+    embError = "";
+    if (id) void loadEmbeddings(id);
+  });
+  // while a migration runs, the counts follow it
+  $effect(() => {
+    if (!embRunning || !current) return;
+    const id = current.id;
+    const timer = setInterval(() => void loadEmbeddings(id), 5000);
+    return () => clearInterval(timer);
+  });
+  async function reembed() {
+    const v = current!;
+    if (!confirm(t("Ricalcolare i vettori del vault con il modello {model}? Fino alla fine, se cambiano le dimensioni, la ricerca del vault usa solo il testo.", { model: emb?.model ?? "" }))) return;
+    if (await act("reembed", () => api.post(`/api/admin/vaults/${v.id}/reembed`), t("Migrazione degli embedding avviata."))) await loadEmbeddings(v.id);
+  }
+
   // checkpoints: copies of the pages, restored in one step (hive pages excluded: rebuilt at night)
   let checkpoints = $state<Checkpoint[] | null>(null);
   let cpName = $state("");
@@ -324,6 +357,31 @@
           </div>
         </section>
 
+        <section class="adm-card" aria-labelledby="emb-h">
+          <h2 id="emb-h">{t("Embedding")}</h2>
+          {#if embError}<p class="dim small">{embError}</p>
+          {:else if !emb}<span class="skeleton" style="height:2rem"></span>
+          {:else}
+            <p class="dim">{t("Modello configurato: {model}. Dopo un cambio di modello, i vettori vecchi non sono confrontabili con quelli nuovi: ricalcolali.", { model: emb.model })}</p>
+            <dl class="emb">
+              <dt>{t("Aggiornati")}</dt><dd>{nf.format(emb.current)}</dd>
+              <dt>{t("Di un altro modello")}</dt><dd>{nf.format(emb.stale)}{#if emb.staleModels.length}<span class="dim small"> ({emb.staleModels.join(", ")})</span>{/if}</dd>
+              <dt>{t("Mancanti")}</dt><dd>{nf.format(emb.missing)}</dd>
+            </dl>
+            {#if embTotal}<progress max={embTotal} value={emb.current} aria-label={t("Vettori aggiornati")}></progress>{/if}
+            {#if emb.task}
+              <p class="dim small" role="status">
+                {#if embRunning}{t("Migrazione in corso (fase {phase}).", { phase: emb.task.phase })}
+                {:else if emb.task.status === "failed"}{t("L'ultima migrazione non è riuscita: {error}", { error: emb.task.error ?? "" })}
+                {:else}{t("L'ultima migrazione è finita.")}{/if}
+              </p>
+            {/if}
+            <div class="adm-bar">
+              <Button size="sm" busy={busy === "reembed" || embRunning} disabled={embRunning || !(emb.stale + emb.missing)} onclick={reembed}>{t("Ricalcola i vettori")}</Button>
+            </div>
+          {/if}
+        </section>
+
         <section class="adm-card">
           <h2>{t("Copia e ripristino")}</h2>
           <p class="dim">{t("L'esportazione scarica le pagine in Markdown (formato Obsidian) in un file zip. L'importazione ripristina le pagine da un file esportato.")}</p>
@@ -390,6 +448,20 @@
 </div>
 
 <style>
+  .emb {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 0.25rem 1rem;
+    margin: 0.5rem 0;
+  }
+  .emb dd {
+    margin: 0;
+    font-variant-numeric: tabular-nums;
+  }
+  progress {
+    width: 100%;
+    max-width: 24rem;
+  }
   .checkpoints {
     list-style: none;
     margin: 0.5rem 0 1rem;

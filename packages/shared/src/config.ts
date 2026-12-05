@@ -64,6 +64,13 @@ export interface ModelsConfig {
     scale: number;
     /** Scanned pages read per document at most; the rest is marked "truncated". */
     maxPages: number;
+    /** docling-serve endpoints: OCR with the structure of tables and layouts. */
+    doclingUrls: string[];
+    /** X-Api-Key of docling-serve (DOCLING_SERVE_API_KEY on its side). */
+    doclingApiKey: string;
+    /** OCR languages for docling (BCP-47), in order of preference; empty: the engine default. */
+    doclingLang: string[];
+    doclingTableMode: "fast" | "accurate";
   };
   local: {
     enabled: boolean;
@@ -111,6 +118,10 @@ export function loadModelsConfig(): ModelsConfig {
       pagesPerRequest: numEnv("OCR_PAGES_PER_REQUEST", 4, { min: 1 }),
       scale: numEnv("OCR_RENDER_SCALE", 2, { min: 0.5, float: true }),
       maxPages: numEnv("OCR_MAX_PAGES", 500, { min: 1 }),
+      doclingUrls: listEnv("DOCLING_URLS"),
+      doclingApiKey: strEnv("DOCLING_API_KEY", ""),
+      doclingLang: listEnv("DOCLING_OCR_LANG"),
+      doclingTableMode: strEnv("DOCLING_TABLE_MODE", "accurate") === "fast" ? "fast" : "accurate",
     },
     local: {
       enabled: boolEnv("LOCAL_MODELS_ENABLED", false),

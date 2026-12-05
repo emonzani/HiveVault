@@ -28,7 +28,7 @@ const app: FastifyInstance | undefined = sql
       search: new SearchEngine(sql, dispatcher, { dims: DIMS, embedModel: MOCK_EMBED_MODEL }),
       secureCookies: false,
       loginRateLimitPerMin: 10_000,
-      hive: { curator: curator!, pages: pages! },
+      hive: { curator: curator!, pages: pages!, embedModel: MOCK_EMBED_MODEL },
     })
   : undefined;
 afterAll(async () => {
@@ -179,5 +179,25 @@ hive_subject: altro
     expect((await sql!<{ body: string }[]>`select body from pages where id = ${h!.id}`)[0]!.body).toContain("Postazioni: 6");
     expect((await sql!`select action from audit_log where resource = ${h!.id} and action = 'page.rectify'`)).toHaveLength(1);
     expect((await admin.call("DELETE", `/api/pages/${h!.id}`)).statusCode).toBe(409);
+  });
+});
+
+describe("embeddings of a vault", () => {
+  db()("admins read the vectors by model and the last migration; members cannot", async () => {
+    const admin = await user("admin");
+    const member = await user("member");
+    const v = await vaults!.create({ kind: "cell", slug: `emb-${run}`, name: "Embedding" });
+    await pages!.upsert({ vaultId: v.id, markdown: md(`Pagina ${run}`, ["Testo della pagina."]) });
+    await sql!`update chunks set embedding_model = 'vecchio-modello', embedding = array_fill(0.1::real, array[${DIMS}::int])::vector where vault_id = ${v.id}`;
+    const r = await admin.call("GET", `/api/admin/vaults/${v.id}/embeddings`);
+    expect(r.statusCode).toBe(200);
+    const e = r.json();
+    expect(e.model).toBe(MOCK_EMBED_MODEL);
+    expect(e.stale).toBeGreaterThan(0);
+    expect(e.staleModels).toEqual(["vecchio-modello"]);
+    expect(e.task).toBeNull();
+    // the migration needs the task engine, which this app has not
+    expect((await admin.call("POST", `/api/admin/vaults/${v.id}/reembed`)).statusCode).toBe(400);
+    expect((await member.call("GET", `/api/admin/vaults/${v.id}/embeddings`)).statusCode).toBe(403);
   });
 });

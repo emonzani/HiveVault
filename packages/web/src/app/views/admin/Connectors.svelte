@@ -14,7 +14,7 @@
   interface Connector {
     id: string;
     vaultId: string;
-    kind: "imap" | "webdav";
+    kind: "imap" | "webdav" | "smb";
     name: string;
     url: string;
     username: string;
@@ -34,7 +34,7 @@
   let error = $state("");
   let creating = $state(false);
   let busy = $state("");
-  const blank = () => ({ vaultId: "", kind: "imap" as "imap" | "webdav", name: "", url: "", username: "", password: "", folders: "", classification: "", intervalMinutes: 60, maxFileMb: 200, removeMissing: false });
+  const blank = () => ({ vaultId: "", kind: "imap" as "imap" | "webdav" | "smb", name: "", url: "", username: "", password: "", folders: "", classification: "", intervalMinutes: 60, maxFileMb: 200, removeMissing: false });
   let nc = $state(blank());
 
   async function load() {
@@ -57,6 +57,8 @@
       return u;
     }
   };
+  const KIND_LABEL = { imap: "IMAP", webdav: "WebDAV", smb: "SMB" } as const;
+  const PLACEHOLDER = { imap: "imaps://posta.azienda.lan", webdav: "https://cloud.azienda.lan/remote.php/dav/files/utente/Contratti/", smb: "smb://nas.azienda.lan/dati/Contratti" } as const;
   const vaultName = (id: string) => vaults.find((v) => v.id === id)?.name ?? id;
 
   async function create() {
@@ -105,7 +107,7 @@
   }
 
   // --- edit: everything except the kind, the address and the vault ---------------------------
-  let ec = $state<{ id: string; kind: "imap" | "webdav"; name: string; username: string; password: string; folders: string; classification: number; intervalMinutes: number; maxFileMb: number; removeMissing: boolean } | null>(null);
+  let ec = $state<{ id: string; kind: "imap" | "webdav" | "smb"; name: string; username: string; password: string; folders: string; classification: number; intervalMinutes: number; maxFileMb: number; removeMissing: boolean } | null>(null);
   const startEdit = (c: Connector) =>
     (ec = ec?.id === c.id ? null : {
       id: c.id,
@@ -148,7 +150,7 @@
     <div>
       <p class="eyebrow you">{t("Console")}</p>
       <h1>{t("Connettori")}</h1>
-      <p>{t("Legge a intervalli una casella di posta (IMAP) o una cartella condivisa (WebDAV, per esempio Nextcloud) e carica i documenti in un vault. La password resta cifrata sul server.")}</p>
+      <p>{t("Legge a intervalli una casella di posta (IMAP) o una cartella condivisa (WebDAV, per esempio Nextcloud, o SMB, per esempio un NAS) e carica i documenti in un vault. La password resta cifrata sul server.")}</p>
     </div>
     <Button variant="primary" onclick={() => (creating = !creating)}>{t("Nuovo connettore")}</Button>
   </header>
@@ -159,16 +161,16 @@
       <h2>{t("Nuovo connettore")}</h2>
       <div class="adm-form">
         <label class="field"><span class="label">{t("Tipo")}</span>
-          <select class="input" bind:value={nc.kind}><option value="imap">{t("Posta (IMAP)")}</option><option value="webdav">{t("Cartella condivisa (WebDAV)")}</option></select>
+          <select class="input" bind:value={nc.kind}><option value="imap">{t("Posta (IMAP)")}</option><option value="webdav">{t("Cartella condivisa (WebDAV)")}</option><option value="smb">{t("Cartella di rete (SMB)")}</option></select>
         </label>
         <label class="field"><span class="label">{t("Vault")}</span>
           <select class="input" required bind:value={nc.vaultId}><option value="" disabled>{t("Scegli…")}</option>{#each vaults as v (v.id)}<option value={v.id}>{v.name}</option>{/each}</select>
         </label>
         <label class="field"><span class="label">{t("Nome")}</span><input class="input" required maxlength="120" bind:value={nc.name} /></label>
         <label class="field wide"><span class="label">{t("Indirizzo")}</span>
-          <input class="input mono" required bind:value={nc.url} placeholder={nc.kind === "imap" ? "imaps://posta.azienda.lan" : "https://cloud.azienda.lan/remote.php/dav/files/utente/Contratti/"} />
+          <input class="input mono" required bind:value={nc.url} placeholder={PLACEHOLDER[nc.kind]} />
         </label>
-        <label class="field"><span class="label">{t("Utente")}</span><input class="input" required autocomplete="off" bind:value={nc.username} /></label>
+        <label class="field"><span class="label">{t("Utente")}</span><input class="input" required autocomplete="off" bind:value={nc.username} placeholder={nc.kind === "smb" ? "AZIENDA\\utente" : ""} /></label>
         <label class="field"><span class="label">{t("Password")}</span><input class="input" type="password" required autocomplete="new-password" bind:value={nc.password} /></label>
         {#if nc.kind === "imap"}
           <label class="field"><span class="label">{t("Cartelle di posta")}</span><input class="input mono" bind:value={nc.folders} placeholder="INBOX, Clienti" /></label>
@@ -179,8 +181,9 @@
         <label class="field"><span class="label">{t("Leggi ogni (minuti)")}</span><input class="input" type="number" min="15" max="10080" required bind:value={nc.intervalMinutes} /></label>
         <label class="field"><span class="label">{t("File massimo (MB)")}</span><input class="input" type="number" min="1" max="10000" required bind:value={nc.maxFileMb} /></label>
       </div>
-      {#if nc.kind === "webdav"}
+      {#if nc.kind !== "imap"}
         <label class="check"><input type="checkbox" bind:checked={nc.removeMissing} /> {t("Togli dal vault i documenti cancellati dalla cartella")}</label>
+        {#if nc.kind === "smb"}<p class="dim small">{t("SMB 2 con NTLMv2. I file passano in chiaro sulla rete: usa il connettore solo nella rete aziendale.")}</p>{/if}
       {:else}
         <p class="dim small">{t("Le cartelle si aprono in sola lettura: i messaggi restano come sono. Le email diventano almeno «riservato».")}</p>
       {/if}
@@ -206,7 +209,7 @@
           <div class="top">
             <div>
               <strong>{c.name}</strong>
-              <div class="dim mono">{c.kind === "imap" ? "IMAP" : "WebDAV"} · {host(c.url)} → {vaultName(c.vaultId)}</div>
+              <div class="dim mono">{KIND_LABEL[c.kind]} · {host(c.url)} → {vaultName(c.vaultId)}</div>
             </div>
             <span class="badge {c.error ? 'alert' : c.status === 'paused' ? 'you' : 'idle'}">{c.error ? t("Errore") : c.status === "paused" ? t("In pausa") : t("Attivo")}</span>
           </div>
@@ -252,7 +255,7 @@
                 <label class="field"><span class="label">{t("Leggi ogni (minuti)")}</span><input class="input" type="number" min="15" max="10080" required bind:value={ec.intervalMinutes} /></label>
                 <label class="field"><span class="label">{t("File massimo (MB)")}</span><input class="input" type="number" min="1" max="10000" required bind:value={ec.maxFileMb} /></label>
               </div>
-              {#if ec.kind === "webdav"}
+              {#if ec.kind !== "imap"}
                 <label class="check"><input type="checkbox" bind:checked={ec.removeMissing} /> {t("Togli dal vault i documenti cancellati dalla cartella")}</label>
               {/if}
               <div class="adm-bar">

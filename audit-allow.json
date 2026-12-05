@@ -1,0 +1,11 @@
+{
+  "minSeverity": "moderate",
+  "accepted": [
+    {
+      "id": "GHSA-C6WH-W8C3-CV3G",
+      "package": "glob",
+      "reason": "glob 7 comes in through exceljs -> archiver and unzipper -> fstream -> rimraf. Those code paths write XLSX files and delete folders; the XLSX parser only reads, and never passes an ignore pattern with a cwd from user input. No fixed exceljs 4.x exists.",
+      "until": "2027-03-05"
+    }
+  ]
+}

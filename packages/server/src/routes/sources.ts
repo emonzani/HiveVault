@@ -2,6 +2,7 @@
  * Sources: upload (streaming multipart), links, list and status, original file, reingest,
  * compile now, and server-sent events for status changes.
  */
+import type { ServerResponse } from "node:http";
 import type { FastifyInstance } from "fastify";
 import { Access, AuthError, type AuthService } from "@cb/auth";
 import { PERSONAL, withReader } from "@cb/brain";
@@ -274,6 +275,13 @@ export function sourceRoutes(app: FastifyInstance, sql: Sql, auth: AuthService, 
     return { taskId };
   });
 
+  // Open event streams. A stream never ends by itself, and the server's close waits for every
+  // open request: on stop they are cut, and the browser reconnects (retry) to the next process.
+  const streams = new Set<ServerResponse>();
+  app.addHook("preClose", async () => {
+    for (const s of streams) s.destroy();
+  });
+
   /** Server-sent events: status changes of the sources in the caller's vaults. */
   app.get("/api/events", async (req, reply) => {
     const a = requireAuth(req);
@@ -289,8 +297,10 @@ export function sourceRoutes(app: FastifyInstance, sql: Sql, auth: AuthService, 
     // the client may leave while LISTEN starts: the close handler must exist before the await
     let closed = false;
     let stop = () => {};
+    streams.add(reply.raw);
     req.raw.on("close", () => {
       closed = true;
+      streams.delete(reply.raw);
       stop();
     });
     const listener = await sql.listen("cb_source", (payload) => {

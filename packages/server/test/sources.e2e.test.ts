@@ -394,4 +394,25 @@ Vedi.^[${id}#c1]` });
     expect(ids()).toContain(open);
     expect(ids()).not.toContain(secret);
   });
+
+  db()("closing the server cuts open event streams instead of waiting for them", async () => {
+    const v = await vaults!.create({ kind: "space", slug: `srcsse3-${run}`, name: "SSE3" });
+    const reader = await user("read", v.id);
+    // its own app on one address (0.0.0.0, as in production): "localhost" adds a second
+    // server whose connections close does not wait for, and the test would pass without the fix
+    const own = await buildApp({ sql: sql!, auth: auth!, vaults: vaults!, search: search!, ingest: ingest!, secureCookies: false, loginRateLimitPerMin: 10_000, uploadMaxBytes: 64 * 1024 });
+    await own.listen({ port: 0, host: "0.0.0.0" });
+    const port = (own.server.address() as { port: number }).port;
+    const ended = new Promise<void>((ok) => {
+      http.get({ host: "127.0.0.1", port, path: "/api/events", headers: { cookie: reader.cookie } }, (res) => {
+        res.resume();
+        res.on("close", () => ok());
+      });
+    });
+    await new Promise((r) => setTimeout(r, 300));
+    const t = Date.now();
+    await own.close();
+    await ended;
+    expect(Date.now() - t).toBeLessThan(2000);
+  });
 });

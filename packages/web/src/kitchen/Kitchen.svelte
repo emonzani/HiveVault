@@ -425,7 +425,7 @@
     color: var(--text-dim);
   }
   .lvl {
-    font-size: 0.7rem;
+    font-size: var(--fs-2xs);
     font-weight: 700;
     padding: 0 0.35rem;
     border-radius: 4px;

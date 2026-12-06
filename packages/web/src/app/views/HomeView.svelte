@@ -98,10 +98,14 @@
     grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
     gap: 0.6rem;
   }
+  /* icon and label on one row, the shortcut under the label: every card has the same height */
   .act {
-    display: flex;
+    display: grid;
+    grid-template-columns: auto 1fr;
+    align-content: center;
     align-items: center;
-    gap: 0.6rem;
+    gap: 0.3rem 0.6rem;
+    min-height: 4.5rem;
     padding: 0.75rem 0.9rem;
     border-radius: var(--r-panel);
     border: 1px solid var(--line);
@@ -111,9 +115,12 @@
     color: var(--text-muted);
   }
   .act span {
-    flex: 1;
     color: var(--text-main);
     font-weight: 560;
+  }
+  .act kbd {
+    grid-column: 2;
+    justify-self: start;
   }
   .act:hover {
     border-color: var(--line-strong);
@@ -125,8 +132,9 @@
   }
   .recent li {
     display: flex;
+    flex-wrap: wrap;
     justify-content: space-between;
-    gap: 1rem;
+    gap: 0.15rem 1rem;
     padding: 0.5rem 0;
     border-bottom: 1px solid var(--line);
     font-size: var(--fs-sm);

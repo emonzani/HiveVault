@@ -194,7 +194,7 @@
           <div class="table-scroll">
           <table>
             <thead>
-              <tr><th class="num">#</th><th>{t("Documento")}</th><th>{t("Stato")}</th><th>{t("Vault")}</th><th class="r">{t("Token")}</th><th class="r">{t("Caricato")}</th>{#if tab === "review"}<th></th>{/if}</tr>
+              <tr><th class="num">#</th><th>{t("Documento")}</th><th>{t("Stato")}</th><th>{t("Vault")}</th><th class="r">{t("Token")}</th><th class="r">{t("Caricato")}</th><th colspan={tab === "review" ? 2 : 1}><span class="visually-hidden">{t("Azioni")}</span></th></tr>
             </thead>
             <tbody>
               {#each shown as r, i (r.id)}
@@ -279,7 +279,7 @@
     box-shadow: var(--shadow-subtle);
   }
   .tabs .n {
-    font-size: 0.6875rem;
+    font-size: var(--fs-2xs);
     color: var(--you-ink);
   }
   .grow {
@@ -352,7 +352,7 @@
   }
   th {
     text-align: left;
-    font-size: 0.6875rem;
+    font-size: var(--fs-2xs);
     font-weight: 650;
     letter-spacing: 0.06em;
     text-transform: uppercase;
@@ -413,14 +413,14 @@
   }
   .num {
     width: 2.5rem;
-    font-size: 0.75rem;
+    font-size: var(--fs-2xs);
   }
   .r {
     text-align: right;
     white-space: nowrap;
   }
   td.r.mono {
-    font-size: 0.75rem;
+    font-size: var(--fs-2xs);
   }
   .name a {
     color: var(--text-main);
@@ -432,7 +432,7 @@
   }
   .file {
     display: block;
-    font-size: 0.6875rem;
+    font-size: var(--fs-2xs);
     color: var(--text-dim);
     margin-top: 0.1rem;
     overflow-wrap: anywhere;
@@ -451,7 +451,7 @@
   .table-foot {
     padding: 0.55rem 0.9rem;
     border-top: 1px solid var(--line);
-    font-size: 0.75rem;
+    font-size: var(--fs-2xs);
     background: var(--ink-2);
   }
 </style>

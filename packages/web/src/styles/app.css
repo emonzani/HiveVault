@@ -183,7 +183,7 @@ mark.hl {
   color: var(--idle-ink);
   font-family: var(--font-mono);
   font-family: var(--font-mono);
-  font-size: 0.66rem;
+  font-size: var(--fs-2xs);
   font-weight: 600;
   line-height: 1.05rem;
   cursor: pointer;
@@ -347,7 +347,7 @@ mark.hl {
   align-items: center;
   gap: 0.3rem;
   font-family: var(--font-mono);
-  font-size: 0.6875rem;
+  font-size: var(--fs-2xs);
   font-weight: 600;
   padding: 0.05rem 0.4rem;
   border-radius: var(--r-pill);
@@ -424,7 +424,7 @@ mark.hl {
    light tracking, quieter than the content under it */
 .eyebrow {
   font-family: var(--font-sans);
-  font-size: 0.6875rem;
+  font-size: var(--fs-2xs);
   font-weight: 650;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -443,6 +443,8 @@ mark.hl {
 .kpi {
   display: grid;
   grid-template-columns: 1fr auto;
+  /* the value sits on the bottom row: a label on three lines does not lower one number */
+  grid-template-rows: 1fr auto;
   gap: 0.35rem 0.75rem;
   align-items: start;
   padding: 0.85rem 1rem;
@@ -467,7 +469,7 @@ button.kpi[aria-pressed="true"] {
 }
 .kpi .kpi-icon {
   grid-column: 2;
-  grid-row: 1 / span 2;
+  grid-row: 1;
   display: grid;
   place-items: center;
   width: 2.25rem;
@@ -476,7 +478,10 @@ button.kpi[aria-pressed="true"] {
   background: var(--ink-2);
   color: var(--text-muted);
 }
+/* the number and its note take the whole width under the label and the icon, not a narrow column */
 .kpi .kpi-value {
+  grid-column: 1 / -1;
+  align-self: end;
   display: flex;
   align-items: baseline;
   gap: 0.5rem;
@@ -550,7 +555,7 @@ kbd {
   font: inherit;
   font-family: var(--font-mono);
   font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: var(--fs-2xs);
   color: var(--text-dim);
   border: 1px solid var(--line-strong);
   border-bottom-width: 2px;
@@ -695,7 +700,8 @@ dialog.modal[open] {
   font-weight: 700;
   letter-spacing: -0.02em;
 }
-.adm-head p {
+/* the description under the title; the eyebrow above it keeps the shared label style */
+.adm-head p:not(.eyebrow) {
   color: var(--text-muted);
   font-size: var(--fs-sm);
   max-width: 72ch;
@@ -748,7 +754,7 @@ table.adm-table {
 .adm-table th {
   text-align: left;
   font-weight: 650;
-  font-size: 0.6875rem;
+  font-size: var(--fs-2xs);
   color: var(--text-muted);
   text-transform: uppercase;
   letter-spacing: 0.06em;

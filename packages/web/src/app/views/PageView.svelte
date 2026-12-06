@@ -246,12 +246,15 @@
             <span class="dim" title={t("Versione {version}", { version: page.version })}>{t("aggiornata {updatedAt} · v{version}", { updatedAt: when(page.updatedAt), version: page.version })}</span>
             {#if page.confidence !== null}<span class="dim" title={t("Fiducia della compilazione")}>{t("fiducia {round}%", { round: Math.round(page.confidence * 100) })}</span>{/if}
             {#if page.reliability}
+              <!-- the reliability and its confirmation wrap together, never the button alone -->
+              <span class="rel-group">
               <span class="rel" class:low={page.reliability.level === "bassa"} title={relTitle(page.reliability)}>
                 {LEVEL[page.reliability.level]}{#if page.reliability.reviewDue} · {t("da ricontrollare")}{:else if page.reliability.verified} · {t("confermata")}{/if}
               </span>
               {#if page.canWrite && !page.generated}
                 <button class="link-btn" disabled={verifying} onclick={verify} title={t("Conferma che la pagina è corretta: conta come controllata da oggi")}>{t("È corretta")}</button>
               {/if}
+              </span>
             {/if}
           </div>
           {#if page.generated}
@@ -409,6 +412,12 @@
   .facts > :global(:first-child) {
     margin-right: 0.25rem;
   }
+  .rel-group {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 0.6rem;
+    white-space: nowrap;
+  }
   .rel {
     font-weight: 600;
     color: var(--text-main);
@@ -469,7 +478,7 @@
   }
   .sources .n {
     grid-row: span 2;
-    font-size: 0.72rem;
+    font-size: var(--fs-2xs);
     color: var(--idle-ink);
     padding-top: 0.15rem;
   }

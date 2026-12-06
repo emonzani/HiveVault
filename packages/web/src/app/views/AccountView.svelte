@@ -292,7 +292,9 @@
   .small {
     font-size: var(--fs-sm);
   }
+  /* the whitespace at the start of an {#if} is dropped: the gap is here */
   .cur {
+    margin-left: 0.4rem;
     font-size: var(--fs-xs);
     color: var(--busy-ink);
   }

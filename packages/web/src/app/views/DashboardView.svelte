@@ -311,13 +311,13 @@
 {:else}
   <div class="dv">
     <nav class="list" aria-label={t("Dashboard")}>
-      <p class="cap">{t("Dashboard")}</p>
+      <p class="cap eyebrow">{t("Dashboard")}</p>
       {#each DASHBOARDS as d (d.id)}
         <a href="#/dashboard/{d.id}" class:on={d.id === dash.id} aria-current={d.id === dash.id ? "page" : undefined} onclick={(e) => (e.preventDefault(), ws.open({ kind: "dashboard", id: d.id }, target(e)))}>
           <Icon name={d.icon} size={16} />{d.title}
         </a>
       {/each}
-      <p class="cap">{t("Console")}</p>
+      <p class="cap eyebrow">{t("Console")}</p>
       <a href="#/admin/utenti" onclick={(e) => (e.preventDefault(), ws.open({ kind: "admin", section: "utenti" }, target(e)))}><Icon name="console" size={16} />{t("Amministrazione")}</a>
     </nav>
 
@@ -357,6 +357,7 @@
           {@const pl = shown[p.id] ?? p.at}
           <section
             class="panel"
+            class:is-stat={p.kind === "stat"}
             style="grid-column:{pl.x + 1} / span {pl.w};grid-row:{pl.y + 1} / span {pl.h};--h:{pl.h}"
             aria-label={p.title}
           >
@@ -375,7 +376,14 @@
                 {#if p.kind === "timeseries" || p.kind === "bars"}
                   <button class="mini" aria-pressed={tableView.has(p.id)} onclick={() => toggleTable(p.id)} title={t("Mostra i valori in tabella")}>{tableView.has(p.id) ? t("Grafico") : t("Tabella")}</button>
                 {/if}
-                {#if p.drill}<button class="mini" onclick={(e) => open(e, p.drill)} title={t("Apri l'elenco")}>{t("Apri →")}</button>{/if}
+                {#if p.drill}
+                  <!-- a number tile is narrow: an arrow leaves its title the room -->
+                  {#if p.kind === "stat"}
+                    <button class="mini icon" onclick={(e) => open(e, p.drill)} title={t("Apri l'elenco")} aria-label={t("Apri l'elenco")}><Icon name="forward" size={14} /></button>
+                  {:else}
+                    <button class="mini" onclick={(e) => open(e, p.drill)} title={t("Apri l'elenco")}>{t("Apri →")}</button>
+                  {/if}
+                {/if}
               </div>
             </header>
             <div class="pb">
@@ -386,7 +394,7 @@
                 {@const lv = level(p, s.value)}
                 <div class="stat {lv}">
                   <p class="big tabular">{fmt(s.value, p.unit)}</p>
-                  {#if lv !== "ok"}<p class="state"><Icon name="alert" size={13} />{lv === "warn" ? t("Da controllare") : t("Critico")}</p>{/if}
+                  {#if lv !== "ok"}{@const st = lv === "warn" ? t("Da controllare") : t("Critico")}<p class="state" title={st}><Icon name="alert" size={13} /><span>{st}</span></p>{/if}
                   {#if s.spark.length > 1}
                     <svg class="spark" viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true"><path d={spark(s.spark)} /></svg>
                   {/if}
@@ -463,13 +471,8 @@
     border-right: 1px solid var(--line);
     overflow-y: auto;
   }
+  /* the label style is the shared .eyebrow (the sidebar uses it too) */
   .cap {
-    font-family: var(--font-mono);
-    font-size: 0.6875rem;
-    font-weight: 600;
-    color: var(--text-dim);
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
     padding: 0.8rem 0.6rem 0.35rem;
   }
   .cap:first-child {
@@ -521,8 +524,11 @@
     gap: 0.4rem;
     align-items: center;
   }
+  /* toolbar size: the selects match the icon buttons beside them, not the form fields */
   .controls .input {
     width: auto;
+    padding: 0.35rem 0.6rem;
+    font-size: var(--fs-sm);
   }
   .ctl {
     display: inline-flex;
@@ -613,15 +619,29 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  /* a number tile: the title wraps to two lines instead of being cut by «Apri →», and every
+     tile keeps two lines for it, so the numbers of a row stay on one line */
+  .panel.is-stat .ph {
+    align-items: flex-start;
+    min-height: calc(2 * 1.3 * var(--fs-sm));
+  }
+  .panel.is-stat .ph h2 {
+    white-space: normal;
+    line-height: 1.3;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
   .help {
     display: inline-grid;
     place-items: center;
-    width: 14px;
-    height: 14px;
+    width: 16px;
+    height: 16px;
     margin-left: 0.35rem;
     border-radius: 50%;
     background: var(--ink-2);
-    font-size: 10px;
+    font-size: var(--fs-2xs);
     color: var(--text-dim);
     cursor: help;
   }
@@ -638,6 +658,11 @@
     cursor: pointer;
     padding: 0.1rem 0.3rem;
     border-radius: 5px;
+  }
+  .mini.icon {
+    display: inline-grid;
+    place-items: center;
+    padding: 0.15rem;
   }
   .mini:hover,
   .mini[aria-pressed="true"] {
@@ -666,12 +691,20 @@
     line-height: 1.1;
     color: var(--text-main);
   }
+  /* one line in the narrowest tile: the full text stays in the title */
   .state {
-    display: inline-flex;
+    display: flex;
     gap: 0.3rem;
     align-items: center;
-    font-size: var(--fs-xs);
+    min-width: 0;
+    font-size: var(--fs-2xs);
     font-weight: 600;
+    white-space: nowrap;
+  }
+  .state > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .stat.warn .state {
     color: var(--you-ink);
@@ -681,11 +714,11 @@
   }
   .stat.warn {
     box-shadow: inset 3px 0 0 var(--you);
-    padding-left: 0.6rem;
+    padding-left: 0.5rem;
   }
   .stat.alert {
     box-shadow: inset 3px 0 0 var(--alert);
-    padding-left: 0.6rem;
+    padding-left: 0.5rem;
   }
   .spark {
     width: 100%;

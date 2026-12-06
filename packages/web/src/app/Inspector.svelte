@@ -9,7 +9,8 @@
   import { pageEvents, prefetch } from "../lib/pages.svelte.ts";
   import { session } from "../lib/session.svelte.ts";
   import type { Backlink, GraphEdge, GraphNode } from "../lib/types.ts";
-  import { target } from "../lib/ui.svelte.ts";
+  import { target, ui } from "../lib/ui.svelte.ts";
+  import { copy } from "../lib/admin.ts";
   import { ws } from "../lib/workspace.svelte.ts";
   import { inspect } from "../lib/inspect.svelte.ts";
   import SourceInspector from "./SourceInspector.svelte";
@@ -214,7 +215,21 @@
         <dl class="props">
           {#each props as p (p.k)}
             <dt>{p.k}</dt>
-            <dd class:mono={p.mono}>{p.v}</dd>
+            {#if p.mono}
+              <!-- long ids on one line: the full value is in the title and one click copies it -->
+              <dd class="code">
+                <span class="mono" title={p.v}>{p.v}</span>
+                <button
+                  class="cp"
+                  aria-label={t("Copia {nome}", { nome: p.k })}
+                  title={t("Copia {nome}", { nome: p.k })}
+                  onclick={async () => ui.toast((await copy(p.v)) ? t("Copiato.") : t("Copia non riuscita: seleziona il testo."), "info")}
+                  ><Icon name="copy" size={13} /></button
+                >
+              </dd>
+            {:else}
+              <dd>{p.v}</dd>
+            {/if}
           {/each}
         </dl>
       {/if}
@@ -377,8 +392,35 @@
     color: var(--text-dim);
   }
   .props dd {
+    min-width: 0;
     color: var(--text-main);
     overflow-wrap: anywhere;
+  }
+  .props dd.code {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+  }
+  .code .mono {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .cp {
+    flex-shrink: 0;
+    display: inline-grid;
+    place-items: center;
+    padding: 0.2rem;
+    border: 0;
+    border-radius: 5px;
+    background: none;
+    color: var(--text-dim);
+    cursor: pointer;
+  }
+  .cp:hover {
+    background: var(--ink-2);
+    color: var(--text-main);
   }
   .small {
     font-size: var(--fs-xs);

@@ -355,7 +355,7 @@
     position: absolute;
     left: 0.6rem;
     top: 0.65rem;
-    font-size: 0.68rem;
+    font-size: var(--fs-2xs);
     color: var(--text-dim);
   }
   .hd {

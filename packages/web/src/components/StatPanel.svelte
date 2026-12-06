@@ -78,7 +78,7 @@
     flex-shrink: 0;
     white-space: nowrap;
     font-family: var(--font-mono);
-    font-size: 0.6875rem;
+    font-size: var(--fs-2xs);
     font-weight: 600;
     padding: 0 0.35rem;
     border-radius: var(--r-pill);

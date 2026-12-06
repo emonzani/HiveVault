@@ -141,10 +141,10 @@
       <span class="badge">{valueLabel(ALL_CLASSIFICATIONS[detail.classification])}</span>
     </div>
     <dl class="facts">
-      <div><dt>{t("Token")}</dt><dd class="mono">{detail.textTokens ? nf.format(detail.textTokens) : "–"}</dd></div>
-      <div><dt>{t("Chunk")}</dt><dd class="mono">{nf.format(detail.chunks)}</dd></div>
-      <div><dt>{t("Vault")}</dt><dd>{session.vaultName(detail.vaultId)}</dd></div>
-      <div><dt>{t("Dimensione")}</dt><dd class="mono">{bytes(detail.size)}</dd></div>
+      <div><dt>{t("Token")}</dt><dd class="tabular">{detail.textTokens ? nf.format(detail.textTokens) : "–"}</dd></div>
+      <div><dt>{t("Chunk")}</dt><dd class="tabular">{nf.format(detail.chunks)}</dd></div>
+      <div><dt>{t("Dimensione")}</dt><dd class="tabular">{bytes(detail.size)}</dd></div>
+      <div class="wide"><dt>{t("Vault")}</dt><dd>{session.vaultName(detail.vaultId)}</dd></div>
     </dl>
 
     <p class="eyebrow">{t("Fasi della pipeline")}</p>
@@ -212,7 +212,7 @@
   }
   .file {
     margin-top: -0.4rem;
-    font-size: 0.6875rem;
+    font-size: var(--fs-2xs);
     color: var(--text-dim);
     overflow-wrap: anywhere;
   }
@@ -223,12 +223,16 @@
   }
   .facts {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 0.6rem 0.9rem;
     padding: 0.75rem 0.85rem;
     border: 1px solid var(--line);
     border-radius: var(--r-panel);
     background: var(--ink-1);
+  }
+  /* vault names are long: a row of their own instead of three lines in half the box */
+  .facts .wide {
+    grid-column: 1 / -1;
   }
   .facts dt {
     font-size: var(--fs-xs);
@@ -264,7 +268,7 @@
     border-radius: 50%;
     border: 1px solid var(--line-strong);
     font-family: var(--font-mono);
-    font-size: 0.6875rem;
+    font-size: var(--fs-2xs);
   }
   .steps li.done {
     color: var(--text-main);
@@ -286,7 +290,7 @@
     gap: 0.1rem;
   }
   .sn {
-    font-size: 0.6875rem;
+    font-size: var(--fs-2xs);
     color: var(--text-dim);
   }
   .acts {

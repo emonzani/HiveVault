@@ -152,9 +152,11 @@
     }
     layoutCenters();
     const pull = centers.size ? 0.22 : 0.04;
+    // a local graph of a few pages has room: longer links keep their labels apart
+    const short = compact ? (simNodes.length <= 12 ? 80 : 38) : 70;
     sim?.stop();
     sim = forceSimulation<N, L>(simNodes)
-      .force("link", forceLink<N, L>(simLinks).id((d) => d.id).distance((l) => (l.cross ? 220 : compact ? 38 : 70)).strength((l) => (l.cross ? (centers.size ? 0.005 : 0.05) : 0.4)))
+      .force("link", forceLink<N, L>(simLinks).id((d) => d.id).distance((l) => (l.cross ? 220 : short)).strength((l) => (l.cross ? (centers.size ? 0.005 : 0.05) : 0.4)))
       .force("charge", forceManyBody<N>().strength(compact ? -90 : -180).distanceMax(500))
       .force("collide", forceCollide<N>().radius((d) => d.r + (compact ? 3 : 10)))
       .force("center", forceCenter(0, 0))
@@ -400,7 +402,12 @@
     const fs = 11 / view.k;
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
-    for (const n of simNodes) {
+    // the local graph is small: a label that would cover one already drawn is left out, and the
+    // open page and the hovered one are drawn first so they always keep theirs
+    const placed: { x0: number; x1: number; y0: number; y1: number }[] = [];
+    const first = (n: N) => (hi && n.id === hi.id ? 2 : n.id === focusId ? 1 : 0);
+    const order = compact ? [...simNodes].sort((a, b) => first(b) - first(a)) : simNodes;
+    for (const n of order) {
       const show = allLabels || view.k > 1.6 || n.r > 12 || (hi && (n.id === hi.id || near!.has(n.id))) || simNodes.length <= 25;
       if (!show) continue;
       const dimmed = hi && n.id !== hi.id && !near!.has(n.id);
@@ -409,6 +416,10 @@
       const y = n.y! + n.r + 4 / view.k;
       if (compact) {
         ctx.font = `500 ${fs}px "Plus Jakarta Sans Variable", system-ui, sans-serif`;
+        const half = ctx.measureText(text).width / 2 + 3 / view.k;
+        const box = { x0: n.x! - half, x1: n.x! + half, y0: y, y1: y + fs * 1.2 };
+        if (first(n) === 0 && placed.some((b) => b.x0 < box.x1 && box.x0 < b.x1 && b.y0 < box.y1 && box.y0 < b.y1)) continue;
+        placed.push(box);
         ctx.fillStyle = hi && n.id === hi.id ? colors.text! : colors.dim!;
         ctx.fillText(text, n.x!, y);
       } else if (n.id === selectedId) {
@@ -708,7 +719,7 @@
     justify-content: space-between;
     gap: 1rem;
     margin-bottom: 0.3rem;
-    font-size: 0.6875rem;
+    font-size: var(--fs-2xs);
     font-weight: 650;
     letter-spacing: 0.06em;
     text-transform: uppercase;

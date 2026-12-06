@@ -30,13 +30,13 @@
 {:else}
   <div class="av">
     <nav class="sections" aria-label={t("Sezioni della console")}>
-      <p class="cap">{t("Console")}</p>
+      <p class="cap eyebrow">{t("Console")}</p>
       {#each ADMIN_SECTIONS as s (s.id)}
         <a href="#/admin/{s.id}" class:on={s.id === section} aria-current={s.id === section ? "page" : undefined} onclick={(e) => go(e, s.id)}>
           <Icon name={s.icon} size={16} />{s.label}
         </a>
       {/each}
-      <p class="cap">{t("Altro")}</p>
+      <p class="cap eyebrow">{t("Altro")}</p>
       <a href="#/curatori" onclick={(e) => (e.preventDefault(), ws.open({ kind: "curator" }, target(e)))}><Icon name="hive" size={16} />{t("Coda dei curatori")}</a>
       <a href="#/notte" onclick={(e) => (e.preventDefault(), ws.open({ kind: "dream" }, target(e)))}><Icon name="moon" size={16} />{t("Ciclo notturno")}</a>
       <a href="#/dashboard/panoramica" onclick={(e) => (e.preventDefault(), ws.open({ kind: "dashboard", id: "panoramica" }, target(e)))}><Icon name="gauge" size={16} />{t("Dashboard")}</a>
@@ -89,11 +89,8 @@
     border-right: 1px solid var(--line);
     overflow-y: auto;
   }
+  /* the label style is the shared .eyebrow (the sidebar uses it too) */
   .cap {
-    font-size: var(--fs-xs);
-    color: var(--text-dim);
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
     padding: 0.8rem 0.6rem 0.35rem;
   }
   .cap:first-child {

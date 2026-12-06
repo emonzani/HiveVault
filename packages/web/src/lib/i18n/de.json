@@ -1417,5 +1417,6 @@
   "Collegato all'account Mattermost {name} il {at}.": "Mit dem Mattermost-Konto {name} verbunden am {at}.",
   "Scollega": "Trennen",
   "In Mattermost scrivi questo comando entro {minutes} minuti:": "Senden Sie diesen Befehl innerhalb von {minutes} Minuten in Mattermost:",
-  "Collega Mattermost": "Mattermost verbinden"
+  "Collega Mattermost": "Mattermost verbinden",
+  "Copia {nome}": "{nome} kopieren"
 }

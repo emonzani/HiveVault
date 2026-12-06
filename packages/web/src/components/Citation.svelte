@@ -39,7 +39,7 @@
     border-radius: 4px;
     background: var(--idle-soft);
     color: var(--idle-ink);
-    font-size: 0.68rem;
+    font-size: var(--fs-2xs);
     font-weight: 650;
     line-height: 1.05rem;
     cursor: help;

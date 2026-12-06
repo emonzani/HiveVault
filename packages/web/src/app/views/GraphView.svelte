@@ -307,7 +307,7 @@
     gap: 0.4rem;
     padding: 0 0.5rem;
     font-variant-numeric: tabular-nums;
-    font-size: 0.6875rem;
+    font-size: var(--fs-2xs);
     color: var(--text-muted);
     border-right: 1px solid var(--line);
   }
@@ -343,7 +343,7 @@
     background: color-mix(in srgb, var(--ink-1) 88%, transparent);
     border: 1px solid var(--line);
     font-variant-numeric: tabular-nums;
-    font-size: 0.6875rem;
+    font-size: var(--fs-2xs);
     color: var(--text-muted);
   }
   .legend {
@@ -361,7 +361,7 @@
     background: var(--ink-1);
     box-shadow: var(--shadow-subtle);
     font-variant-numeric: tabular-nums;
-    font-size: 0.75rem;
+    font-size: var(--fs-2xs);
     color: var(--text-main);
   }
   .legend li {

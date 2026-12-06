@@ -1417,5 +1417,6 @@
   "Collegato all'account Mattermost {name} il {at}.": "Ligado à conta do Mattermost {name} em {at}.",
   "Scollega": "Desligar",
   "In Mattermost scrivi questo comando entro {minutes} minuti:": "No Mattermost, envie este comando dentro de {minutes} minutos:",
-  "Collega Mattermost": "Ligar o Mattermost"
+  "Collega Mattermost": "Ligar o Mattermost",
+  "Copia {nome}": "Copiar {nome}"
 }

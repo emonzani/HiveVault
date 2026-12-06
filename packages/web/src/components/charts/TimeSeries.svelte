@@ -145,7 +145,7 @@
   }
   .ax {
     fill: var(--text-dim);
-    font-size: 10.5px;
+    font-size: var(--fs-2xs);
     font-variant-numeric: tabular-nums;
   }
   .line {

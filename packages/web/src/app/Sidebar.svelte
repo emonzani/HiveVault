@@ -218,6 +218,8 @@
   .vaults {
     list-style: none;
     display: grid;
+    /* a long vault name is cut with an ellipsis instead of widening the column */
+    grid-template-columns: minmax(0, 1fr);
     gap: 1px;
   }
   .vault-row {
@@ -266,7 +268,8 @@
     white-space: nowrap;
   }
   .vc {
-    font-size: 0.6875rem;
+    flex-shrink: 0;
+    font-size: var(--fs-2xs);
     color: var(--text-dim);
   }
   .vault-row.edge .vc,
@@ -361,7 +364,7 @@
     min-width: 1.3rem;
     padding: 0 0.35rem;
     border-radius: var(--r-pill);
-    font-size: 0.6875rem;
+    font-size: var(--fs-2xs);
     font-variant-numeric: tabular-nums;
     font-weight: 600;
     text-align: center;
@@ -417,7 +420,7 @@
     flex: 1;
   }
   .count {
-    font-size: 0.6875rem;
+    font-size: var(--fs-2xs);
     font-variant-numeric: tabular-nums;
     color: var(--text-dim);
   }

@@ -14,6 +14,7 @@
   --font-mono: "JetBrains Mono Variable", ui-monospace, "Cascadia Code", Consolas, monospace;
 
   /* Type scale (about 1.2 ratio) */
+  --fs-2xs: 0.75rem; /* 12: the floor for labels, counts, kbd and chips */
   --fs-xs: 0.8125rem; /* 13 */
   --fs-sm: 0.875rem; /* 14 */
   --fs-md: 0.9375rem; /* 15: body */
@@ -23,7 +24,7 @@
 
   --measure: 68ch;
   --rail-w: 15rem;
-  --inspector-w: 19rem;
+  --inspector-w: 22rem;
 
   /* Shapes: 6px controls, 10px cards and dialogs, full pills for badges, chips and counters */
   --r-control: 6px;

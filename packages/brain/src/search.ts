@@ -85,6 +85,11 @@ export interface SearchEngineOptions {
   /** Max wait for the query embedding before falling back to full-text only. */
   embedTimeoutMs?: number;
   /**
+   * Max wait for the reranker, queue included, before the hits keep the fused order. Without
+   * it a busy reranker makes every search wait in its queue.
+   */
+  rerankTimeoutMs?: number;
+  /**
    * Vector candidates below this cosine similarity are dropped. Nearest neighbors always
    * exist, also for a query about something the memory does not contain: without a floor
    * they come back as noise. The right value depends on the model (calibrate with the
@@ -188,7 +193,10 @@ export class SearchEngine {
       try {
         const n = Math.max(2, opts.rerankTop ?? 20);
         const top = hits.slice(0, n);
-        const r = await this.dispatcher.rerank(q, top.map((h) => `${h.title}\n${h.chunks[0]?.snippet ?? h.tldr}`), { priority: 0 });
+        const r = await this.dispatcher.rerank(q, top.map((h) => `${h.title}\n${h.chunks[0]?.snippet ?? h.tldr}`), {
+          priority: 0,
+          signal: AbortSignal.timeout(this.o.rerankTimeoutMs ?? 5000),
+        });
         top.forEach((h, i) => (h.score = r.scores[i]!));
         hits = [...top.sort((a, b) => b.score - a.score), ...hits.slice(n)];
         metrics.observe("search_ms", performance.now() - tRerank, { branch: "rerank" });

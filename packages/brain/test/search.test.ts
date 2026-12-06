@@ -130,6 +130,23 @@ Abbiamo firmato il contratto. Per gli aspetti tecnici il vostro riferimento sarÃ
     expect(new Set(r.hits.map((h) => h.vaultId))).toEqual(new Set([full.v.id, none.v.id]));
   });
 
+  db()("keeps the fused order when the reranker does not answer in time", async () => {
+    const { v, ids } = await vaultWith("slowrr", [ACME, PERSON_CCC]);
+    const slow = new ModelDispatcher({ expected: { embed: { model: MOCK_EMBED_MODEL, dimensions: DIMS } } });
+    await slow.addEndpoint(ep);
+    await slow.addEndpoint(new MockEndpoint({ kind: "rerank", latencyMs: 2000 }));
+    try {
+      const e = new SearchEngine(sql!, slow, { dims: DIMS, embedModel: MOCK_EMBED_MODEL, rerankTimeoutMs: 100 });
+      const t0 = performance.now();
+      const r = await e.search({ id: "u", vaults: [v.id], clearance: 1 }, "postazioni Company example 2", { rerank: true });
+      expect(performance.now() - t0).toBeLessThan(1500);
+      expect(r.degraded).toEqual(["rerank"]);
+      expect(r.hits.map((h) => h.id)).toContain(ids[0]);
+    } finally {
+      slow.stop();
+    }
+  });
+
   db()("falls back to full-text when the embedding model is not available", async () => {
     const { v, ids } = await vaultWith("s3", [ACME]);
     const noModel = new SearchEngine(sql!, undefined, { dims: DIMS, embedModel: MOCK_EMBED_MODEL });

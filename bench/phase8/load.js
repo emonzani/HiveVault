@@ -5,9 +5,14 @@
 // Input: bench/out/load-seed.json (npx tsx bench/phase8/load-seed.ts).
 // Targets from the plan (§0.2): hybrid search without rerank p95 < 200 ms; budgeted page read
 // p95 < 20 ms. The mix follows a working day: mostly reads, a third searches.
+// THINK_MIN / THINK_MAX: seconds between the actions of one user (default 0.5–1.5: a stress
+// test; 5–15 is a person at work). RERANK: share of actions that are searches with rerank, the
+// load of brain_search from agents (same engine as /mcp; default 0). UNIQUE=1: every search
+// adds a number to its query, so the result cache does not answer (people rarely repeat a query).
+// MCP: share of actions that are brain_search calls through /mcp, as an agent makes them.
 import http from "k6/http";
 import { check, sleep } from "k6";
-import { Trend } from "k6/metrics";
+import { Rate, Trend } from "k6/metrics";
 
 const seed = JSON.parse(open("/bench/out/load-seed.json"));
 const BASE = __ENV.BASE || "http://host.docker.internal:3700";
@@ -21,6 +26,17 @@ const searchHit = new Trend("t_search_hit", true);
 const read = new Trend("t_read", true);
 const full = new Trend("t_full", true);
 const recent = new Trend("t_recent", true);
+const rerankSearch = new Trend("t_rerank_search", true);
+// 1 when the reranker did not answer in time and the hits kept the fused order
+const rerankDegraded = new Rate("r_rerank_degraded");
+const THINK_MIN = Number(__ENV.THINK_MIN || 0.5);
+const THINK_MAX = Number(__ENV.THINK_MAX || 1.5);
+const RERANK = Number(__ENV.RERANK || 0);
+const MCP = Number(__ENV.MCP || 0);
+const mcpSearch = new Trend("t_mcp_search", true);
+const mcpDegraded = new Rate("r_mcp_degraded");
+const MCP_H = { headers: { ...H.headers, accept: "application/json, text/event-stream" } };
+const query = () => (__ENV.UNIQUE === "1" ? `${pick(seed.queries)} ${__VU}${__ITER}` : pick(seed.queries));
 
 export const options = {
   scenarios: {
@@ -47,9 +63,27 @@ export const options = {
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
 
 export default function () {
+  if (MCP > 0 && Math.random() < MCP) {
+    const body = { jsonrpc: "2.0", id: __ITER, method: "tools/call", params: { name: "brain_search", arguments: { query: query(), limit: 8 } } };
+    const res = http.post(`${BASE}/mcp`, JSON.stringify(body), { ...MCP_H, tags: { name: "mcp_search" } });
+    check(res, { "mcp 200": (x) => x.status === 200 && !/"isError":true/.test(x.body) });
+    mcpSearch.add(res.timings.duration);
+    // the tool's text names the branches that did not answer in time
+    if (res.status === 200) mcpDegraded.add(/riordino non disponibile/.test(res.body));
+    sleep(THINK_MIN + Math.random() * (THINK_MAX - THINK_MIN));
+    return;
+  }
+  if (RERANK > 0 && Math.random() < RERANK) {
+    const res = http.post(`${BASE}/api/search`, JSON.stringify({ query: query(), limit: 8, rerank: true }), { ...H, tags: { name: "rerank" } });
+    check(res, { "ricerca con rerank 200": (x) => x.status === 200 });
+    rerankSearch.add(res.timings.duration);
+    if (res.status === 200 && !res.json("cached")) rerankDegraded.add((res.json("degraded") || []).includes("rerank"));
+    sleep(THINK_MIN + Math.random() * (THINK_MAX - THINK_MIN));
+    return;
+  }
   const r = Math.random();
   if (r < 0.35) {
-    const res = http.post(`${BASE}/api/search`, JSON.stringify({ query: pick(seed.queries), limit: 8, rerank: false }), { ...H, tags: { name: "search" } });
+    const res = http.post(`${BASE}/api/search`, JSON.stringify({ query: query(), limit: 8, rerank: false }), { ...H, tags: { name: "search" } });
     check(res, { "ricerca 200": (x) => x.status === 200 });
     search.add(res.timings.duration);
     if (res.status === 200) (res.json("cached") ? searchHit : searchMiss).add(res.timings.duration);
@@ -67,5 +101,5 @@ export default function () {
     recent.add(res.timings.duration);
   }
   // think time
-  sleep(0.5 + Math.random());
+  sleep(THINK_MIN + Math.random() * (THINK_MAX - THINK_MIN));
 }

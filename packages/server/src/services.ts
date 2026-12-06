@@ -48,7 +48,8 @@ export interface Services {
   settings: Settings;
   metrics: MetricsService;
   modelsAdmin: ModelsAdmin;
-  stop(): Promise<void>;
+  /** `step` wraps each part of the stop (default: runs it). */
+  stop(step?: (name: string, f: () => unknown) => Promise<void>): Promise<void>;
 }
 
 const log = createLogger("services");
@@ -254,16 +255,16 @@ export async function createServices(cfg: ServerConfig, o: { models?: boolean; w
     settings,
     metrics: metricsService,
     modelsAdmin,
-    async stop() {
-      await metricsService.stop();
-      await engine.stop();
-      await pool.close();
-      await auth!.stop();
-      await models.stop();
-      await settings.stop();
-      redis?.disconnect();
-      await workerSql.end({ timeout: 5 });
-      await sql.end({ timeout: 5 });
+    async stop(step: (name: string, f: () => unknown) => Promise<void> = async (_n, f) => void (await f())) {
+      await step("metrics", () => metricsService.stop());
+      await step("tasks", () => engine.stop());
+      await step("parsers", () => pool.close());
+      await step("auth", () => auth!.stop());
+      await step("models", () => models.stop());
+      await step("settings", () => settings.stop());
+      await step("redis", () => redis?.disconnect());
+      await step("db-worker", () => workerSql.end({ timeout: 5 }));
+      await step("db", () => sql.end({ timeout: 5 }));
       egress.uninstall();
     },
   };

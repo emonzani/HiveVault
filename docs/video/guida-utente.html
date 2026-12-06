@@ -1,0 +1,910 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HiveVault · Guida per l'utente (video, 5 minuti)</title>
+<style>
+:root{
+  --ink0:#121316;--ink1:#1a1b20;--ink2:#22232a;--ink3:#282a33;--line:#2f303a;--line2:#414352;
+  --you:#e6764d;--you-soft:rgba(230,118,77,.14);--you-ink:#f08a64;
+  --busy:#48b89f;--busy-ink:#5cc8ae;--busy-soft:#162a26;
+  --idle:#60a5fa;--idle-ink:#7cb6fb;--idle-soft:#172333;
+  --alert:#ef5350;--alert-ink:#f47a77;--alert-soft:#2e1717;
+  --warn:#e0a84e;--warn-soft:#2d2417;--purple:#b4a3e8;
+  --text:#f3eee8;--muted:#a4a09c;
+  --serif:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;
+  --sans:"Segoe UI",system-ui,-apple-system,sans-serif;
+  --mono:"Cascadia Mono",Consolas,ui-monospace,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#0a0b0d;color:var(--text);font-family:var(--sans);overflow:hidden}
+#stage{position:absolute;width:1280px;height:720px;transform-origin:0 0;overflow:hidden;border-radius:6px;
+  background:radial-gradient(1200px 600px at 20% 0%,#1b1c22 0%,var(--ink0) 60%)}
+.scene{position:absolute;inset:0;opacity:0;visibility:hidden;transition:opacity .7s,visibility .7s}
+.scene.on{opacity:1;visibility:visible}
+.snap *{transition:none!important}
+.chap{position:absolute;left:60px;top:22px;font:600 15px var(--sans);letter-spacing:.03em;color:var(--muted)}
+.chap b{color:var(--you);margin-right:8px}
+.fx{opacity:0;transform:translateY(14px);transition:opacity .6s,transform .6s}
+.fx.in{opacity:1;transform:none}
+.hide{display:none}.hide.in{display:inline}
+h1,h2,h3{font-family:var(--serif);font-weight:600;margin:0}
+svg.i{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.btn{display:inline-block;padding:8px 16px;border-radius:8px;background:var(--you);color:#121316;font-weight:600;font-size:14px}
+.btn.ghost{background:transparent;color:var(--text);border:1px solid var(--line2)}
+.btn.press{filter:brightness(1.25)}
+kbd{display:inline-block;min-width:30px;padding:4px 9px;border:1px solid var(--line2);border-bottom-width:3px;border-radius:7px;background:var(--ink2);font:600 15px var(--mono);color:var(--text);text-align:center}
+.typing::after{content:"";display:inline-block;width:2px;height:1.05em;background:var(--you);margin-left:2px;vertical-align:-3px;animation:blink 1s steps(2) infinite}
+@keyframes blink{50%{opacity:0}}
+@keyframes pulse{50%{opacity:.45}}
+
+/* window and app shell */
+.win{position:absolute;left:60px;top:64px;width:1160px;height:548px;background:var(--ink1);border:1px solid var(--line);
+  border-radius:12px;box-shadow:0 30px 80px rgba(0,0,0,.55);overflow:hidden}
+.shell{display:grid;grid-template-columns:56px 220px 1fr 250px;height:100%}
+.reg{position:relative}
+.reg::after{content:"";position:absolute;inset:3px;border:2px solid var(--you);border-radius:9px;opacity:0;transition:opacity .4s;pointer-events:none;box-shadow:0 0 0 5px var(--you-soft)}
+.reg.hi::after{opacity:1}
+.tip{position:absolute;z-index:6;background:var(--you);color:#121316;font:600 14px var(--sans);padding:6px 11px;border-radius:7px;opacity:0;transition:opacity .4s;white-space:nowrap}
+.hi>.tip{opacity:1}
+.rib{background:var(--ink0);border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;gap:6px;padding:12px 0}
+.rib i{width:38px;height:38px;display:grid;place-items:center;border-radius:9px;color:var(--muted);transition:background .3s,color .3s}
+.rib i.act{background:var(--you-soft);color:var(--you)}
+.side{background:var(--ink1);border-right:1px solid var(--line);padding:14px;font-size:14px}
+h6{margin:16px 0 6px;font:600 11px var(--sans);text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
+ul{margin:0;padding:0;list-style:none}
+.side li{padding:4px 6px;border-radius:5px;color:#d9d3cb}
+.vault{background:var(--ink2);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-weight:600}
+.vault small{color:var(--muted);float:right}
+.cnt{float:right;background:var(--you);color:#121316;border-radius:99px;padding:0 7px;font-size:12px;font-weight:700}
+.side li.cq.hi{background:var(--you-soft);color:var(--you)}
+.main{display:flex;flex-direction:column;background:var(--ink0);min-width:0}
+.tabs{display:flex;gap:2px;padding:8px 10px 0;background:var(--ink1);border-bottom:1px solid var(--line)}
+.tab{padding:7px 14px;font-size:13px;border-radius:7px 7px 0 0;color:var(--muted);white-space:nowrap}
+.tab.act{background:var(--ink0);color:var(--text)}
+.panes{flex:1;display:grid;grid-template-columns:1fr 0fr;transition:grid-template-columns .9s;min-height:0}
+.panes.split{grid-template-columns:1fr 1fr}
+.pane{overflow:hidden;padding:22px 28px;min-width:0;position:relative}
+.pane2{border-left:1px solid var(--line);padding:22px 0}
+.panes.split .pane2{padding:22px 24px}
+.right{background:var(--ink1);border-left:1px solid var(--line);padding:6px 14px;font-size:13px}
+.right li{padding:3px 0;color:#d9d3cb}
+.right li.l{color:var(--idle-ink)}
+
+/* pages */
+.kind{display:inline-block;font:600 11px var(--sans);text-transform:uppercase;letter-spacing:.08em;padding:2px 8px;border-radius:5px;margin-bottom:8px}
+.k-dec{background:var(--you-soft);color:var(--you-ink)}
+.k-ent{background:var(--idle-soft);color:var(--idle-ink)}
+.k-note{background:rgba(180,163,232,.14);color:var(--purple)}
+.k-src{background:var(--ink3);color:var(--muted)}
+.pg h1{font-size:28px;line-height:1.2;margin-bottom:10px}
+.pg h2{font-size:18px;margin:18px 0 4px}
+.pg p{line-height:1.65;color:#e4ded6;font-size:15px;margin:6px 0}
+.meta{display:flex;gap:8px;flex-wrap:wrap}
+.badge{display:inline-flex;gap:6px;align-items:center;font-size:12px;padding:3px 10px;border-radius:99px;border:1px solid var(--line2);color:var(--muted)}
+.lnk{color:var(--idle-ink);border-bottom:1px solid rgba(124,182,251,.5)}
+.cit{color:var(--you-ink);font-size:.78em;vertical-align:super;font-weight:700;padding:0 1px}
+.pop{position:absolute;z-index:8;background:var(--ink3);border:1px solid var(--line2);border-radius:11px;padding:13px 15px;box-shadow:0 18px 44px rgba(0,0,0,.55);font-size:13px;line-height:1.5}
+.pop h4{margin:0 0 6px;font:600 15px var(--serif)}
+.pop .sm{color:var(--muted);font-size:12px}
+mark{background:var(--you-soft);color:var(--you-ink);padding:0 3px;border-radius:3px}
+.toast{position:absolute;right:20px;bottom:20px;z-index:9;background:var(--busy-soft);border:1px solid var(--busy);color:var(--busy-ink);padding:10px 16px;border-radius:9px;font-weight:600;font-size:14px}
+
+/* scene 1 */
+.brand{position:absolute;left:0;right:0;top:78px;text-align:center}
+.brand h1{font-size:72px;letter-spacing:-.01em}
+.brand h1 span{color:var(--you)}
+.brand p{margin:8px 0 0;font:400 24px var(--serif);color:var(--muted);font-style:italic}
+.docs{position:absolute;left:110px;top:270px;display:flex;flex-direction:column;gap:12px}
+.doc{width:300px;display:flex;gap:12px;align-items:center;background:var(--ink2);border:1px solid var(--line);border-radius:10px;padding:10px 14px;font-size:15px}
+.doc b{font:700 11px var(--mono);padding:4px 6px;border-radius:5px;background:var(--ink3);color:var(--you-ink);min-width:44px;text-align:center}
+.flow{position:absolute;left:450px;top:345px;width:230px;text-align:center;color:var(--muted);font-size:15px}
+.flow svg{width:200px;height:30px;stroke:var(--you);fill:none;stroke-width:2.5;display:block;margin:0 auto 6px}
+.net{position:absolute;left:700px;top:240px;width:480px;height:360px}
+.net .ln{stroke:var(--line2);stroke-width:2;stroke-dasharray:320;stroke-dashoffset:320;transition:stroke-dashoffset 1.4s}
+.net .ln.in{stroke-dashoffset:0}
+.net .nd{opacity:0;transition:opacity .7s}.net .nd.in{opacity:1}
+.tagline{position:absolute;left:0;right:0;top:580px;text-align:center;font:600 18px var(--sans);color:var(--busy-ink);letter-spacing:.06em}
+
+/* scene 2 */
+.steps{position:absolute;left:60px;top:110px;width:320px;counter-reset:s}
+.steps li{position:relative;padding:14px 14px 14px 56px;margin-bottom:10px;border-radius:10px;color:var(--muted);font-size:16px;border:1px solid transparent;transition:all .4s}
+.steps li::before{counter-increment:s;content:counter(s);position:absolute;left:14px;top:11px;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;border:1.5px solid var(--line2);font-weight:700;font-size:14px}
+.steps li.act{color:var(--text);background:var(--ink2);border-color:var(--you)}
+.steps li.act::before{background:var(--you);border-color:var(--you);color:#121316}
+.steps li.done{color:var(--busy-ink)}
+.steps li.done::before{content:"✓";border-color:var(--busy);color:var(--busy-ink)}
+.card{position:absolute;left:430px;top:100px;width:790px;height:470px;background:var(--ink1);border:1px solid var(--line);border-radius:14px;padding:34px 40px;box-shadow:0 24px 60px rgba(0,0,0,.45)}
+.card h3{font-size:26px;margin-bottom:10px}
+.card p{color:#ddd7cf;font-size:16px;line-height:1.6}
+.mail{border:1px solid var(--line2);border-radius:10px;padding:20px 22px;background:var(--ink2);margin-top:14px}
+.mail .sm{color:var(--muted);font-size:13px;margin-bottom:10px}
+.qrbox{display:flex;gap:46px;align-items:center;margin-top:18px}
+.qr{width:220px;height:220px;background:#f3eee8;border-radius:10px;padding:12px}
+.phone{width:230px;height:300px;border-radius:30px;border:2px solid var(--line2);background:var(--ink0);padding:46px 18px;text-align:center}
+.phone .sm{color:var(--muted);font-size:13px}
+.phone .otp{font:700 34px var(--mono);letter-spacing:.12em;margin:14px 0 10px;color:var(--busy-ink)}
+.phone .bar{height:4px;background:var(--line2);border-radius:2px;overflow:hidden}
+.phone .bar i{display:block;height:100%;width:60%;background:var(--busy)}
+.digits{display:flex;gap:12px;margin:30px 0 24px}
+.dg{width:62px;height:76px;border:1.5px solid var(--line2);border-radius:10px;display:grid;place-items:center;font:700 34px var(--mono);color:transparent;background:var(--ink2);transition:all .25s}
+.dg.in{color:var(--text);border-color:var(--you)}
+.okline{color:var(--busy-ink);font-weight:600;margin-left:16px}
+.codes{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:18px 0}
+.codes span{font:600 16px var(--mono);background:var(--ink2);border:1px solid var(--line);border-radius:7px;padding:9px;text-align:center}
+.chk{display:inline-flex;gap:10px;align-items:center;font-size:15px;margin-left:16px}
+.chk i{width:20px;height:20px;border:1.5px solid var(--line2);border-radius:5px;display:grid;place-items:center;font-style:normal;color:transparent}
+.chk.in i{background:var(--busy);border-color:var(--busy);color:#121316}
+.notice li{padding:6px 0 6px 22px;position:relative;font-size:15px;color:#ddd7cf}
+.notice li::before{content:"";position:absolute;left:4px;top:14px;width:7px;height:7px;border-radius:50%;background:var(--you)}
+
+/* scene 3 */
+.srv{position:absolute;left:60px;top:110px;width:300px;height:400px;border:1.5px dashed var(--line2);border-radius:16px;padding:24px}
+.srv h3,.cloud h3{font-size:22px;margin:8px 0}
+.srv p,.cloud p{color:var(--muted);font-size:15px;line-height:1.5}
+.srv .mini{display:flex;gap:8px;flex-wrap:wrap;margin:18px 0}
+.srv .mini b{font:700 11px var(--mono);padding:6px 8px;border-radius:5px;background:var(--ink2);color:var(--you-ink)}
+.big svg{width:44px;height:44px;stroke:var(--you);fill:none;stroke-width:1.6}
+.levels{position:absolute;left:400px;top:110px;width:460px}
+.row{display:flex;align-items:center;gap:14px;height:58px;padding:0 18px;margin-bottom:10px;border-radius:11px;background:var(--ink1);border:1px solid var(--line);font-size:18px;transition:box-shadow .4s,border-color .4s,opacity .6s,transform .6s}
+.row .dot{width:14px;height:14px;border-radius:50%}
+.row b{font-weight:600}
+.row .n{color:var(--muted);font:600 13px var(--mono)}
+.row .reach{margin-left:auto;font-size:14px;font-weight:600;opacity:0;transition:opacity .5s}
+.row .reach.in{opacity:1}
+.reach.ok{color:var(--busy-ink)}.reach.no{color:var(--alert-ink)}
+.row.glow{border-color:var(--you);box-shadow:0 0 0 4px var(--you-soft)}
+.cloud{position:absolute;left:910px;top:130px;width:310px;padding:24px;border-radius:16px;background:var(--idle-soft);border:1px solid rgba(96,165,250,.4)}
+.cloud .big svg{stroke:var(--idle-ink)}
+.def{position:absolute;left:400px;top:465px;width:460px;padding:14px 18px;border-radius:11px;background:rgba(180,163,232,.12);border:1px solid rgba(180,163,232,.45);font-size:16px}
+.def b{color:var(--purple)}
+.badge2{position:absolute;left:910px;top:400px;width:310px;padding:14px 18px;border-radius:11px;background:var(--ink2);border:1px solid var(--line2);font-size:15px}
+.badge2 .badge{font-size:14px;color:var(--idle-ink);border-color:rgba(96,165,250,.5);margin:8px 0}
+.badge2 p{margin:8px 0 0;color:var(--warn);font-size:14px}
+
+/* scene 5 */
+.sbox{display:flex;gap:10px;align-items:center;border:1.5px solid var(--line2);background:var(--ink2);border-radius:10px;padding:12px 14px;font-size:17px;min-height:50px;transition:border-color .3s}
+.sbox.foc{border-color:var(--you)}
+.sbox svg{color:var(--muted)}
+.filters{display:flex;gap:8px;margin:12px 0 4px}
+.chip{font-size:13px;padding:5px 12px;border-radius:99px;border:1px solid var(--line2);color:#d9d3cb;transition:all .3s}
+.chip.on{border-color:var(--you);color:var(--you-ink);background:var(--you-soft)}
+.ri{border:1px solid var(--line);background:var(--ink1);border-radius:10px;padding:11px 14px;margin-top:10px}
+.ri b{font-size:15px;color:var(--idle-ink);margin-left:6px}
+.ri p{margin:5px 0 0;font-size:13.5px;color:#cfc9c1;line-height:1.5}
+.ri .kind{margin:0}
+.ri.i3 .kind{margin:0}
+
+/* scene 6 */
+.rel{color:var(--warn);border-color:rgba(224,168,78,.55)}
+.vok{color:var(--busy-ink);border-color:var(--busy)}
+.cl{color:var(--idle-ink);border-color:rgba(96,165,250,.45)}
+.conf{margin-top:14px;padding:12px 14px;border-radius:9px;background:var(--warn-soft);border:1px solid rgba(224,168,78,.5);font-size:14px;line-height:1.5;transition:box-shadow .4s}
+.conf.glow{box-shadow:0 0 0 4px rgba(224,168,78,.25)}
+.acts{display:flex;gap:10px;margin-top:16px}
+.okb{background:var(--busy);color:#121316}
+.hv{display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--line);font-size:13px}
+
+/* scene 7 */
+.ed{font:15px/1.9 var(--mono);color:#e4ded6;white-space:pre-wrap}
+.ed .h{color:var(--you-ink);font-weight:700}
+.ed .tg1,.ed .tg2{color:var(--busy-ink)}
+.ed .wl1,.ed .wl2{color:var(--idle-ink)}
+.field{border:1.5px solid var(--line2);border-radius:8px;padding:9px 12px;background:var(--ink2);font-size:15px;min-height:42px;margin:6px 0 14px}
+.field.foc{border-color:var(--you)}
+.lbl{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;font-weight:600}
+.sug li{padding:6px 10px;border-radius:6px;display:flex;justify-content:space-between;gap:20px}
+.sug li.sel{background:var(--you-soft);color:var(--you-ink)}
+.sug li span{color:var(--muted)}
+.keys{display:flex;gap:6px;align-items:center;font-size:20px}
+.keys kbd{font-size:22px;padding:8px 14px}
+.warnb{background:var(--warn-soft);border:1px solid rgba(224,168,78,.55);color:var(--warn);border-radius:8px;padding:8px 12px;font-size:13.5px;margin-bottom:12px}
+
+/* scene 8 */
+.fly{position:absolute;left:520px;top:250px;z-index:7;display:flex;flex-direction:column;gap:8px;transform:translateX(-640px);opacity:0;transition:transform 2.2s cubic-bezier(.3,.8,.3,1),opacity .5s}
+.fly.in{transform:none;opacity:1}
+.fly.gone{opacity:0}
+.fly span{background:var(--ink3);border:1px solid var(--line2);border-radius:8px;padding:8px 12px;font-size:13px;box-shadow:0 10px 24px rgba(0,0,0,.45)}
+.drop{position:absolute;inset:12px;z-index:6;border:2.5px dashed var(--you);border-radius:12px;background:rgba(230,118,77,.07);display:grid;place-items:center;font:600 22px var(--serif);color:var(--you-ink)}
+.up{position:absolute;left:330px;top:60px;width:500px;z-index:8}
+.up .fl li{display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}
+.up .fl li span{color:var(--muted)}
+.sel2{position:relative;border:1.5px solid var(--line2);border-radius:8px;padding:9px 12px;background:var(--ink2);font-size:15px;margin:6px 0 14px;display:flex;justify-content:space-between}
+.sel2.foc{border-color:var(--you)}
+.dd{position:absolute;left:0;right:0;bottom:44px;background:var(--ink3);border:1px solid var(--line2);border-radius:9px;padding:6px;z-index:3;box-shadow:0 14px 30px rgba(0,0,0,.5)}
+.dd li{padding:7px 10px;border-radius:6px;display:flex;gap:10px;align-items:center}
+.dd li i{width:10px;height:10px;border-radius:50%}
+.dd li.sel{background:var(--you-soft)}
+.ib{display:grid;grid-template-columns:1fr 80px 330px;gap:10px;align-items:center;padding:11px 4px;border-bottom:1px solid var(--line);font-size:14px}
+.ib.hd{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.06em;font-weight:600}
+.lvb{font-size:12px;color:var(--idle-ink)}
+.pipe{display:flex;gap:5px}
+.p{font-size:11.5px;padding:3px 8px;border-radius:99px;border:1px solid var(--line2);color:#6f6b67;transition:all .4s}
+.p.done{color:var(--busy-ink);border-color:var(--busy);background:var(--busy-soft)}
+.fmt{display:flex;flex-wrap:wrap;gap:7px;margin-top:22px}
+.fmt span{font:600 12px var(--mono);padding:5px 9px;border-radius:6px;background:var(--ink2);border:1px solid var(--line);color:var(--you-ink)}
+
+/* scene 9 */
+.trio{position:absolute;left:60px;top:100px;width:1160px;display:grid;grid-template-columns:repeat(3,1fr);gap:24px}
+.tc{background:var(--ink1);border:1px solid var(--line);border-radius:14px;padding:26px;height:470px}
+.tc h3{font-size:22px;margin:14px 0 10px}
+.tc p{color:#d9d3cb;font-size:15px;line-height:1.6;margin:8px 0}
+.tc .big svg{width:40px;height:40px}
+.sent{font-size:14px;padding:8px 10px;border-radius:7px;background:var(--ink2);margin:8px 0;transition:all .5s}
+.sent.strike{text-decoration:line-through;color:#6f6b67;background:var(--alert-soft)}
+.s-cit.strike{text-decoration:line-through;color:var(--alert-ink)}
+.ocr{display:flex;align-items:center;gap:10px;margin:14px 0;font-size:14px}
+.ocr span{padding:7px 10px;border-radius:7px;background:var(--ink2);border:1px solid var(--line)}
+.ocr em{color:var(--you);font-style:normal;font-weight:700}
+
+/* scene 10 */
+.q li{display:flex;align-items:center;gap:12px;padding:11px 12px;border:1px solid var(--line);border-radius:9px;background:var(--ink1);margin-bottom:8px;font-size:14.5px}
+.q li .cnt{margin-left:auto;float:none}
+.q li i{width:10px;height:10px;border-radius:50%;flex:none}
+.opt{display:flex;gap:12px;align-items:center;padding:10px 12px;border:1px solid var(--line2);border-radius:9px;margin:8px 0;font-size:14px;transition:all .3s}
+.opt i{width:16px;height:16px;border:1.5px solid var(--line2);border-radius:50%}
+.opt.sel{border-color:var(--you);background:var(--you-soft)}
+.opt.sel i{border:5px solid var(--you)}
+
+/* scene 11 */
+.col{position:absolute;top:100px;background:var(--ink1);border:1px solid var(--line);border-radius:14px;padding:24px}
+.pill{display:inline-block;font:600 15px var(--mono);padding:8px 14px;border-radius:99px;background:var(--idle-soft);border:1px solid rgba(96,165,250,.45);color:var(--idle-ink);margin:0 8px 8px 0}
+.jn{margin-top:14px;background:var(--ink2);border:1px solid var(--line);border-radius:11px;padding:16px 18px;font-size:14.5px;line-height:1.6}
+.jn .sm{color:var(--muted);font:12px var(--mono)}
+.jn b{display:block;margin-top:8px;color:var(--you-ink);font-family:var(--serif);font-size:16px}
+.jn .w{color:var(--idle-ink)}
+.rd li{display:flex;gap:14px;padding:7px 0;border-bottom:1px solid var(--line);font-size:14px}
+.rd li span{color:var(--muted);font-family:var(--mono);font-size:13px}
+.ac li{display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--line);font-size:14px}
+.ac li span{color:var(--muted)}
+.tog{width:44px;height:24px;border-radius:99px;background:var(--line2);position:relative;transition:background .3s}
+.tog::after{content:"";position:absolute;left:3px;top:3px;width:18px;height:18px;border-radius:50%;background:var(--text);transition:transform .3s}
+.tog.on{background:var(--busy)}.tog.on::after{transform:translateX(20px)}
+
+/* scene 12 */
+.kgrid{position:absolute;left:140px;top:110px;width:1000px;display:grid;grid-template-columns:1fr 1fr;gap:14px 60px}
+.kr{display:flex;align-items:center;gap:18px;padding:12px 18px;background:var(--ink1);border:1px solid var(--line);border-radius:11px;font-size:17px}
+.kr .k{display:flex;gap:6px;min-width:190px}
+
+/* scene 13 */
+.recap{position:absolute;left:0;right:0;top:330px;display:flex;justify-content:center;gap:22px}
+.recap div{width:220px;padding:20px;border-radius:13px;background:var(--ink1);border:1px solid var(--line);text-align:center}
+.recap b{display:block;font:600 20px var(--serif);margin-bottom:6px;color:var(--you-ink)}
+.recap span{color:var(--muted);font-size:14px}
+.endnote{position:absolute;left:0;right:0;top:510px;text-align:center;color:var(--muted);font-size:16px}
+
+/* cursor, captions, start screen */
+#cursor{position:absolute;left:0;top:0;width:24px;height:24px;z-index:50;pointer-events:none;opacity:0;transition:opacity .3s}
+#cursor.on{opacity:1}
+#cursor svg{position:absolute;left:0;top:0;width:24px;height:24px;filter:drop-shadow(0 2px 3px rgba(0,0,0,.6))}
+#cursor .ring{position:absolute;left:-16px;top:-16px;width:32px;height:32px;border-radius:50%;border:2.5px solid var(--you);opacity:0;transform:scale(.3);transition:transform .35s,opacity .35s}
+#cursor.down .ring{opacity:.9;transform:scale(1)}
+#cap{position:absolute;left:0;right:0;bottom:18px;text-align:center;z-index:60;pointer-events:none}
+#cap span{display:inline-block;max-width:1100px;padding:9px 20px;background:rgba(10,11,13,.86);border:1px solid rgba(255,255,255,.06);border-radius:9px;font:500 22px/1.4 var(--sans)}
+#cap span:empty{display:none}
+#cap.off{display:none}
+#start{position:absolute;inset:0;z-index:70;display:grid;place-items:center;background:rgba(10,11,13,.72);cursor:pointer}
+#start div{text-align:center}
+#start h1{font-size:54px}
+#start p{color:var(--muted);font-size:20px;margin:10px 0 30px}
+#start .play{width:96px;height:96px;border-radius:50%;background:var(--you);display:grid;place-items:center;margin:0 auto}
+#start .play::after{content:"";border-left:30px solid #121316;border-top:19px solid transparent;border-bottom:19px solid transparent;margin-left:8px}
+#start.gone{display:none}
+
+/* control bar */
+#bar{position:absolute;left:0;right:0;bottom:0;height:56px;display:flex;align-items:center;gap:14px;padding:0 16px;background:#121316;border-top:1px solid var(--line);font-size:14px}
+#bar button{white-space:nowrap;background:var(--ink2);color:var(--text);border:1px solid var(--line2);border-radius:7px;padding:7px 12px;font:600 13px var(--sans);cursor:pointer}
+#bar button:focus-visible{outline:2px solid var(--you);outline-offset:2px}
+#pp{width:44px}
+#tm{font-family:var(--mono);color:var(--muted);min-width:110px}
+#seek{position:relative;flex:1;min-width:160px;height:22px;cursor:pointer;display:flex;align-items:center}
+#seek .track{position:absolute;left:0;right:0;height:6px;border-radius:3px;background:var(--line2);overflow:hidden}
+#fill{height:100%;width:0;background:var(--you)}
+#seek .mk{position:absolute;top:3px;width:2px;height:16px;background:#121316}
+#chname{color:var(--text);min-width:120px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="scenes"></div>
+  <div id="cursor"><div class="ring"></div><svg viewBox="0 0 24 24"><path d="M2 2l7.5 19 2.6-7.9L20 10.5z" fill="#f3eee8" stroke="#121316" stroke-width="1.4" stroke-linejoin="round"/></svg></div>
+  <div id="cap"><span></span></div>
+  <div id="start" role="button" tabindex="0"><div><h1>HiveVault</h1><p id="startsub"></p><div class="play"></div></div></div>
+</div>
+<div id="bar">
+  <button id="pp">▶</button>
+  <span id="tm">0:00 / 5:00</span>
+  <div id="seek" role="slider" tabindex="0"><div class="track"><div id="fill"></div></div><div id="marks"></div></div>
+  <span id="chname"></span>
+  <button id="lg"></button>
+  <button id="cc" aria-pressed="true"></button>
+  <button id="vo" aria-pressed="true"></button>
+  <button id="fs"></button>
+</div>
+<script>
+"use strict";
+// ---------- language ----------
+// English is the default; ?lang=it or the IT/EN button switch to Italian.
+let lang = new URLSearchParams(location.search).get("lang") === "it" ? "it" : "en";
+const L = (it, en) => (lang === "it" ? it : en);
+
+// ---------- icons ----------
+const P = {
+  search:'<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>',
+  file:'<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/>',
+  graph:'<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="8" r="2.5"/><circle cx="10" cy="18" r="2.5"/><path d="M8.4 6.4l7.2 1.2M7 8.3l2.2 7.4M11.8 16.4l4.6-6.4"/>',
+  inbox:'<path d="M4 13l3-8h10l3 8v6H4z"/><path d="M4 13h5l1 2h4l1-2h5"/>',
+  plus:'<path d="M12 5v14M5 12h14"/>',
+  upload:'<path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v4h16v-4"/>',
+  star:'<path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/>',
+  user:'<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/>',
+  cloud:'<path d="M7 18h10a4 4 0 0 0 .5-8A6 6 0 0 0 6 9.5 4.3 4.3 0 0 0 7 18z"/>',
+  lock:'<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+  mail:'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>',
+  trash:'<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
+  scan:'<path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4"/><path d="M7 12h10"/>',
+  key:'<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3"/>'
+};
+const svg = (k, cls = "i") => `<svg class="${cls}" viewBox="0 0 24 24">${P[k]}</svg>`;
+
+// classification levels, lowest to highest
+const LV = [
+  { it: "pubblico", en: "public", c: "var(--busy)" },
+  { it: "interno", en: "internal", c: "var(--idle)" },
+  { it: "riservato", en: "confidential", c: "var(--warn)" },
+  { it: "segreto", en: "secret", c: "var(--alert)" },
+  { it: "personale", en: "personal", c: "var(--purple)" }
+];
+const lvName = l => L(l.it, l.en);
+
+// ---------- app shell ----------
+const sideHTML = () => `<div class="vault">${L("Cella","Cell")} · Anna Verdi <small>▾</small></div>
+<h6>${L("Cartelle","Folders")}</h6><ul><li>${L("clienti/","customers/")}</li><li>${L("progetti/","projects/")}</li><li>${L("decisioni/","decisions/")}</li><li>${L("persone/","people/")}</li><li>_inbox/</li></ul>
+<h6>${L("Recenti","Recent")}</h6><ul><li>${L("Progetto Atlas","Atlas project")}</li><li>Rossi Srl</li><li>Mario Bianchi</li></ul>
+<h6>${L("Curatore","Curator")}</h6><ul><li class="cq">${L("Coda del curatore","Curator queue")} <span class="cnt">6</span></li></ul>`;
+const miniGraph = `<svg viewBox="0 0 210 120" width="210" height="120"><g stroke="#414352" stroke-width="1.5"><path d="M105 60L40 25M105 60L170 30M105 60L60 100M105 60L165 95"/></g>
+<g><circle cx="105" cy="60" r="9" fill="#e6764d"/><circle cx="40" cy="25" r="6" fill="#60a5fa"/><circle cx="170" cy="30" r="6" fill="#60a5fa"/><circle cx="60" cy="100" r="6" fill="#b4a3e8"/><circle cx="165" cy="95" r="6" fill="#48b89f"/></g></svg>`;
+const rightHTML = () => `<h6>${L("Indice","Outline")}</h6><ul><li>${L("Stato attuale","Current state")}</li><li>${L("Decisioni","Decisions")}</li><li>${L("Cronologia","Timeline")}</li></ul>
+<h6>${L("Collegamenti in entrata","Backlinks")}</h6><ul><li class="l">Rossi Srl</li><li class="l">${L("Riunione del 12 marzo","Meeting of 12 March")}</li><li class="l">Mario Bianchi</li></ul>
+<h6>${L("Grafo locale","Local graph")}</h6>${miniGraph}`;
+
+function shell(o = {}) {
+  const r = (k, i) => `<i class="r-${k}${o.act === k ? " act" : ""}">${svg(i)}</i>`;
+  const tabs = (o.tabs || ["Home"]).map((t, i) => `<span class="tab${i === 0 ? " act" : ""}">${t}</span>`).join("");
+  return `<div class="win"><div class="shell">
+  <nav class="rib reg">${r("search","search")}${r("open","file")}${r("graph","graph")}${r("inbox","inbox")}${r("new","plus")}${r("up","upload")}<span style="flex:1"></span>${r("star","star")}${r("user","user")}${o.ribTip || ""}</nav>
+  <aside class="side reg">${sideHTML()}${o.sideTip || ""}</aside>
+  <main class="main reg"><div class="tabs">${tabs}</div><div class="panes"><div class="pane">${o.center || ""}</div><div class="pane pane2">${o.center2 || ""}</div></div>${o.mainTip || ""}</main>
+  <aside class="right reg">${o.right ?? rightHTML()}${o.rightTip || ""}</aside>
+  </div>${o.over || ""}</div>`;
+}
+const page = (kind, cls, title, body) => `<div class="pg"><div class="kind ${cls}">${kind}</div><h1>${title}</h1>${body}</div>`;
+
+// ---------- scenes ----------
+// cues: [time, selector, class, endTime?]   types: [time, selector, text, charsPerSecond]
+// cursor: [time, selector | [x, y], click?]  subs: [time, text]
+function buildScenes() {
+const ATLAS = L("Progetto Atlas", "Atlas project");
+const DEC = L("Decisione: fornitore cloud Atlas", "Decision: Atlas cloud provider");
+const MEET = L("Riunione kickoff Atlas", "Atlas kickoff meeting");
+const CQ = L("Coda del curatore", "Curator queue");
+return [
+{
+  title: L("Benvenuto","Welcome"), dur: 20,
+  html: `<div class="brand fx"><h1>Hive<span>Vault</span></h1><p>${L("La memoria dell'azienda","Your company's memory")}</p></div>
+  <div class="docs"><div class="doc fx d1"><b>PDF</b>${L("Contratto_Rossi_2026.pdf","Rossi_contract_2026.pdf")}</div><div class="doc fx d2"><b>EML</b>${L("Re: offerta progetto Atlas","Re: Atlas project offer")}</div>
+  <div class="doc fx d3"><b>XLSX</b>Budget_Atlas_2027.xlsx</div><div class="doc fx d4"><b>PPTX</b>Kickoff_Atlas.pptx</div></div>
+  <div class="flow fx"><svg viewBox="0 0 200 30"><path d="M5 15h185M175 5l12 10-12 10"/></svg>${L("compilati in pagine collegate","compiled into linked pages")}</div>
+  <svg class="net" viewBox="0 0 480 360">
+    <g><path class="ln" d="M240 60L95 175"/><path class="ln" d="M240 60L385 175"/><path class="ln" d="M240 60L240 295"/><path class="ln" d="M385 175L240 295"/><path class="ln" d="M95 175L240 295"/></g>
+    ${[[ATLAS,240,60,"#60a5fa"],["Rossi Srl",95,175,"#60a5fa"],["Mario Bianchi",385,175,"#b4a3e8"],[L("Decisione: fornitore cloud","Decision: cloud provider"),240,295,"#e6764d"]]
+      .map(([l,x,y,c]) => `<g class="nd"><rect x="${x-95}" y="${y-21}" width="190" height="42" rx="9" fill="#22232a" stroke="${c}" stroke-width="1.6"/><text x="${x}" y="${y+5}" text-anchor="middle" fill="#f3eee8" font-size="15" font-family="Segoe UI, sans-serif">${l}</text></g>`).join("")}
+  </svg>
+  <div class="tagline fx">${L("CERCARE · LEGGERE · SCRIVERE · CARICARE","SEARCH · READ · WRITE · UPLOAD")}</div>`,
+  cues: [[0.3,".brand","in"],[5,".d1","in"],[5.6,".d2","in"],[6.2,".d3","in"],[6.8,".d4","in"],[9.5,".flow","in"],[10.5,".nd","in"],[11.3,".ln","in"],[15,".tagline","in"]],
+  subs: [[0,L("Benvenuto in HiveVault, la memoria della tua azienda.","Welcome to HiveVault, your company's memory.")],
+         [5,L("HiveVault raccoglie i documenti: contratti, email, fogli di calcolo e presentazioni.","HiveVault collects documents: contracts, emails, spreadsheets and presentations.")],
+         [10,L("Li trasforma in pagine collegate: clienti, persone, progetti e decisioni.","It turns them into linked pages: customers, people, projects and decisions.")],
+         [15,L("In cinque minuti vediamo come usarlo ogni giorno.","In five minutes, let's see how to use it every day.")]]
+},
+{
+  title: L("Primo accesso","First sign-in"), dur: 25,
+  html: `<ol class="steps"><li class="s1">${L("Link di attivazione","Activation link")}</li><li class="s2">${L("Codice QR","QR code")}</li><li class="s3">${L("Codice di 6 cifre","6-digit code")}</li><li class="s4">${L("Codici di recupero","Recovery codes")}</li><li class="s5">${L("Avviso sull'agente cloud","Cloud agent notice")}</li></ol>
+  <div class="card fx c1"><h3>${L("Attiva il tuo account","Activate your account")}</h3><p>${L("Apri il link di attivazione che hai ricevuto.","Open the activation link you received.")}</p>
+    <div class="mail"><div class="sm">${L("Da: HiveVault · Oggetto: il tuo account è pronto","From: HiveVault · Subject: your account is ready")}</div><p>${L("Ciao Anna, per attivare l'account apri questo link.","Hi Anna, open this link to activate your account.")}</p><span class="btn b1">${L("Attiva l'account","Activate account")}</span></div></div>
+  <div class="card fx c2"><h3>${L("Inquadra il codice QR","Scan the QR code")}</h3><p>${L("Usa un'app di autenticazione: Google Authenticator, Microsoft Authenticator o Aegis.","Use an authenticator app: Google Authenticator, Microsoft Authenticator or Aegis.")}</p>
+    <div class="qrbox"><svg class="qr" viewBox="0 0 25 25"></svg><div class="phone"><div class="sm">Authenticator</div><div class="sm">HiveVault · anna.verdi</div><div class="otp">482 913</div><div class="bar"><i></i></div></div></div></div>
+  <div class="card fx c3"><h3>${L("Inserisci il codice","Enter the code")}</h3><p>${L("Scrivi le 6 cifre che mostra l'app.","Type the 6 digits shown by the app.")}</p>
+    <div class="digits">${"482913".split("").map((d,i)=>`<span class="dg g${i}">${d}</span>`).join("")}</div>
+    <span class="btn b3">${L("Verifica","Verify")}</span><span class="okline fx ok3">✓ ${L("Codice corretto","Code accepted")}</span></div>
+  <div class="card fx c4"><h3>${L("Salva i codici di recupero","Save your recovery codes")}</h3><p>${L("Ogni codice vale una volta. Ti servono se perdi il telefono.","Each code works once. You need them if you lose your phone.")}</p>
+    <div class="codes">${["k3f9-2mqa","7hd2-xp4c","q8wn-5t1e","m2zr-9ylk","b6vu-3jto","t4ce-8hnw","y1pk-6das","g9rx-2qum"].map(c=>`<span>${c}</span>`).join("")}</div>
+    <span class="btn ghost">${L("Scarica i codici","Download codes")}</span><span class="chk ch4"><i>✓</i>${L("Ho salvato i codici in un posto sicuro","I saved the codes in a safe place")}</span></div>
+  <div class="card fx c5"><h3>${L("L'agente cloud e i tuoi dati","The cloud agent and your data")}</h3>
+    <ul class="notice"><li>${L("I documenti originali non lasciano mai il server.","Original documents never leave the server.")}</li><li>${L("L'agente cloud legge solo il testo delle pagine pubbliche e interne.","The cloud agent reads only the text of public and internal pages.")}</li><li>${L("Le pagine riservate, segrete e personali restano sul server.","Confidential, secret and personal pages stay on the server.")}</li></ul>
+    <p style="margin-top:22px"><span class="btn b5">${L("Ho letto e confermo","I have read it and confirm")}</span></p></div>
+  <div class="card fx c6"><h3>${L("Entra senza codice","Sign in without a code")}</h3><p>${L("Apri <b>Il mio account</b> e aggiungi una passkey: impronta, volto o chiave di sicurezza.","Open <b>My account</b> and add a passkey: fingerprint, face or security key.")}</p>
+    <div class="mail" style="display:flex;gap:18px;align-items:center"><span class="big">${svg("key","")}</span><div><b>Passkey</b><div class="sm" style="margin:4px 0 0">${L("Nessuna passkey registrata","No passkey registered")}</div></div><span class="btn" style="margin-left:auto">${L("Aggiungi passkey","Add passkey")}</span></div></div>`,
+  cues: [[0,".s1","act",4],[4,".s1","done"],[4,".s2","act",9],[9,".s2","done"],[9,".s3","act",13],[13,".s3","done"],[13,".s4","act",19],[19,".s4","done"],[19,".s5","act",21.5],[21.5,".s5","done"],
+         [0.2,".c1","in",4],[2.6,".b1","press",3],[4,".c2","in",9],[9,".c3","in",13],[10,".g0","in"],[10.3,".g1","in"],[10.6,".g2","in"],[10.9,".g3","in"],[11.2,".g4","in"],[11.5,".g5","in"],[12.2,".b3","press",12.6],[12.4,".ok3","in"],
+         [13,".c4","in",19],[17.6,".ch4","in"],[19,".c5","in",22],[21,".b5","press",21.4],[22,".c6","in"]],
+  cursor: [[0,[1000,650]],[1.6,".b1"],[2.6,".b1",1],[3.6,[1100,640]],[11.2,[1100,640]],[12,".b3"],[12.3,".b3",1],[13.5,[1150,640]],[16.6,[1150,640]],[17.3,".ch4 i"],[17.6,".ch4 i",1],[18.6,[1150,640]],[19.8,[1150,640]],[20.6,".b5"],[21,".b5",1],[22,[1180,660]]],
+  subs: [[0,L("Il primo accesso parte dal link di attivazione che hai ricevuto.","Your first sign-in starts from the activation link you received.")],
+         [4,L("Inquadra il codice QR con un'app di autenticazione, per esempio Google o Microsoft Authenticator.","Scan the QR code with an authenticator app, for example Google or Microsoft Authenticator.")],
+         [9,L("Inserisci il codice di sei cifre che mostra l'app.","Enter the six-digit code shown by the app.")],
+         [13,L("Salva i codici di recupero in un posto sicuro: ognuno vale una volta e serve se perdi il telefono.","Save the recovery codes in a safe place. Each one works once, and you need them if you lose your phone.")],
+         [19,L("Leggi l'avviso sull'agente cloud e conferma.","Read the notice about the cloud agent and confirm.")],
+         [22,L("Per entrare senza codice, aggiungi una passkey in «Il mio account».","To sign in without a code, add a passkey in «My account».")]]
+},
+{
+  title: L("I livelli e l'agente cloud","Levels and the cloud agent"), dur: 30,
+  html: `<div class="srv fx"><span class="big">${svg("lock","")}</span><h3>${L("Server dell'azienda","Company server")}</h3><div class="mini"><b>PDF</b><b>DOCX</b><b>EML</b><b>XLSX</b></div><p>${L("I documenti originali non lasciano mai il server.","Original documents never leave the server.")}</p></div>
+  <div class="levels">${LV.map((l,i)=>
+    `<div class="row fx r${i+1}"><span class="dot" style="background:${l.c}"></span><b>${lvName(l)}</b><span class="n">${i}</span><span class="reach ${i<2?"ok":"no"}">${i<2?L("☁ l'agente legge","☁ agent reads"):L("✕ l'agente non legge","✕ agent never reads")}</span></div>`).join("")}</div>
+  <div class="cloud fx"><span class="big">${svg("cloud","")}</span><h3>${L("Agente cloud","Cloud agent")}</h3><p>${L("Un servizio esterno. Legge solo il testo delle pagine compilate, mai i documenti originali.","An external service. It reads only the text of compiled pages, never the original documents.")}</p></div>
+  <div class="def fx">${L("Livello predefinito nella tua cella: <b>personale</b>. Solo tu lo leggi, nemmeno gli amministratori.","Default level in your cell: <b>personal</b>. Only you read it, not even administrators.")}</div>
+  <div class="badge2 fx">${L("Le pagine leggibili dall'agente mostrano:","Pages the agent can read show:")}<br><span class="badge">☁ ${L("Leggibile dall'agente cloud","Readable by the cloud agent")}</span><p>${L("Dati sensibili? Alza il livello prima di caricare.","Sensitive data? Raise the level before you upload.")}</p></div>`,
+  cues: [[0.5,".r1","in"],[1,".r2","in"],[1.5,".r3","in"],[2,".r4","in"],[2.5,".r5","in"],[5,".srv","in"],[10,".cloud","in"],[11,".r1 .reach,.r2 .reach","in"],[11,".r1,.r2","glow",16],
+         [16,".r3 .reach,.r4 .reach,.r5 .reach","in"],[16,".r3,.r4","glow",21],[21,".r5","glow",26],[21,".def","in"],[26,".badge2","in"]],
+  subs: [[0,L("Ogni pagina e ogni documento hanno un livello di classificazione.","Every page and every document has a classification level.")],
+         [5,L("I documenti originali non lasciano mai il server dell'azienda.","Original documents never leave the company server.")],
+         [10,L("L'agente cloud, un servizio esterno, legge solo il testo delle pagine pubbliche e interne.","The cloud agent, an external service, reads only the text of public and internal pages.")],
+         [16,L("Non legge mai le pagine riservate, segrete o personali.","It never reads confidential, secret or personal pages.")],
+         [21,L("Nella tua cella il livello predefinito è personale: solo tu leggi quei contenuti, nemmeno gli amministratori.","In your cell the default level is personal: only you read that content, not even administrators.")],
+         [26,L("Per condividere, scegli un livello più basso. Per i dati sensibili, alza il livello prima di caricare.","To share, choose a lower level. For sensitive data, raise the level before you upload.")]]
+},
+{
+  title: L("Lo schermo","The screen"), dur: 25,
+  html: shell({
+    tabs: [ATLAS,"Rossi Srl","Mario Bianchi"],
+    center: page(L("entità","entity"),"k-ent",ATLAS,`<div class="meta"><span class="badge cl">☁ ${L("Leggibile dall'agente cloud","Readable by the cloud agent")}</span></div><h2>${L("Stato attuale","Current state")}</h2><p>${L(`Migrazione dei servizi di <span class="lnk">Rossi Srl</span> sul nuovo fornitore cloud. Responsabile: <span class="lnk">Mario Bianchi</span><span class="cit">[1]</span>.`,`Migration of <span class="lnk">Rossi Srl</span> services to the new cloud provider. Owner: <span class="lnk">Mario Bianchi</span><span class="cit">[1]</span>.`)}</p><p>${L("Avvio previsto il 2 aprile","Planned start: 2 April")}<span class="cit">[2]</span>.</p>`),
+    center2: page(L("entità","entity"),"k-ent","Rossi Srl",`<h2>${L("Stato attuale","Current state")}</h2><p>${L("Cliente dal 2019. Contratto quadro rinnovato a gennaio","Customer since 2019. Framework contract renewed in January")}<span class="cit">[1]</span>. ${L("Progetti attivi:","Active projects:")} <span class="lnk">${ATLAS}</span>.</p>`),
+    ribTip: `<span class="tip" style="left:60px;top:14px">${L("Barra delle azioni","Action bar")}</span>`,
+    sideTip: `<span class="tip" style="left:16px;bottom:16px">${L("Barra laterale","Sidebar")}</span>`,
+    mainTip: `<span class="tip" style="left:20px;bottom:16px">${L("Pagine in schede","Pages in tabs")}</span>`,
+    rightTip: `<span class="tip" style="right:14px;bottom:16px">${L("Pannello destro","Right panel")}</span>`
+  }),
+  cues: [[2,".rib","hi",7],[7,".side","hi",12],[12,".main","hi",20],[16,".panes","split"],[20,".right","hi"]],
+  subs: [[0,L("Ecco lo schermo di lavoro.","This is your workspace.")],
+         [2,L("A sinistra c'è la barra delle azioni: cerca, apri una pagina, grafo, inbox, nuova pagina e caricamento.","On the left is the action bar: search, open a page, graph, inbox, new page and upload.")],
+         [7,L("La barra laterale mostra il vault attivo, le cartelle, le pagine recenti e la coda del curatore.","The sidebar shows the active vault, folders, recent pages and the curator queue.")],
+         [12,L("Al centro le pagine si aprono in schede.","In the center, pages open in tabs.")],
+         [16,L("Con Ctrl e barra rovesciata dividi lo schermo in due riquadri.","Press Ctrl and backslash to split the screen into two panes.")],
+         [20,L("Il pannello destro mostra l'indice della pagina, i collegamenti in entrata e il grafo locale.","The right panel shows the page outline, incoming links and the local graph.")]]
+},
+{
+  title: L("Cercare","Search"), dur: 28,
+  html: shell({
+    tabs: [L("Cerca","Search")],
+    center: `<div class="sv"><div class="sbox">${svg("search")}<span class="q"></span></div>
+      <div class="filters fx"><span class="chip">${L("Vault: tutti ▾","Vault: all ▾")}</span><span class="chip chip2">${L("Tipo: decisione ▾","Type: decision ▾")}</span><span class="chip">${L("Livello ▾","Level ▾")}</span></div>
+      <div class="ri fx i1"><span class="kind k-dec">${L("decisione","decision")}</span><b>${DEC}</b><p>${L("… il <mark>fornitore</mark> scelto per il <mark>progetto Atlas</mark> è Nimbo Cloud, approvato da Mario Bianchi il 14 marzo …","… the <mark>provider</mark> chosen for the <mark>Atlas project</mark> is Nimbo Cloud, approved by Mario Bianchi on 14 March …")}</p></div>
+      <div class="ri fx i2"><span class="kind k-ent">${L("entità","entity")}</span><b>${ATLAS}</b><p>${L("… migrazione sul nuovo <mark>fornitore cloud</mark>; responsabile Mario Bianchi …","… migration to the new <mark>cloud provider</mark>; owner Mario Bianchi …")}</p></div>
+      <div class="ri fx i3"><span class="kind k-src">${L("documento","document")}</span><b>${L("Verbale_comitato_marzo.pdf","Board_minutes_March.pdf")}</b><p>${L("… il comitato <mark>ha deciso</mark> all'unanimità …","… the board <mark>decided</mark> unanimously …")}</p></div></div>`,
+    over: `<div class="pop fx pv" style="left:640px;top:120px;width:300px"><h4>${DEC}</h4><p class="sm">${L("decisione · interno · 3 fonti","decision · internal · 3 sources")}</p><p>${L("Il Progetto Atlas usa Nimbo Cloud come fornitore. Approvato da Mario Bianchi il 14 marzo.","The Atlas project uses Nimbo Cloud as provider. Approved by Mario Bianchi on 14 March.")}</p></div>`
+  }),
+  cues: [[1.5,".r-search","act"],[3.4,".sbox","foc"],[10,".i1","in"],[10.4,".i2","in"],[10.8,".i3","in"],[16,".filters","in"],[17.2,".chip2","on"],[22.5,".pv","in"]],
+  types: [[4.5,".q",L("chi ha deciso il fornitore cloud del progetto Atlas?","who chose the cloud provider for the Atlas project?"),14]],
+  cursor: [[0,[700,580]],[1,".r-search"],[1.5,".r-search",1],[2.6,".sbox"],[3.4,".sbox",1],[15.5,".sbox"],[16.7,".chip2"],[17.2,".chip2",1],[21,".chip2"],[22.2,".i1 b"]],
+  subs: [[0,L("Per cercare, premi Ctrl Maiuscolo F oppure l'icona della lente.","To search, press Ctrl Shift F or the magnifier icon.")],
+         [4,L("Scrivi una domanda o alcune parole chiave.","Type a question or a few keywords.")],
+         [10,L("La ricerca trova sia le parole esatte sia il significato.","Search matches both exact words and meaning.")],
+         [16,L("Restringi i risultati con i filtri: vault, tipo di pagina, genere e livello.","Narrow the results with filters: vault, page type, kind and level.")],
+         [22,L("Passa il mouse su un risultato per vedere un'anteprima.","Hover over a result to see a preview.")]]
+},
+{
+  title: L("Leggere una pagina","Reading a page"), dur: 32,
+  html: shell({
+    tabs: [DEC,L("Cerca","Search")],
+    center: page(L("decisione","decision"),"k-dec",DEC,
+      `<div class="meta"><span class="badge rel">● ${L("Affidabilità: bassa","Reliability: low")}</span><span class="badge cl">☁ ${L("Leggibile dall'agente cloud","Readable by the cloud agent")}</span><span class="badge vok fx">✓ ${L("Confermata oggi","Confirmed today")}</span></div>
+      <h2>${L("Stato attuale","Current state")}</h2>
+      <p>${L(`Il <span class="lnk l1">Progetto Atlas</span> usa come fornitore cloud Nimbo Cloud<span class="cit c1">[1]</span>. La scelta è stata approvata da <span class="lnk">Mario Bianchi</span> il 14 marzo<span class="cit">[2]</span>.`,
+             `The <span class="lnk l1">Atlas project</span> uses Nimbo Cloud as its cloud provider<span class="cit c1">[1]</span>. <span class="lnk">Mario Bianchi</span> approved the choice on 14 March<span class="cit">[2]</span>.`)}</p>
+      <div class="conf">⚠ ${L("<b>Conflitto</b> · Durata del contratto: <b>36 mesi</b> secondo [1], <b>24 mesi</b> secondo [3]. Decide un curatore.","<b>Conflict</b> · Contract length: <b>36 months</b> per [1], <b>24 months</b> per [3]. A curator decides.")}</div>
+      <div class="acts"><span class="btn ghost hist">${L("Cronologia","History")}</span><span class="btn okb">${L("È corretta","It is correct")}</span></div>`),
+    over: `<div class="pop fx pv1" style="left:330px;top:255px;width:290px"><h4>${ATLAS}</h4><p class="sm">${L("entità · interno","entity · internal")}</p><p>${L("Migrazione dei servizi di Rossi Srl sul nuovo fornitore cloud.","Migration of Rossi Srl services to the new cloud provider.")}</p></div>
+      <div class="pop fx srcp" style="left:690px;top:90px;width:400px"><h4>[1] ${L("Verbale_comitato_marzo.pdf","Board_minutes_March.pdf")}</h4><p class="sm">${L("pagina 3 · passaggio citato","page 3 · cited passage")}</p><p>${L("«Il comitato approva <mark>Nimbo Cloud come fornitore del progetto Atlas</mark>, con contratto di 36 mesi.»","“The board approves <mark>Nimbo Cloud as provider for the Atlas project</mark>, with a 36-month contract.”")}</p></div>
+      <div class="pop fx relt" style="left:300px;top:175px;width:330px"><h4>${L("Perché «bassa»","Why “low”")}</h4><p>${L("✓ 3 fonti citate<br>⚠ 1 conflitto aperto<br>○ Ultima conferma: nessuna<br>○ Da rivedere entro il 30 giugno 2027","✓ 3 sources cited<br>⚠ 1 open conflict<br>○ Last confirmation: none<br>○ Review due by 30 June 2027")}</p></div>
+      <div class="pop fx histp" style="left:300px;top:200px;width:360px"><h4>${L("Cronologia","History")}</h4><div class="hv"><span>${L("v4 · oggi · ciclo notturno","v4 · today · nightly cycle")}</span><span class="sm">${L("attuale","current")}</span></div><div class="hv"><span>v3 · ${L("2 dic","2 Dec")} · Anna Verdi</span><span class="lnk">${L("Differenze","Diff")}</span></div><div class="hv"><span>v2 · ${L("20 nov · compilatore","20 Nov · compiler")}</span><span class="lnk">${L("Differenze","Diff")}</span></div><p style="margin:10px 0 0"><span class="btn ghost">${L("Ripristina questa versione","Restore this version")}</span></p></div>`
+  }),
+  cues: [[3.3,".pv1","in",8],[9.3,".srcp","in",14],[14,".conf","glow",19],[19.5,".relt","in",24],[24.4,".histp","in",28.3],[29.3,".vok","in"],[29.2,".okb","press",29.6]],
+  cursor: [[0,[800,580]],[2.4,".l1"],[8,".l1"],[8.8,".c1"],[9.2,".c1",1],[13.5,".c1"],[14.5,".conf"],[18.5,".conf"],[19.3,".rel"],[23.3,".rel"],[24,".hist"],[24.3,".hist",1],[28,".hist"],[28.8,".okb"],[29.2,".okb",1]],
+  subs: [[0,L("Apriamo una pagina.","Let's open a page.")],
+         [3,L("Le parole sottolineate sono collegamenti ad altre pagine: passaci sopra per un'anteprima.","Underlined words are links to other pages. Hover over them for a preview.")],
+         [8,L("I numeri tra parentesi sono citazioni: aprono il punto esatto del documento da cui viene l'informazione.","Numbers in brackets are citations. They open the exact passage of the source document.")],
+         [14,L("Un riquadro di conflitto segnala due fonti che dicono cose diverse. Decide un curatore.","A conflict box marks two sources that disagree. A curator decides.")],
+         [19,L("Sotto il titolo c'è l'affidabilità: alta, media o bassa. Passaci sopra per vedere i motivi.","Below the title is the reliability: high, medium or low. Hover over it to see why.")],
+         [24,L("Cronologia mostra versioni e differenze. Puoi ripristinare una versione precedente: la storia resta intatta.","History shows versions and differences. You can restore an earlier version, and the history stays intact.")],
+         [28.5,L("Se la pagina dice il vero, premi «È corretta»: risulta controllata da oggi.","If the page is true, press «It is correct». It counts as checked from today.")]]
+},
+{
+  title: L("Scrivere","Writing"), dur: 25,
+  html: shell({
+    tabs: [MEET,ATLAS],
+    center: `<div class="warnb fx wb">⚠ ${L("Un'altra persona ha salvato questa pagina. Copia il tuo testo e ricarica la pagina.","Another person saved this page. Copy your text and reload the page.")}</div>
+      <div class="ed fx edw"><div class="h"># ${MEET}</div><div>tags: <span class="tg1"></span><span class="tg2 hide">${L("etto-atlas","ect-atlas")}</span></div><div><span class="tx1"></span><span class="wl1"></span><span class="wl2 hide">io Bianchi]]</span><span class="tx2"></span></div></div>`,
+    over: `<div class="pop fx dlg" style="left:380px;top:110px;width:430px;padding:22px"><h4 style="font-size:19px">${L("Nuova pagina","New page")}</h4><div class="lbl" style="margin-top:12px">${L("Titolo","Title")}</div><div class="field foc"><span class="tt"></span></div>
+        <div class="lbl">${L("Tipo","Type")}</div><div class="field">${L("nota","note")} ▾</div><span class="btn bc">${L("Crea","Create")}</span></div>
+      <div class="pop fx sg1 sug" style="left:390px;top:150px;width:270px"><p class="sm" style="margin:0 0 4px">${L("Tag del vault, i più usati per primi","Vault tags, most used first")}</p><ul><li class="sel">${L("progetto-atlas","project-atlas")} <span>12</span></li><li>${L("progetti","projects")} <span>4</span></li><li>${L("programmazione","programming")} <span>1</span></li></ul></div>
+      <div class="pop fx sg2 sug" style="left:410px;top:180px;width:300px"><ul><li class="sel">Mario Bianchi <span>${L("persona","person")}</span></li><li>${L("Mercato italiano","Italian market")} <span>${L("concetto","concept")}</span></li></ul></div>
+      <div class="pop fx ks keys" style="left:500px;top:300px"><kbd>Ctrl</kbd>+<kbd>S</kbd></div>
+      <div class="toast fx ts">✓ ${L("Pagina salvata","Page saved")}</div>
+      <div class="pop fx hv2" style="left:420px;top:250px;width:380px"><span class="badge" style="color:var(--purple);border-color:var(--purple)">Hive · ${L("3 celle","3 cells")}</span><h4 style="margin-top:10px">Rossi Srl</h4><p>${L("Pagina scritta dal ciclo notturno. Per cambiarla, modifica la pagina della tua cella o chiedi a un curatore.","Page written by the nightly cycle. To change it, edit your cell's page or ask a curator.")}</p></div>`
+  }),
+  cues: [[0.4,".r-new","act",5],[0.8,".dlg","in",4.6],[3.9,".bc","press",4.3],[4.8,".edw","in"],[6.3,".sg1","in",7.6],[7.6,".tg2","in"],[12.9,".sg2","in",14.4],[14.4,".wl2","in"],
+         [17.2,".ks","in",18.8],[17.8,".ts","in",20.5],[19,".wb","in",21],[21.2,".hv2","in"]],
+  types: [[1.4,".tt",MEET,12],[5.6,".tg1",L("prog","proj"),6],[10.8,".tx1",L("Presenti: ","Present: "),12],[11.8,".wl1","[[Mar",6],[14.6,".tx2",L(", Anna Verdi. Si parte il 2 aprile.",", Anna Verdi. We start on 2 April."),18]],
+  cursor: [[0,[900,560]],[3.2,".bc"],[3.9,".bc",1],[5,[950,560]],[6.6,[950,560]],[7.2,".sg1 li.sel"],[7.5,".sg1 li.sel",1],[8.4,[950,560]],[13.3,[950,560]],[14,".sg2 li.sel"],[14.3,".sg2 li.sel",1],[15.2,[950,560]]],
+  subs: [[0,L("Per scrivere, premi Alt N: inserisci il titolo e scegli il tipo della pagina.","To write, press Alt N. Enter the title and choose the page type.")],
+         [5,L("Scrivi in Markdown. Sulla riga dei tag l'editor propone i tag del vault: riusa quelli esistenti.","Write in Markdown. On the tags line the editor suggests the vault's tags: reuse existing ones.")],
+         [11,L("Digita due parentesi quadre per collegare un'altra pagina: l'editor propone i titoli.","Type two square brackets to link another page. The editor suggests titles.")],
+         [17,L("Salva con Ctrl S. Se intanto un collega salva la stessa pagina, l'editor ti avvisa.","Save with Ctrl S. If a colleague saves the same page meanwhile, the editor warns you.")],
+         [21,L("Le pagine Hive le scrive il ciclo notturno: per cambiarle, modifica la pagina della tua cella.","Hive pages are written by the nightly cycle. To change them, edit your cell's page.")]]
+},
+{
+  title: L("Caricare documenti","Uploading documents"), dur: 30,
+  html: shell({
+    tabs: ["Inbox"],
+    center: `<div class="fx inb"><div class="ib hd"><span>${L("Documento","Document")}</span><span>${L("Livello","Level")}</span><span>${L("Stato","Status")}</span></div>
+      ${[["Offer_Nimbo.pdf","p1"],[L("Verbale_kickoff.docx","Kickoff_minutes.docx"),"p2"],["Budget_Atlas_2027.xlsx","p3"]].map(([n,id])=>
+        `<div class="ib"><span>${n}</span><span class="lvb">${lvName(LV[1])}</span><span class="pipe ${id}"><span class="p a">${L("in coda","queued")}</span><span class="p b">${L("analizzato","parsed")}</span><span class="p c">${L("ricercabile","searchable")}</span><span class="p d">${L("compilato","compiled")}</span></span></div>`).join("")}
+      <div class="fmt fx fm">${["PDF","Word","Excel","PowerPoint","CSV","EML","MSG","MBOX","PST","HTML","ZIP",L("Testo","Text"),L("Codice","Code"),L("Immagini","Images")].map(f=>`<span>${f}</span>`).join("")}</div></div>`,
+    over: `<div class="fly"><span>Offer_Nimbo.pdf</span><span>${L("Verbale_kickoff.docx","Kickoff_minutes.docx")}</span><span>Budget_Atlas_2027.xlsx</span></div>
+      <div class="drop fx dz">${L("Rilascia i file per caricarli","Drop the files to upload them")}</div>
+      <div class="pop fx up" style="padding:22px"><h4 style="font-size:19px">${L("Carica documenti","Upload documents")}</h4>
+        <ul class="fl"><li>Offer_Nimbo.pdf<span>1.2 MB</span></li><li>${L("Verbale_kickoff.docx","Kickoff_minutes.docx")}<span>84 kB</span></li><li>Budget_Atlas_2027.xlsx<span>310 kB</span></li></ul>
+        <div class="lbl" style="margin-top:14px">Vault</div><div class="sel2">${L("Cella","Cell")} · Anna Verdi<span>▾</span></div>
+        <div class="lbl">${L("Classificazione","Classification")}</div><div class="sel2 selc"><span><span class="v1">${lvName(LV[4])}</span><span class="v2 hide">${lvName(LV[1])}</span></span><span>▾</span>
+          <ul class="dd fx">${LV.map((l,i)=>`<li class="${i===1?"opt-int":""}"><i style="background:${l.c}"></i>${lvName(l)}</li>`).join("")}</ul></div>
+        <span class="btn upb">${L("Carica 3 file","Upload 3 files")}</span></div>`
+  }),
+  cues: [[0.2,".fly","in"],[4.6,".fly","gone"],[1.6,".dz","in",5],[3,".r-up","act",15],[5.4,".up","in",14.2],[8,".selc","foc",10],[8.3,".dd","in",10],[9.6,".opt-int","sel",10],[10,".v1","hide"],[10,".v2","in"],[13.3,".upb","press",13.7],
+         [14.4,".inb","in"],[15.2,".p1 .a,.p2 .a,.p3 .a","done"],[16.8,".p1 .b","done"],[17.8,".p2 .b","done"],[18.6,".p1 .c","done"],[19.2,".p3 .b","done"],[20.2,".p2 .c","done"],[21.4,".p1 .d","done"],[22,".p3 .c","done"],[23.4,".p2 .d","done"],[25.6,".p3 .d","done"],[23,".fm","in"]],
+  cursor: [[0,[20,300]],[0.2,[20,300]],[2.4,[620,300]],[4.6,[620,300]],[5.6,[900,560]],[7.4,[900,560]],[8,".selc"],[8.2,".selc",1],[9.2,".opt-int"],[9.7,".opt-int",1],[11.8,".opt-int"],[12.8,".upb"],[13.3,".upb",1],[14.6,[1000,560]]],
+  subs: [[0,L("Per caricare documenti, trascina i file nella finestra oppure usa «Carica documenti».","To upload documents, drag files into the window or use «Upload documents».")],
+         [6,L("Scegli il vault e la classificazione.","Choose the vault and the classification.")],
+         [12,L("Poi premi «Carica 3 file».","Then press «Upload 3 files».")],
+         [15,L("Lo stato di ogni documento si aggiorna dal vivo: in coda, analizzato, ricercabile, compilato.","Each document's status updates live: queued, parsed, searchable, compiled.")],
+         [23,L("Formati: PDF, Word, Excel, PowerPoint, CSV, email, HTML, ZIP, testo, codice e immagini.","Formats: PDF, Word, Excel, PowerPoint, CSV, email, HTML, ZIP, text, code and images.")]]
+},
+{
+  title: L("Email, eliminazione e OCR","Email, deletion and OCR"), dur: 20,
+  html: `<div class="trio">
+    <div class="tc fx t1"><span class="big">${svg("mail","")}</span><h3>Email</h3><p>${L(`Le email e i loro allegati diventano almeno <b style="color:var(--warn)">riservati</b>.`,`Emails and their attachments become at least <b style="color:var(--warn)">confidential</b>.`)}</p><p>${L("Non caricare le email di altre persone senza autorizzazione.","Do not upload other people's email without authorization.")}</p><p class="sm" style="color:var(--muted)">${L("L'amministratore può disattivare l'acquisizione delle email: il file resta «non supportato».","The administrator can disable email ingestion: the file then stays “unsupported”.")}</p></div>
+    <div class="tc fx t2"><span class="big">${svg("trash","")}</span><h3>${L("Eliminare e ritirare","Delete and retract")}</h3><p>${L("Seleziona il documento nell'inbox e premi <b>Elimina</b>. Se altre pagine lo citano, puoi ritirarlo:","Select the document in the inbox and press <b>Delete</b>. If other pages cite it, you can retract it:")}</p>
+      <div class="sent s-del">${L("Durata del contratto: 36 mesi [1]","Contract length: 36 months [1]")}</div><div class="sent">${L("Fornitore","Provider")}: Nimbo Cloud [2] <span class="s-cit">[1]</span></div>
+      <p class="fx t2b" style="font-size:13.5px;color:var(--muted)">${L("Se il ritiro cambia più di un quinto del vault, serve una seconda conferma e prima si salva un punto di ripristino.","If a retraction changes more than one fifth of the vault, it needs a second confirmation and saves a restore point first.")}</p></div>
+    <div class="tc fx t3"><span class="big">${svg("scan","")}</span><h3>${L("Foto e scansioni","Photos and scans")}</h3><p>${L("Passano per l'OCR, se l'amministratore lo ha configurato.","They go through OCR, if the administrator configured it.")}</p>
+      <div class="ocr"><span>${L("scansione.pdf","scan.pdf")}</span><em>→ OCR →</em><span>${L("testo ricercabile","searchable text")}</span></div>
+      <p>${L("Senza OCR il documento mostra <b>«Serve OCR»</b>: lo trovi per nome, non per il testo.","Without OCR the document shows <b>“Needs OCR”</b>: you find it by name, not by its text.")}</p></div></div>`,
+  cues: [[0.3,".t1","in"],[6,".t2","in"],[13.3,".s-del","strike"],[14.2,".s-cit","strike"],[15,".t2b","in"],[17,".t3","in"]],
+  subs: [[0,L("Le email e i loro allegati diventano almeno riservati. Non caricare email di altri senza autorizzazione.","Emails and their attachments become at least confidential. Do not upload other people's email without permission.")],
+         [6,L("Per eliminare un documento, selezionalo nell'inbox e premi Elimina. Se altre pagine lo citano, puoi ritirarlo.","To delete a document, select it in the inbox and press Delete. If other pages cite it, you can retract it.")],
+         [12.5,L("Le frasi citate solo da quel documento escono dalle pagine; le altre perdono la sua citazione.","Sentences cited only by that document leave the pages. Others lose its citation.")],
+         [17,L("Foto e PDF scansionati passano per l'OCR, se l'amministratore lo ha configurato.","Photos and scanned PDFs go through OCR, if the administrator configured it.")]]
+},
+{
+  title: CQ, dur: 22,
+  html: shell({
+    tabs: [CQ],
+    center: `<div class="pg"><h1>${CQ}</h1></div><ul class="q">
+      <li class="fx k1"><i style="background:var(--warn)"></i>${L("Conflitti","Conflicts")}<span class="cnt">2</span></li>
+      <li class="fx k2"><i style="background:var(--idle)"></i>${L("Duplicati","Duplicates")}<span class="cnt">1</span></li>
+      <li class="fx k3"><i style="background:var(--idle)"></i>${L("Documenti quasi uguali","Near-duplicate documents")}<span class="cnt">1</span></li>
+      <li class="fx k4"><i style="background:var(--purple)"></i>${L("Proposte dell'agente cloud","Cloud agent proposals")}<span class="cnt">1</span></li>
+      <li class="fx k5"><i style="background:var(--busy)"></i>${L("Da rivedere","To review")}<span class="cnt">1</span></li>
+      <li class="fx k6"><i style="background:var(--alert)"></i>${L("Modifiche di massa","Mass changes")}<span class="cnt">0</span></li></ul>`,
+    over: `<div class="pop fx cd" style="left:690px;top:90px;width:430px;padding:20px"><h4>${L("Conflitto · Durata del contratto Atlas","Conflict · Atlas contract length")}</h4><p class="sm">${L("Progetto Atlas · due celle riportano valori diversi","Atlas project · two cells report different values")}</p>
+      <div class="opt o1"><i></i>${L("36 mesi · cella Acquisti · Verbale_comitato_marzo.pdf","36 months · Purchasing cell · Board_minutes_March.pdf")}</div><div class="opt o2"><i></i>${L("24 mesi · cella Vendite · Offer_Nimbo.pdf","24 months · Sales cell · Offer_Nimbo.pdf")}</div><div class="opt"><i></i>${L("Inserisci un altro valore…","Enter another value…")}</div>
+      <p style="margin:14px 0 0"><span class="btn ap">${L("Applica","Apply")}</span></p></div>
+      <div class="toast fx tz">✓ ${L("Conflitto risolto","Conflict resolved")}</div>`
+  }),
+  cues: [[0.5,".side .cq","hi"],[0.5,".side","hi",4.5],[5,".k1","in"],[5.6,".k2","in"],[6.2,".k3","in"],[10,".k4","in"],[10.6,".k5","in"],[11.2,".k6","in"],[15,".cd","in"],[17.6,".o1","sel"],[19.6,".ap","press",20],[19.8,".tz","in"]],
+  cursor: [[0,[700,580]],[14.4,[700,580]],[15.4,".k1"],[15.7,".k1",1],[16.7,".o1"],[17.5,".o1",1],[18.7,".o1"],[19.4,".ap"],[19.7,".ap",1]],
+  subs: [[0,L("Se sei curatore di uno spazio, la coda del curatore raccoglie le decisioni da prendere.","If you are a curator of a space, the curator queue collects the decisions to make.")],
+         [5,L("Conflitti tra celle, pagine duplicate e documenti quasi uguali.","Conflicts between cells, duplicate pages and near-duplicate documents.")],
+         [10,L("Proposte dell'agente cloud da approvare o rifiutare, pagine da rivedere e modifiche di massa.","Cloud agent proposals to approve or reject, pages to review, and mass changes.")],
+         [15,L("Per un conflitto, scegli il valore giusto o inseriscine uno nuovo.","For a conflict, pick the right value or enter a new one.")]]
+},
+{
+  title: L("Diario di lavoro e account","Work journal and account"), dur: 22,
+  html: `<div class="col fx a1" style="left:60px;width:560px;height:480px"><h3 style="font-size:22px">${L("Diario di lavoro con l'agente cloud","Work journal with the cloud agent")}</h3><p style="color:var(--muted);margin:6px 0 16px">${L("Prompt da usare nell'agente:","Prompts to use in the agent:")}</p>
+      <span class="pill fx pp1">buongiorno</span><span class="pill fx pp2">chiudi-sessione</span><span class="pill fx pp3">fine-giornata</span>
+      <div class="jn fx jn1"><div class="sm">_inbox/${L("diario","journal")}-2026-12-06.md</div><b>${L("Fatto","Done")}</b>${L("Rivisto il contratto con","Reviewed the contract with")} <span class="w">[[Rossi Srl]]</span>.<b>${L("Deciso","Decided")}</b>${L("Avvio del","Start of the")} <span class="w">[[${ATLAS}]]</span> ${L("il 2 aprile","on 2 April")}.<b>${L("Aperto","Open")}</b>${L("Confermare lo SLA con","Confirm the SLA with")} <span class="w">[[Mario Bianchi]]</span>.</div></div>
+    <div class="col fx a2" style="left:650px;width:570px;height:215px"><h3 style="font-size:19px;margin-bottom:8px">${svg("star")} ${L("Cosa ha letto l'agente cloud","What the cloud agent read")}</h3>
+      <ul class="rd"><li><span>09:12</span>${ATLAS}</li><li><span>09:12</span>Rossi Srl</li><li><span>11:40</span>${DEC}</li></ul></div>
+    <div class="col fx a3" style="left:650px;top:335px;width:570px;height:245px"><h3 style="font-size:19px;margin-bottom:8px">${svg("user")} ${L("Il mio account","My account")}</h3>
+      <ul class="ac"><li>${L("Sessione · Windows · Edge · ora","Session · Windows · Edge · now")}<span>${L("questa sessione","this session")}</span></li><li>${L("Sessione · Android · ieri","Session · Android · yesterday")}<span class="btn ghost" style="padding:3px 10px;font-size:12px">${L("Chiudi","Close")}</span></li><li>${L("Passkey · 1 registrata","Passkey · 1 registered")}<span>✓</span></li><li>${L("Riepilogo settimanale via email","Weekly email digest")}<span class="tog"></span></li></ul></div>`,
+  cues: [[0.3,".a1","in"],[1,".pp1","in"],[2,".pp2","in"],[3,".pp3","in"],[6.5,".jn1","in"],[12,".a2","in"],[16,".a3","in"],[19.4,".tog","on"]],
+  cursor: [[0,[1150,650]],[17.8,[1150,650]],[19,".tog"],[19.4,".tog",1],[20.6,[1150,650]]],
+  subs: [[0,L("Con l'agente cloud puoi tenere un diario di lavoro: usa i prompt buongiorno, chiudi-sessione e fine-giornata.","With the cloud agent you can keep a work journal. Use the prompts buongiorno, chiudi-sessione and fine-giornata.")],
+         [6,L("L'agente scrive note con Fatto, Deciso e Aperto nell'inbox della tua cella, sempre collegate a pagine reali.","The agent writes notes with Done, Decided and Open in your cell's inbox, always linked to real pages.")],
+         [12,L("«Cosa ha letto l'agente cloud», l'icona a stella, mostra ogni lettura delle pagine della tua cella.","«What the cloud agent read», the star icon, shows every read of your cell's pages.")],
+         [16,L("In «Il mio account» controlli sessioni e passkey: chiudi le sessioni che non riconosci. Lì attivi anche il riepilogo settimanale.","In «My account» you check sessions and passkeys: close any session you don't recognize. There you also turn on the weekly digest.")]]
+},
+{
+  title: L("Scorciatoie da tastiera","Keyboard shortcuts"), dur: 14,
+  html: `<div class="kgrid">${[
+      [["Ctrl","O"],L("Apri una pagina per titolo","Open a page by title")],[["Ctrl","⇧","F"],L("Cerca","Search")],[["Ctrl","K"],L("Palette dei comandi","Command palette")],[["Ctrl","E"],L("Modifica la pagina","Edit the page")],
+      [["Alt","N"],L("Nuova pagina","New page")],[["Alt","T"],L("Nuova scheda · Alt W la chiude","New tab · Alt W closes it")],[["Alt","←"],L("Indietro · Alt → avanti","Back · Alt → forward")],[["Ctrl","\\"],L("Dividi o unisci i riquadri","Split or merge panes")],
+      [["Ctrl","B"],L("Mostra o nascondi la barra laterale","Show or hide the sidebar")],[["Ctrl","S"],L("Salva la pagina","Save the page")]]
+    .map(([k,l],i)=>`<div class="kr fx kk${i}"><span class="k">${k.map(x=>`<kbd>${x}</kbd>`).join("")}</span>${l}</div>`).join("")}</div>`,
+  cues: Array.from({length:10},(_,i)=>[0.5+i*0.75,`.kk${i}`,"in"]),
+  subs: [[0,L("Infine, le scorciatoie da tastiera più utili.","Finally, the most useful keyboard shortcuts.")],
+         [5,L("Ctrl O apre una pagina, Ctrl K apre la palette dei comandi, Ctrl E modifica, Ctrl B mostra o nasconde la barra laterale.","Ctrl O opens a page, Ctrl K opens the command palette, Ctrl E edits, and Ctrl B shows or hides the sidebar.")]]
+},
+{
+  title: L("Buon lavoro","Enjoy"), dur: 7,
+  html: `<div class="brand fx e1"><h1>Hive<span>Vault</span></h1><p>${L("La memoria dell'azienda","Your company's memory")}</p></div>
+    <div class="recap">${[[L("Cercare","Search"),"Ctrl ⇧ F"],[L("Leggere","Read"),L("link e citazioni","links and citations")],[L("Scrivere","Write"),"Alt N · Ctrl S"],[L("Caricare","Upload"),L("trascina i file","drag the files")]].map(([a,b],i)=>`<div class="fx e${i+2}"><b>${a}</b><span>${b}</span></div>`).join("")}</div>
+    <div class="endnote fx e6">${L("Per i dettagli, leggi la «Guida per l'utente».","For details, read the “User Guide”.")}</div>`,
+  cues: [[0.2,".e1","in"],[0.8,".e2","in"],[1.1,".e3","in"],[1.4,".e4","in"],[1.7,".e5","in"],[2.5,".e6","in"]],
+  subs: [[0,L("Ora sai cercare, leggere, scrivere e caricare documenti. Buon lavoro con HiveVault.","Now you know how to search, read, write and upload documents. Enjoy working with HiveVault.")]]
+}];
+}
+
+// ---------- engine ----------
+const stage = document.getElementById("stage");
+const host = document.getElementById("scenes");
+const cursor = document.getElementById("cursor");
+const capBox = document.getElementById("cap");
+const cap = capBox.querySelector("span");
+const startEl = document.getElementById("start");
+const ppBtn = document.getElementById("pp"), tmEl = document.getElementById("tm"), fillEl = document.getElementById("fill");
+const seekEl = document.getElementById("seek"), chEl = document.getElementById("chname");
+const voBtn = document.getElementById("vo"), ccBtn = document.getElementById("cc"), lgBtn = document.getElementById("lg");
+const fsBtn = document.getElementById("fs");
+const fmt = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+
+let scenes = [], TOTAL = 0;
+let T = 0, playing = false, lastTs = 0, cur = null, lastSub = -1, scale = 1, holdSince = 0;
+
+function buildAll() {
+  scenes = buildScenes();
+  host.innerHTML = "";
+  let acc = 0, clip = 0;
+  scenes.forEach((s, i) => {
+    s.start = acc; acc += s.dur;
+    const el = document.createElement("section");
+    el.className = "scene";
+    el.innerHTML = `<div class="chap"><b>${String(i + 1).padStart(2, "0")}</b>${s.title}</div>` + s.html;
+    host.appendChild(el);
+    s.el = el;
+    s.cueList = (s.cues || []).map(([t, sel, cls, end]) => ({ t, cls, end, els: [...el.querySelectorAll(sel)] }));
+    s.typeList = (s.types || []).map(([t, sel, text, cps]) => ({ t, text, cps, el: el.querySelector(sel) }));
+    s.subs = s.subs || [];
+    s.clip = clip; clip += s.subs.length; // index of the first narration file of the scene
+  });
+  TOTAL = acc;
+  const marks = document.getElementById("marks");
+  marks.innerHTML = "";
+  scenes.slice(1).forEach(s => {
+    const m = document.createElement("div");
+    m.className = "mk"; m.style.left = (s.start / TOTAL * 100) + "%"; m.title = s.title;
+    marks.appendChild(m);
+  });
+  // deterministic QR-like pattern
+  document.querySelectorAll(".qr").forEach(q => {
+    let seed = 7, out = "";
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const finder = (x, y) => `<rect x="${x}" y="${y}" width="7" height="7" fill="#121316"/><rect x="${x + 1}" y="${y + 1}" width="5" height="5" fill="#f3eee8"/><rect x="${x + 2}" y="${y + 2}" width="3" height="3" fill="#121316"/>`;
+    const inFinder = (x, y) => (x < 8 && y < 8) || (x > 16 && y < 8) || (x < 8 && y > 16);
+    for (let y = 0; y < 25; y++) for (let x = 0; x < 25; x++) if (!inFinder(x, y) && rnd() > 0.52) out += `<rect x="${x}" y="${y}" width="1" height="1" fill="#121316"/>`;
+    q.innerHTML = out + finder(0, 0) + finder(18, 0) + finder(0, 18);
+  });
+  cur = null;
+}
+
+function labels() {
+  document.documentElement.lang = lang;
+  document.title = L("HiveVault · Guida per l'utente (video)", "HiveVault · User guide (video)");
+  document.getElementById("startsub").textContent = L("Guida per l'utente · 5 minuti", "User guide · 5 minutes");
+  startEl.setAttribute("aria-label", L("Avvia il video", "Play the video"));
+  seekEl.setAttribute("aria-label", L("Posizione nel video", "Video position"));
+  lgBtn.textContent = lang === "it" ? "EN" : "IT";
+  lgBtn.setAttribute("aria-label", L("Passa all'inglese", "Switch to Italian"));
+  ccBtn.textContent = L("Sottotitoli", "Captions");
+  voBtn.textContent = voiceOn ? L("Voce: sì", "Voice: on") : L("Voce: no", "Voice: off");
+  fsBtn.textContent = L("Schermo intero", "Full screen");
+  ppBtn.setAttribute("aria-label", playing ? L("Pausa", "Pause") : L("Riproduci", "Play"));
+}
+
+// ---------- narration ----------
+// The narration is recorded with Kokoro (a local neural voice, docs/video/gen_audio.py): audio/<lang>/<NN>.mp3, one file per
+// caption in page order. Without the files (the page copied alone) the browser's own voice reads.
+let voiceOn = true, talking = false, fallback = false, sysVoice = null;
+const audio = new Audio();
+audio.preload = "auto";
+audio.onended = () => { talking = false; };
+const nextAudio = new Audio(); // loads the next file early, so it starts without a gap
+nextAudio.preload = "auto";
+let lastLine = null;
+audio.onerror = () => { if (talking && lastLine) { fallback = true; speak(...lastLine); } };
+const clipUrl = n => `audio/${lang}/${String(n).padStart(2, "0")}.mp3`;
+function pickSystemVoice() {
+  if (!("speechSynthesis" in window)) return;
+  const rank = v => (/natural|neural|premium|enhanced/i.test(v.name) ? 3 : 0) + (/online|google/i.test(v.name) ? 2 : 0);
+  sysVoice = speechSynthesis.getVoices().filter(v => v.lang.toLowerCase().startsWith(lang)).sort((a, b) => rank(b) - rank(a))[0] || null;
+}
+if ("speechSynthesis" in window) { pickSystemVoice(); speechSynthesis.onvoiceschanged = pickSystemVoice; }
+
+function stopVoice() {
+  audio.pause();
+  if ("speechSynthesis" in window) speechSynthesis.cancel();
+  talking = false;
+}
+function speak(text, clip) {
+  if (!voiceOn) return;
+  stopVoice();
+  talking = true;
+  lastLine = [text, clip];
+  if (!fallback) {
+    audio.src = clipUrl(clip);
+    audio.play().catch(() => { talking = false; });
+    if (clip + 1 < scenes.reduce((n, x) => n + x.subs.length, 0)) nextAudio.src = clipUrl(clip + 1);
+    return;
+  }
+  if (!("speechSynthesis" in window)) { talking = false; return; }
+  const u = new SpeechSynthesisUtterance(text.replace(/[«»“”]/g, "").replace(/Ctrl/g, "Control").replace(/⇧/g, L("Maiuscolo", "Shift")));
+  u.lang = lang === "it" ? "it-IT" : "en-US";
+  if (sysVoice) u.voice = sysVoice;
+  u.onend = u.onerror = () => { talking = false; };
+  speechSynthesis.speak(u);
+}
+
+function fit() {
+  const W = innerWidth, H = innerHeight - 56;
+  scale = Math.min(W / 1280, H / 720);
+  stage.style.transform = `scale(${scale})`;
+  stage.style.left = (W - 1280 * scale) / 2 + "px";
+  stage.style.top = (H - 720 * scale) / 2 + "px";
+}
+addEventListener("resize", () => { fit(); render(true); });
+
+function resolve(s, target) {
+  if (Array.isArray(target)) return target;
+  const e = s.el.querySelector(target);
+  if (!e) return [640, 360];
+  const r = e.getBoundingClientRect(), sr = stage.getBoundingClientRect();
+  return [(r.left + r.width / 2 - sr.left) / scale, (r.top + r.height / 2 - sr.top) / scale];
+}
+const ease = u => u < .5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
+
+function moveCursor(s, lt) {
+  const k = s.cursor;
+  if (!k) { cursor.classList.remove("on"); return; }
+  cursor.classList.add("on");
+  let i = 0;
+  while (i < k.length - 1 && k[i + 1][0] <= lt) i++;
+  let p = resolve(s, k[i][1]);
+  const nx = k[i + 1];
+  if (nx && lt >= k[i][0]) {
+    const u = ease(Math.min(1, (lt - k[i][0]) / (nx[0] - k[i][0])));
+    const q = resolve(s, nx[1]);
+    p = [p[0] + (q[0] - p[0]) * u, p[1] + (q[1] - p[1]) * u];
+  }
+  cursor.style.transform = `translate(${p[0]}px,${p[1]}px)`;
+  cursor.classList.toggle("down", k.some(x => x[2] && lt >= x[0] && lt < x[0] + 0.45));
+}
+
+const sceneAt = t => scenes.find(x => t >= x.start && t < x.start + x.dur) || scenes[scenes.length - 1];
+// absolute time at which the current caption ends
+function captionEnd(t) {
+  const s = sceneAt(t), lt = t - s.start;
+  const next = s.subs.find(x => x[0] > lt);
+  return s.start + (next ? next[0] : s.dur);
+}
+
+function render(seeked) {
+  const s = sceneAt(T);
+  const lt = T - s.start;
+  const changed = s !== cur;
+  if (changed || seeked) s.el.classList.add("snap");
+  if (changed) { scenes.forEach(x => x.el.classList.toggle("on", x === s)); cur = s; lastSub = -2; }
+  for (const c of s.cueList) {
+    const on = lt >= c.t && (c.end == null || lt < c.end);
+    for (const e of c.els) e.classList.toggle(c.cls, on);
+  }
+  for (const ty of s.typeList) {
+    const n = Math.max(0, Math.min(ty.text.length, Math.floor((lt - ty.t) * ty.cps)));
+    const txt = ty.text.slice(0, n);
+    if (ty.el.textContent !== txt) ty.el.textContent = txt;
+    ty.el.classList.toggle("typing", lt >= ty.t && n < ty.text.length);
+  }
+  moveCursor(s, lt);
+  let i = -1;
+  s.subs.forEach((x, k) => { if (lt >= x[0]) i = k; });
+  if (i !== lastSub) {
+    cap.textContent = i >= 0 ? s.subs[i][1] : "";
+    if (playing && !seeked && i >= 0) {
+      speak(s.subs[i][1], s.clip + i);
+    }
+    lastSub = i;
+  }
+  tmEl.textContent = `${fmt(T)} / ${fmt(TOTAL)}`;
+  fillEl.style.width = (T / TOTAL * 100) + "%";
+  chEl.textContent = s.title;
+  seekEl.setAttribute("aria-valuenow", String(Math.round(T)));
+  if (s.el.classList.contains("snap")) { void s.el.offsetWidth; requestAnimationFrame(() => s.el.classList.remove("snap")); }
+}
+
+function setPlaying(v) {
+  if (v && T >= TOTAL - 0.01) { T = 0; render(true); }
+  playing = v;
+  startEl.classList.add("gone");
+  ppBtn.textContent = v ? "❚❚" : "▶";
+  ppBtn.setAttribute("aria-label", v ? L("Pausa", "Pause") : L("Riproduci", "Play"));
+  if (v) { lastTs = performance.now(); lastSub = -2; render(false); }
+  else stopVoice();
+}
+function seek(t) {
+  T = Math.max(0, Math.min(TOTAL - 0.01, t));
+  stopVoice();
+  render(true);
+}
+function loop(ts) {
+  if (playing) {
+    let next = T + Math.min(0.25, (ts - lastTs) / 1000);
+    lastTs = ts;
+    // the picture waits for the narrator: a caption does not end while its voice still speaks (6 s at most)
+    const end = captionEnd(T);
+    if (voiceOn && talking && next >= end) {
+      if (!holdSince) holdSince = ts;
+      if (ts - holdSince < 6000) next = end - 0.001; else talking = false;
+    } else holdSince = 0;
+    T = next;
+    if (T >= TOTAL) { T = TOTAL - 0.001; render(false); setPlaying(false); }
+    else render(false);
+  }
+  requestAnimationFrame(loop);
+}
+
+startEl.addEventListener("click", () => setPlaying(true));
+ppBtn.addEventListener("click", () => setPlaying(!playing));
+ccBtn.addEventListener("click", () => {
+  const off = capBox.classList.toggle("off");
+  ccBtn.setAttribute("aria-pressed", String(!off));
+});
+voBtn.addEventListener("click", () => {
+  voiceOn = !voiceOn;
+  if (!voiceOn) stopVoice();
+  voBtn.setAttribute("aria-pressed", String(voiceOn));
+  labels();
+});
+lgBtn.addEventListener("click", () => {
+  lang = lang === "it" ? "en" : "it";
+  const url = new URL(location.href);
+  url.searchParams.set("lang", lang);
+  history.replaceState(null, "", url);
+  stopVoice();
+  buildAll(); labels(); pickSystemVoice(); render(true);
+});
+fsBtn.addEventListener("click", () => {
+  if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen();
+});
+let dragging = false;
+const seekFromEvent = e => { const r = seekEl.getBoundingClientRect(); seek((e.clientX - r.left) / r.width * TOTAL); };
+seekEl.addEventListener("pointerdown", e => { dragging = true; seekEl.setPointerCapture(e.pointerId); seekFromEvent(e); });
+seekEl.addEventListener("pointermove", e => { if (dragging) seekFromEvent(e); });
+seekEl.addEventListener("pointerup", () => { dragging = false; });
+addEventListener("keydown", e => {
+  if (e.key === " " || e.key === "k") { e.preventDefault(); setPlaying(!playing); }
+  else if (e.key === "ArrowRight") seek(T + 5);
+  else if (e.key === "ArrowLeft") seek(T - 5);
+  else if (e.key === "PageDown") { const n = scenes.find(s => s.start > T + 0.01); if (n) seek(n.start); }
+  else if (e.key === "PageUp") { const p = [...scenes].reverse().find(s => s.start < T - 1); seek(p ? p.start : 0); }
+  else if (e.key === "f") fsBtn.click();
+});
+
+buildAll();
+seekEl.setAttribute("aria-valuemin", "0");
+seekEl.setAttribute("aria-valuemax", String(TOTAL));
+labels();
+fit();
+render(true);
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

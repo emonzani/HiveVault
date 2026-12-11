@@ -349,7 +349,7 @@ export const STEPS: Step[] = [
     async run({ deps, vaultId }): Promise<StepOut> {
       await syncClaims(deps.sql, { vaultIds: [vaultId] });
       const r = await lintVault(deps.sql, deps.pages, vaultId);
-      return { done: true, report: { orfane: r.orphans, "link rotti": r.brokenLinks, "da aggiornare": r.stale, "da ricontrollare": r.review, contraddizioni: r.contradictions } };
+      return { done: true, report: { orfane: r.orphans, "link rotti": r.brokenLinks, "da aggiornare": r.stale, "da ricontrollare": r.review, contraddizioni: r.contradictions, "procedure incomplete": r.processes } };
     },
   },
   {

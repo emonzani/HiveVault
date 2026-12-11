@@ -83,6 +83,20 @@ Each vault can have one "Start here" page. The cloud agent reads it first, in `b
 
 The page has the same classification rules as other pages. The agent sees it only when it is "pubblico" or "interno" and the API account has that clearance.
 
+### Processes
+
+A process is a page with numbered steps. The agent runs one step at a time. For each step, it reads only the pages that the step names.
+
+1. Select **New page** and the type **Process**. The page starts with a template for the first step.
+2. Write each step as a level-2 heading with its number, for example `## 2. Contract`.
+3. Under each step, write three lines:
+   - `- Input:` the pages to read, as links. Add `#Section` to read one section only, for example `[[Acme#Stato attuale]]`. Write `- Input: nessuno` when the step reads no page.
+   - `- Output:` what the step produces.
+   - `- Fatto quando:` how a person or the agent checks that the step is finished.
+4. Write the instructions of the step below these lines.
+
+The nightly check lists the processes with a missing line or a wrong step number on the page "Manutenzione del vault".
+
 ## 8. Uploading documents
 
 1. Select **Upload documents**, or drag files into the window.

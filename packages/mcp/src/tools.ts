@@ -15,9 +15,11 @@ import {
   backlinks,
   extractCitations,
   extractWikilinks,
+  isProcess,
   neighbors,
   normalizeTitle,
   PageStore,
+  parseProcess,
   readPage,
   reliabilityLine,
   reliabilityOf,
@@ -256,12 +258,15 @@ export interface ReadArgs {
   sections?: string[];
   max_tokens?: number;
   query?: string;
+  /** Step of a process page: the step and its declared inputs within the budget. */
+  step?: number;
 }
 
 export async function brainRead(ctx: ToolContext, a: ReadArgs): Promise<string> {
   const p = readerOf(ctx);
   const budget = Math.min(Math.max(a.max_tokens ?? 2000, 100), 12000);
   if (/^src_/.test(a.id)) return readSource(ctx, p, a.id, budget, a.query);
+  if (a.step !== undefined) return readStep(ctx, p, a.id, a.step, budget);
   const r = await readPage(ctx.sql, p, a.id, { maxTokens: budget, ...(a.sections?.length ? { sections: a.sections } : {}), ...(a.query ? { query: a.query } : {}) });
   if (!r) throw new ToolError(`Pagina «${a.id}» non trovata o non accessibile. Cerca con brain_search.`);
   audit(ctx, "page.read", r.id, { classification: r.classification, tokens: r.contentTokens });
@@ -269,6 +274,10 @@ export async function brainRead(ctx: ToolContext, a: ReadArgs): Promise<string> 
   const source = r.type.split("/")[0] === "source";
   const newer = source ? [] : await newerSources(ctx, p, r.id);
   const rel = source ? undefined : (await withReader(ctx.sql, p, (tx) => reliabilityOf(tx, [r.id]))).get(r.id);
+  const steps = isProcess(r.type) ? parseProcess((await withReader(ctx.sql, p, (tx) => PageStore.get(tx, r.id)))?.body ?? "") : [];
+  const plan = steps.length
+    ? `\n\n---\nProcedura in ${steps.length} passi: ${steps.map((s) => `${s.n}. ${s.title}${s.inputs.length ? ` (input: ${s.inputs.map((x) => x.target).join(", ")})` : ""}`).join("; ")}.\nPer eseguire un passo leggi brain_read con step=<numero>: restituisce il passo e solo i suoi input, entro il budget.`
+    : "";
   return [
     `[${r.id}] ${r.type} · ${CLASS[r.classification]} · versione ${r.version} · aggiornata ${new Date(r.updatedAt).toISOString().slice(0, 10)} · pagina intera ${tok(r.tokens)} · qui ${tok(r.contentTokens)} · ${r.backlinks} backlink`,
     ...(rel ? [`Affidabilità: ${reliabilityLine(rel).replace(/^affidabilità /, "")}.${rel.reviewDue ? " Una persona deve ricontrollare la pagina: verifica i punti che usi con brain_source." : ""}`] : []),
@@ -279,7 +288,58 @@ export async function brainRead(ctx: ToolContext, a: ReadArgs): Promise<string> 
         ]
       : []),
     ``,
-    r.content.trim() + omitted,
+    r.content.trim() + omitted + plan,
+  ].join("\n");
+}
+
+/**
+ * One step of a process page with the inputs it declares (ICM stage contract): the step text
+ * first, then each input page, or its declared section, in an equal share of the budget left.
+ * Inputs go through `readPage`, so the reader's clearance applies to each of them.
+ */
+async function readStep(ctx: ToolContext, p: Principal, id: string, n: number, budget: number): Promise<string> {
+  const page = await withReader(ctx.sql, p, async (tx) => (await PageStore.get(tx, id)) ?? (await PageStore.resolve(tx, p.vaults, id))[0]);
+  if (!page) throw new ToolError(`Pagina «${id}» non trovata o non accessibile. Cerca con brain_search.`);
+  if (!isProcess(page.type)) throw new ToolError(`«${page.title}» non è una procedura (tipo ${page.type}): step vale solo per le pagine di tipo process.`);
+  const steps = parseProcess(page.body);
+  const st = steps.find((s) => s.n === n);
+  if (!st) throw new ToolError(`La procedura «${page.title}» non ha il passo ${n}. Passi: ${steps.map((s) => `${s.n}. ${s.title}`).join("; ") || "nessuno"}.`);
+  audit(ctx, "page.read", page.id, { classification: page.classification, step: n });
+  let used = estimateTokens(st.text) + 80;
+  const blocks: string[] = [];
+  const missing: string[] = [];
+  const over: string[] = [];
+  for (const [i, inp] of st.inputs.entries()) {
+    const share = Math.floor((budget - used) / (st.inputs.length - i));
+    const name = inp.section ? `${inp.target}#${inp.section}` : inp.target;
+    if (share < 100) {
+      over.push(name);
+      continue;
+    }
+    const r = await readPage(ctx.sql, p, inp.target, { maxTokens: share, query: st.title, ...(inp.section ? { sections: [inp.section] } : {}) });
+    if (!r) {
+      missing.push(name);
+      continue;
+    }
+    audit(ctx, "page.read", r.id, { classification: r.classification, tokens: r.contentTokens, step_of: page.id });
+    used += r.contentTokens;
+    const left = r.omitted.length ? `\n(sezioni non incluse: ${r.omitted.map((s) => `${s.id} ${tok(s.tokens)}`).join(", ")})` : "";
+    blocks.push(`### Input: [${r.id}] ${r.title}${inp.section ? ` · sezione ${inp.section}` : ""}\n\n${r.content.trim()}${left}`);
+  }
+  const next = steps.find((s) => s.n === n + 1);
+  return [
+    `[${page.id}] procedura «${page.title}» · ${CLASS[page.classification]} · passo ${n} di ${steps.length} · qui ${tok(used)}`,
+    `Cita il passo come ^[${page.id}#${st.sectionId}] e gli input con il loro id.`,
+    ``,
+    st.text,
+    ...(blocks.length ? [``, `---`, `## Input del passo (${blocks.length} di ${st.inputs.length})`, ``, blocks.join("\n\n")] : []),
+    ...(st.declaresInputs && !st.inputs.length ? [``, `Il passo non dichiara pagine di input.`] : []),
+    ...(!st.declaresInputs ? [``, `Il passo non dichiara i suoi input (riga «Input:»): cerca con brain_search quello che serve.`] : []),
+    ...(missing.length ? [``, `Input non trovati o non accessibili: ${missing.join(", ")}.`] : []),
+    ...(over.length ? [``, `Input oltre il budget: ${over.join(", ")}. Leggili con brain_read o aumenta max_tokens.`] : []),
+    ``,
+    st.done ? `Il passo è finito quando: ${st.done}` : `Il passo non dice quando è finito: chiedi conferma a una persona.`,
+    next ? `Passo successivo: step=${next.n} «${next.title}».` : `È l'ultimo passo della procedura.`,
   ].join("\n");
 }
 

@@ -71,6 +71,7 @@
     entity: "--tax-entity",
     concept: "--tax-concept",
     decision: "--tax-decision",
+    process: "--tax-process",
     synthesis: "--tax-synthesis",
     source: "--tax-source",
     note: "--tax-note",

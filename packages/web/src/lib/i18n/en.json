@@ -1418,5 +1418,14 @@
   "Scollega": "Unlink",
   "In Mattermost scrivi questo comando entro {minutes} minuti:": "In Mattermost, send this command within {minutes} minutes:",
   "Collega Mattermost": "Link Mattermost",
-  "Copia {nome}": "Copy {nome}"
+  "Copia {nome}": "Copy {nome}",
+  "Procedure": "Processes",
+  "Procedura (passi con input e verifica)": "Process (steps with inputs and a check)",
+  "Scopo della procedura e quando si usa.": "Purpose of the process and when to use it.",
+  "Primo passo": "First step",
+  "Pagina da leggere": "Page to read",
+  "cosa produce il passo": "what the step produces",
+  "Fatto quando": "Done when",
+  "come si verifica che il passo è finito": "how to check that the step is finished",
+  "Istruzioni del passo.": "Instructions for the step."
 }

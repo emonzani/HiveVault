@@ -140,6 +140,33 @@ describe("MCP server", () => {
     expect(read).toContain("Postazioni: 120");
     expect(read).toContain(`Cita come ^[${acme.page.id}#sezione]`);
     expect(read).toContain("Affidabilità: media · 1 fonte");
+    // a process step comes with the inputs it declares, each under the reader's clearance
+    const proc = await pages!.upsert({
+      vaultId: v.id,
+      markdown: md(
+        `Rinnovo ${run}`,
+        "interno",
+        `## 1. Verifica postazioni\n- Input: [[Acme ${run}#Stato attuale]], [[Riservato ${run}]], [[Manca ${run}]]\n- Output: numero confermato\n- Fatto quando: il numero coincide con il contratto\n\n## 2. Firma\n- Input: nessuno\n- Output: contratto firmato\n- Fatto quando: il contratto è in archivio`,
+        "process",
+      ),
+    });
+    expect(proc.page.id).toMatch(/^prc_/);
+    const plan = text(await client.callTool({ name: "brain_read", arguments: { id: proc.page.id } }));
+    expect(plan).toContain(`Procedura in 2 passi: 1. Verifica postazioni (input: Acme ${run}, Riservato ${run}, Manca ${run}); 2. Firma.`);
+    const step1 = text(await client.callTool({ name: "brain_read", arguments: { id: `Rinnovo ${run}`, step: 1, max_tokens: 1500 } }));
+    expect(step1).toContain("passo 1 di 2");
+    expect(step1).toContain(`### Input: [${acme.page.id}] Acme ${run} · sezione Stato attuale`);
+    expect(step1).toContain("Postazioni: 120");
+    expect(step1).not.toContain("margine del 40%");
+    expect(step1).toContain(`Input non trovati o non accessibili: Riservato ${run}, Manca ${run}.`);
+    expect(step1).toContain("Il passo è finito quando: il numero coincide con il contratto");
+    expect(step1).toContain("Passo successivo: step=2 «Firma».");
+    const step2 = text(await client.callTool({ name: "brain_read", arguments: { id: proc.page.id, step: 2 } }));
+    expect(step2).toContain("Il passo non dichiara pagine di input.");
+    expect(step2).toContain("È l'ultimo passo della procedura.");
+    expect((await client.callTool({ name: "brain_read", arguments: { id: proc.page.id, step: 3 } })).isError).toBe(true);
+    expect(text(await client.callTool({ name: "brain_read", arguments: { id: acme.page.id, step: 1 } }))).toMatch(/non è una procedura/);
+
     const denied = await client.callTool({ name: "brain_read", arguments: { id: ris.page.id } });
     expect(denied.isError).toBe(true);
     expect(text(denied)).toMatch(/non trovata/);

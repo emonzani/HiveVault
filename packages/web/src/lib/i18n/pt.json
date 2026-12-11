@@ -1418,5 +1418,14 @@
   "Scollega": "Desligar",
   "In Mattermost scrivi questo comando entro {minutes} minuti:": "No Mattermost, envie este comando dentro de {minutes} minutos:",
   "Collega Mattermost": "Ligar o Mattermost",
-  "Copia {nome}": "Copiar {nome}"
+  "Copia {nome}": "Copiar {nome}",
+  "Procedure": "Procedimentos",
+  "Procedura (passi con input e verifica)": "Procedimento (passos com entradas e verificação)",
+  "Scopo della procedura e quando si usa.": "Objetivo do procedimento e quando usá-lo.",
+  "Primo passo": "Primeiro passo",
+  "Pagina da leggere": "Página a ler",
+  "cosa produce il passo": "o que o passo produz",
+  "Fatto quando": "Concluído quando",
+  "come si verifica che il passo è finito": "como verificar que o passo terminou",
+  "Istruzioni del passo.": "Instruções do passo."
 }

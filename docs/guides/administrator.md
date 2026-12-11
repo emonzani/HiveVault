@@ -120,7 +120,7 @@ On the vault detail page you can also edit the **owner** (who sees the cell as t
 
 **Page review interval** sets how many days after confirmation, latest cited document, or creation an entity, concept, decision, or synthesis page must be reviewed. Empty = never. The nightly cycle puts overdue pages into the curator queue (type "To review") and onto the "Vault maintenance" page. Individual pages can set their own schedule using `review_after: YYYY-MM-DD` or `review_every: <days>` in frontmatter.
 
-**Export zip** downloads pages as Markdown. **Import zip** restores them. Before importing, the server saves a restore point. If the import rewrites more than one fifth of the vault's pages, the console asks for a second confirmation.
+**Export zip** downloads pages as Markdown. The zip also contains `AGENTS.md` and a `CONTEXT.md` file in each folder. A coding agent (for example Claude Code or Codex) reads these files first and then opens only the pages that it needs. **Import zip** restores the pages. It ignores the `CONTEXT.md` files and a generated `AGENTS.md`. Before importing, the server saves a restore point. If the import rewrites more than one fifth of the vault's pages, the console asks for a second confirmation.
 
 **Restore points**: snapshots of a vault's pages at a point in time.
 

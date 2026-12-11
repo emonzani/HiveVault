@@ -3,6 +3,7 @@ export * from "./chunker.ts";
 export * from "./markdown.ts";
 export * from "./names.ts";
 export * from "./pages.ts";
+export * from "./process.ts";
 export * from "./vaults.ts";
 export * from "./embeddings.ts";
 export * from "./search.ts";

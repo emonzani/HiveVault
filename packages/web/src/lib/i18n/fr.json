@@ -1418,5 +1418,14 @@
   "Scollega": "Dissocier",
   "In Mattermost scrivi questo comando entro {minutes} minuti:": "Dans Mattermost, envoyez cette commande dans les {minutes} minutes :",
   "Collega Mattermost": "Associer Mattermost",
-  "Copia {nome}": "Copier {nome}"
+  "Copia {nome}": "Copier {nome}",
+  "Procedure": "Procédures",
+  "Procedura (passi con input e verifica)": "Procédure (étapes avec entrées et vérification)",
+  "Scopo della procedura e quando si usa.": "Objectif de la procédure et quand l'utiliser.",
+  "Primo passo": "Première étape",
+  "Pagina da leggere": "Page à lire",
+  "cosa produce il passo": "ce que produit l'étape",
+  "Fatto quando": "Terminé quand",
+  "come si verifica che il passo è finito": "comment vérifier que l'étape est terminée",
+  "Istruzioni del passo.": "Instructions de l'étape."
 }

@@ -10,7 +10,7 @@ import { extractCitations, normalizeTitle } from "./markdown.ts";
 import { pageCols, type Page } from "./pages.ts";
 
 /** Sidebar folders: first part of the page type. */
-export const FOLDERS = ["entity", "concept", "decision", "synthesis", "source", "note"] as const;
+export const FOLDERS = ["entity", "concept", "decision", "process", "synthesis", "source", "note"] as const;
 
 export interface FolderCount {
   folder: string;

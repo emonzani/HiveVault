@@ -33,7 +33,11 @@ describe("obsidian export / import", () => {
     const ex = await exportVault(sql!, a.id, out);
     expect(ex.pages).toBe(3);
     const top = (await readdir(out)).sort();
-    expect(top).toEqual(["SCHEMA.md", "decisions", "entities", "index.md", "llms.txt"]);
+    expect(top).toEqual(["AGENTS.md", "CONTEXT.md", "SCHEMA.md", "decisions", "entities", "index.md", "llms.txt"]);
+    // ICM maps for agents that read the export without the server
+    expect(await readFile(path.join(out, "AGENTS.md"), "utf8")).toContain("Leggi CONTEXT.md");
+    expect(await readFile(path.join(out, "CONTEXT.md"), "utf8")).toContain("- [Entità](entities/CONTEXT.md): 2 pagine");
+    expect(await readFile(path.join(out, "entities", "CONTEXT.md"), "utf8")).toContain("- [Alpi Sanità S.p.A.](Alpi%20Sanit%C3%A0%20S.p.A..md): ");
     const index = await readFile(path.join(out, "index.md"), "utf8");
     expect(index).toContain("[[Cometa- fase 1|Cometa: fase 1]]");
     const acmeFile = parseDocument(await readFile(path.join(out, "entities", "Alpi Sanità S.p.A..md"), "utf8"));
@@ -60,6 +64,22 @@ describe("obsidian export / import", () => {
     expect(await importVault(sql!, ps, a.id, out)).toMatchObject({ unchanged: 3 });
     const [schema] = await sql!`select schema_md from vaults where id = ${b.id}`;
     expect((schema as { schema_md: string }).schema_md).toContain("Una pagina per cliente.");
+  });
+
+  db()("exports the \"Parti da qui\" page as AGENTS.md and keeps its path on import", async () => {
+    const vs = new VaultStore(sql!, 16);
+    const ps = new PageStore(sql!, { minTokens: 1 });
+    const v = await vs.create({ kind: "space", slug: `obs-s-${run}`, name: "Con regole" });
+    const st = await ps.upsert({ vaultId: v.id, path: "AGENTS.md", markdown: "---\ntitle: Parti da qui\n---\nRegola: cita il contratto.\n" });
+    await ps.upsert({ vaultId: v.id, markdown: "---\ntitle: Context\n---\nUna nota che si chiama come la mappa.\n" });
+    const out = path.join(tmp, "export-start");
+    await exportVault(sql!, v.id, out);
+    expect(parseDocument(await readFile(path.join(out, "AGENTS.md"), "utf8")).frontmatter).toMatchObject({ id: st.page.id });
+    expect(await readFile(path.join(out, "CONTEXT.md"), "utf8")).toContain("Le regole del vault sono in AGENTS.md.");
+    expect((await readdir(path.join(out, "notes"))).sort()).toEqual(["CONTEXT.md", "Context (2).md"]);
+    const r = await importVault(sql!, ps, v.id, out);
+    expect(r).toMatchObject({ pages: 2, created: 0 });
+    expect((await PageStore.get(sql!, st.page.id))!.path).toBe("AGENTS.md");
   });
 
   db()("imports a plain Obsidian folder without frontmatter", async () => {

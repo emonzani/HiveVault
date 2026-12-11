@@ -84,8 +84,8 @@ const pageKind = (type: string) => type.split("/")[0]!;
 const BEST_PAGE = `(select a.page_id from aliases a join pages p on p.id = a.page_id
   where a.vault_id = l.vault_id and a.alias_norm = l.target_norm
   order by split_part(p.type, '/', 1) = 'source', a.is_title desc, a.page_id limit 1)`;
-const TYPE_PREFIX: Record<string, string> = { entity: "ent", concept: "cpt", decision: "dec", source: "spg", synthesis: "syn", note: "pag" };
-const TYPE_FOLDER: Record<string, string> = { entity: "entities", concept: "concepts", decision: "decisions", source: "sources", synthesis: "syntheses", note: "notes" };
+const TYPE_PREFIX: Record<string, string> = { entity: "ent", concept: "cpt", decision: "dec", process: "prc", source: "spg", synthesis: "syn", note: "pag" };
+const TYPE_FOLDER: Record<string, string> = { entity: "entities", concept: "concepts", decision: "decisions", process: "processes", source: "sources", synthesis: "syntheses", note: "notes" };
 
 /**
  * Path of the "Parti da qui" page of a vault: written by a person, it says what the vault holds,

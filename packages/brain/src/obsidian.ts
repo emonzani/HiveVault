@@ -1,10 +1,18 @@
 /**
  * Export and import of a vault as an Obsidian folder (plan §3.3).
  *
+ *   AGENTS.md            the "Parti da qui" page of the vault, or a generated entry file
+ *   CONTEXT.md           map of the folders (generated)
  *   SCHEMA.md            rules of the vault
  *   index.md             catalog by category: "- [[Title]] — tldr" (LLM-Wiki index)
  *   llms.txt             map for agents (llms.txt format)
- *   entities/…, concepts/…, decisions/…, sources/…, syntheses/…, notes/…
+ *   entities/…, concepts/…, decisions/…, processes/…, sources/…, syntheses/…, notes/…
+ *   <folder>/CONTEXT.md  the largest pages of the folder with their cost (generated)
+ *
+ * AGENTS.md and the CONTEXT.md files follow the Interpretable Context Methodology (ICM, arXiv
+ * 2603.16021): an agent that reads the export without the server starts at AGENTS.md, goes to
+ * the map of one folder and loads only the pages it needs. Generated files carry
+ * `generated: hivevault` and an import skips them.
  *
  * Obsidian resolves [[Title]] by file name, so a page is written as "<folder>/<Title>.md"
  * (characters not allowed in file names are replaced; the real title stays in the
@@ -16,13 +24,14 @@ import path from "node:path";
 import type { Sql } from "@cb/db";
 import { CLASSIFICATIONS, classificationLevel, PERSONAL, VISIBILITIES } from "./access.ts";
 import { parseDocument, serializeDocument } from "./markdown.ts";
-import { pageCols, pageFolder, PageStore, type Page } from "./pages.ts";
+import { pageCols, pageFolder, PageStore, START_PAGE_PATH, type Page } from "./pages.ts";
 
 const RESERVED = new Set(["schema.md", "index.md", "llms.txt", "log.md"]);
 const FOLDER_TITLES: Record<string, string> = {
   entities: "Entità",
   concepts: "Concetti",
   decisions: "Decisioni",
+  processes: "Procedure",
   sources: "Sorgenti",
   syntheses: "Sintesi",
   notes: "Note",
@@ -32,6 +41,11 @@ const FOLDER_TITLES: Record<string, string> = {
 export function obsidianFileName(title: string): string {
   return title.replace(/[\\/:*?"<>|#^[\]]/g, "-").replace(/\s+/g, " ").replace(/^\.+/, "").trim().slice(0, 120) || "Pagina";
 }
+
+/** Frontmatter mark of the files an export writes for agents; an import skips them. */
+export const GENERATED_MARK = "hivevault";
+/** Pages listed in the CONTEXT.md of one folder: the map stays small, index.md has them all. */
+const CONTEXT_PAGES = 100;
 
 export interface ExportResult {
   dir: string;
@@ -47,9 +61,13 @@ export async function exportVault(sql: Sql, vaultId: string, dir: string): Promi
   const pages = await sql<Page[]>`select ${sql.unsafe(pageCols())} from pages where vault_id = ${vaultId} and classification <> ${PERSONAL} order by type, title`;
   await mkdir(dir, { recursive: true });
 
-  const used = new Set<string>();
+  // the CONTEXT.md file of each folder is its map: no page takes that name
+  const used = new Set<string>(pages.map((p) => `${pageFolder(p.type)}/context`));
   const files = new Map<string, string>(); // page id -> relative file
+  const start = pages.find((p) => p.path === START_PAGE_PATH);
+  if (start) files.set(start.id, START_PAGE_PATH);
   for (const p of pages) {
+    if (p === start) continue;
     const folder = pageFolder(p.type);
     let name = obsidianFileName(p.title);
     for (let n = 2; used.has(`${folder}/${name}`.toLowerCase()); n++) name = `${obsidianFileName(p.title)} (${n})`;
@@ -77,6 +95,7 @@ export async function exportVault(sql: Sql, vaultId: string, dir: string): Promi
   // index.md: content-oriented catalog (LLM-Wiki), one line per page
   const byFolder = new Map<string, Page[]>();
   for (const p of pages) {
+    if (p === start) continue;
     const f = pageFolder(p.type);
     byFolder.set(f, [...(byFolder.get(f) ?? []), p]);
   }
@@ -96,7 +115,54 @@ export async function exportVault(sql: Sql, vaultId: string, dir: string): Promi
   }
   await writeFile(path.join(dir, "index.md"), index.join("\n"), "utf8");
   await writeFile(path.join(dir, "llms.txt"), llms.join("\n"), "utf8");
-  return { dir, pages: pages.length, files: pages.length + 3 };
+  const icm = await writeContextFiles(dir, vault, byFolder, files, !!start);
+  return { dir, pages: pages.length, files: pages.length + 3 + icm };
+}
+
+/**
+ * AGENTS.md (when the vault has no "Parti da qui" page), the map CONTEXT.md and one CONTEXT.md
+ * per folder. Returns the number of files written.
+ */
+async function writeContextFiles(dir: string, vault: { name: string; slug: string }, byFolder: Map<string, Page[]>, files: Map<string, string>, hasStart: boolean): Promise<number> {
+  const head = (title: string) => [`---`, `generated: ${GENERATED_MARK}`, `---`, `# ${title}`, ``];
+  const folders = [...byFolder.entries()].sort();
+  const write = (rel: string, lines: string[]) => writeFile(path.join(dir, rel), lines.join("\n"), "utf8");
+  let n = 0;
+  if (!hasStart) {
+    await write(START_PAGE_PATH, [
+      ...head(`${vault.name}: parti da qui`),
+      `Vault "${vault.slug}" di HiveVault, esportato in Markdown.`,
+      ``,
+      `1. Leggi CONTEXT.md: dice cosa c'è in ogni cartella.`,
+      `2. Apri il CONTEXT.md della cartella che ti serve e carica solo le pagine utili.`,
+      `3. SCHEMA.md contiene le convenzioni del vault, index.md l'elenco completo delle pagine.`,
+      ``,
+      `Cita ogni fatto con l'id della pagina (campo id del frontmatter).`,
+      ``,
+    ]);
+    n++;
+  }
+  await write("CONTEXT.md", [
+    ...head(`Mappa — ${vault.name}`),
+    `Ogni cartella ha un CONTEXT.md con le sue pagine e il costo in token di ognuna.${hasStart ? " Le regole del vault sono in AGENTS.md." : ""}`,
+    ``,
+    ...folders.map(([f, ps]) => `- [${FOLDER_TITLES[f] ?? f}](${f}/CONTEXT.md): ${ps.length} pagine, ${ps.reduce((a, p) => a + p.tokens, 0)} token`),
+    ``,
+  ]);
+  n++;
+  for (const [folder, ps] of folders) {
+    // the largest pages first: in a compiled vault they are the pages with the most knowledge
+    const shown = [...ps].sort((a, b) => b.tokens - a.tokens || a.title.localeCompare(b.title)).slice(0, CONTEXT_PAGES);
+    await write(`${folder}/CONTEXT.md`, [
+      ...head(`${FOLDER_TITLES[folder] ?? folder} — ${vault.name}`),
+      `${ps.length} pagine.${ps.length > CONTEXT_PAGES ? ` Qui le ${CONTEXT_PAGES} più ampie; le altre sono in ../index.md.` : ""}`,
+      ``,
+      ...shown.map((p) => `- [${p.title}](${encodeURI(path.basename(files.get(p.id)!))}): ${p.tldr || p.type} (${p.tokens} token)`),
+      ``,
+    ]);
+    n++;
+  }
+  return n;
 }
 
 export interface ImportResult {
@@ -137,6 +203,7 @@ export async function importVault(sql: Sql, store: PageStore, vaultId: string, d
     // Obsidian notes often have no frontmatter title: the file name is the title.
     const withTitle = /^---[\s\S]*?\ntitle:/m.test(markdown.split(/\n---\n/)[0] ?? "") ? markdown : injectTitle(markdown, titleFromFile);
     const fm = parseDocument(withTitle).frontmatter;
+    if (fm.generated === GENERATED_MARK) continue; // maps written by the export for agents
     if (classificationLevel(fm.classification, -1) === PERSONAL || personalPaths.has(rel) || (typeof fm.id === "string" && personalIds.has(fm.id))) {
       res.skipped++;
       continue;

@@ -31,6 +31,7 @@ export const FOLDERS: { id: string; label: string; icon: string }[] = [
   { id: "entity", label: t("Entità"), icon: "◆" },
   { id: "concept", label: t("Concetti"), icon: "◇" },
   { id: "decision", label: t("Decisioni"), icon: "◈" },
+  { id: "process", label: t("Procedure"), icon: "▸" },
   { id: "synthesis", label: t("Sintesi"), icon: "❖" },
   { id: "source", label: t("Sorgenti"), icon: "▤" },
   { id: "note", label: t("Note"), icon: "▫" },

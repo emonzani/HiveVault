@@ -6,7 +6,7 @@
 import { createHash } from "node:crypto";
 import type { Sql, TransactionSql } from "@cb/db";
 import { createLogger } from "@cb/shared";
-import { CLASSIFICATIONS, PERSONAL, classificationLevel, documentCodes, extractCitations, maskCode, normalizeTitle, pageFolder, PageStore, PageVersionError, reliability, shortForms, type Page } from "@cb/brain";
+import { CLASSIFICATIONS, PERSONAL, classificationLevel, documentCodes, extractCitations, maskCode, normalizeTitle, pageFolder, PageStore, parseProcess, processProblems, PageVersionError, reliability, shortForms, type Page } from "@cb/brain";
 import { claimHash, NOTE } from "./claims.ts";
 import { NameAutomaton } from "./matcher.ts";
 import { upsertCuratorItem } from "./promote.ts";
@@ -14,7 +14,7 @@ import { upsertCuratorItem } from "./promote.ts";
 const log = createLogger("maintenance");
 
 /** Folders whose pages people and the compiler write (hive and source pages are rebuilt). */
-const EDITABLE = ["entity", "concept", "decision", "synthesis", "note"];
+const EDITABLE = ["entity", "concept", "decision", "process", "synthesis", "note"];
 const notGenerated = (alias = "") => `not (${alias}frontmatter ? 'hive_subject') and split_part(${alias}type, '/', 1) <> 'source' and ${alias}path not like '\\_inbox/%'`;
 
 // ---------------------------------------------------------------------------
@@ -459,6 +459,8 @@ export interface LintReport {
   stale: number;
   contradictions: number;
   review: number;
+  /** Process pages an agent cannot run as written: a step without input, output or end condition. */
+  processes: number;
 }
 
 /**
@@ -550,7 +552,17 @@ export async function lintVault(sql: Sql, pages: PageStore, vaultId: string): Pr
   // a page confirmed or changed meanwhile is no longer due
   await sql`update curator_items set status = 'superseded' where space_id = ${vaultId} and kind = 'review' and status = 'open' and fingerprint <> all(${fps})`;
 
-  const listed = [...orphans, ...broken, ...stale, ...review];
+  // process pages: every step declares its inputs, its output and when it is done
+  const procs = (
+    await sql<{ title: string; body: string; classification: number }[]>`
+      select title, body, classification from pages p
+      where p.vault_id = ${vaultId} and ${sql.unsafe(notGenerated("p."))} and split_part(p.type, '/', 1) = 'process'
+      order by p.title limit 500`
+  )
+    .map((p) => ({ ...p, problems: processProblems(parseProcess(p.body)) }))
+    .filter((p) => p.problems.length);
+
+  const listed = [...orphans, ...broken, ...stale, ...review, ...procs];
   const classification = listed.length ? Math.max(...listed.map((x) => x.classification)) : 0;
   const section = (title: string, lines: string[], empty: string) => [`## ${title}`, ...(lines.length ? lines : [`Nessuna: ${empty}.`]), ""];
   const md = [
@@ -559,7 +571,7 @@ export async function lintVault(sql: Sql, pages: PageStore, vaultId: string): Pr
     `type: note/maintenance`,
     `classification: ${CLASSIFICATIONS[classification]}`,
     `tags: ["manutenzione"]`,
-    `tldr: "Controlli del ciclo notturno: ${orphans.length} orfane, ${broken.length} link rotti, ${stale.length} da aggiornare, ${review.length} da ricontrollare, ${contra.length} contraddizioni."`,
+    `tldr: "Controlli del ciclo notturno: ${orphans.length} orfane, ${broken.length} link rotti, ${stale.length} da aggiornare, ${review.length} da ricontrollare, ${contra.length} contraddizioni, ${procs.length} procedure incomplete."`,
     `---`,
     `# Manutenzione del vault`,
     ``,
@@ -569,10 +581,11 @@ export async function lintVault(sql: Sql, pages: PageStore, vaultId: string): Pr
     ...section("Link rotti", broken.map((b) => `- [[${b.title}]] → ${b.target.replace(/^\[\[|\]\]$/g, "")}`), "nessun link verso pagine inesistenti"),
     ...section("Pagine da aggiornare", stale.map((s) => `- [[${s.title}]] (una sorgente è più recente)`), "nessuna"),
     ...section("Pagine da ricontrollare", review.map((r) => `- [[${r.title}]] (dal ${r.reviewAfter})`), "nessuna ha superato la data di ricontrollo"),
+    ...section("Procedure incomplete", procs.map((p) => `- [[${p.title}]]: ${p.problems.join("; ")}`), "ogni passo dichiara input, output e quando è finito"),
     ...section("Contraddizioni", contra.map((c) => `- ${c.subject} · ${c.predicate}: ${[...new Set(c.values.map((v) => v.value))].join(" / ")}`), "nessuna"),
   ].join("\n");
   await pages.upsert({ vaultId, markdown: md, path: "_inbox/manutenzione.md", author: "dream:lint" });
-  return { orphans: orphans.length, brokenLinks: broken.length, stale: stale.length, contradictions: contra.length, review: review.length };
+  return { orphans: orphans.length, brokenLinks: broken.length, stale: stale.length, contradictions: contra.length, review: review.length, processes: procs.length };
 }
 
 // ---------------------------------------------------------------------------
@@ -606,6 +619,7 @@ const FOLDER_TITLES: Record<string, string> = {
   entities: "Entità",
   concepts: "Concetti",
   decisions: "Decisioni",
+  processes: "Procedure",
   syntheses: "Sintesi",
   sources: "Sorgenti",
   notes: "Note",

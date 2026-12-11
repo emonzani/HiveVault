@@ -227,6 +227,9 @@
   .ti.decision {
     color: var(--tax-decision);
   }
+  .ti.process {
+    color: var(--tax-process);
+  }
   .ti.synthesis {
     color: var(--tax-synthesis);
   }

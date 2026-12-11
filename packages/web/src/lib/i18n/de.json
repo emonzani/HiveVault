@@ -1418,5 +1418,14 @@
   "Scollega": "Trennen",
   "In Mattermost scrivi questo comando entro {minutes} minuti:": "Senden Sie diesen Befehl innerhalb von {minutes} Minuten in Mattermost:",
   "Collega Mattermost": "Mattermost verbinden",
-  "Copia {nome}": "{nome} kopieren"
+  "Copia {nome}": "{nome} kopieren",
+  "Procedure": "Abläufe",
+  "Procedura (passi con input e verifica)": "Ablauf (Schritte mit Eingaben und Prüfung)",
+  "Scopo della procedura e quando si usa.": "Zweck des Ablaufs und wann er gilt.",
+  "Primo passo": "Erster Schritt",
+  "Pagina da leggere": "Zu lesende Seite",
+  "cosa produce il passo": "was der Schritt erzeugt",
+  "Fatto quando": "Fertig wenn",
+  "come si verifica che il passo è finito": "wie man prüft, dass der Schritt fertig ist",
+  "Istruzioni del passo.": "Anweisungen für den Schritt."
 }

@@ -66,7 +66,7 @@ export function createMcpServer(ctx: ToolContext, o: { version?: string } = {}):
       inputSchema: {
         query: z.string().min(1).max(500).describe("Domanda o parole chiave, in italiano o inglese"),
         vaults: z.array(z.string()).max(20).optional().describe("Slug o id dei vault (default: tutti)"),
-        types: z.array(z.string()).max(10).optional().describe("Tipi di pagina: entity, entity/company, concept, decision, synthesis, note"),
+        types: z.array(z.string()).max(10).optional().describe("Tipi di pagina: entity, entity/company, concept, decision, process, synthesis, note"),
         limit: z.number().int().min(1).max(20).optional().describe("Risultati (default 8)"),
         max_tokens: z.number().int().min(200).max(8000).optional().describe("Budget della risposta (default 2000)"),
       },
@@ -79,12 +79,13 @@ export function createMcpServer(ctx: ToolContext, o: { version?: string } = {}):
     "brain_read",
     {
       title: "Leggi una pagina",
-      description: "Legge una pagina (id o titolo) o un documento non compilato (id src_…) entro un budget: sintesi e «Stato attuale» per primi, poi le sezioni pertinenti alla query. Elenca le sezioni escluse con il loro costo.",
+      description: "Legge una pagina (id o titolo) o un documento non compilato (id src_…) entro un budget: sintesi e «Stato attuale» per primi, poi le sezioni pertinenti alla query. Elenca le sezioni escluse con il loro costo. Per una procedura (tipo process) con step: il passo, la sua condizione di fine e solo le pagine di input che dichiara.",
       inputSchema: {
         id: z.string().min(1).max(300).describe("Id della pagina (ent_…, cpt_…), titolo o id di documento (src_…)"),
         sections: z.array(z.string()).max(20).optional().describe("Solo queste sezioni (id o titolo, es. timeline)"),
         max_tokens: z.number().int().min(100).max(12000).optional().describe("Budget (default 2000)"),
         query: z.string().max(500).optional().describe("Porta prima le sezioni pertinenti a questo testo"),
+        step: z.number().int().min(1).max(999).optional().describe("Numero del passo di una procedura (tipo process)"),
       },
       annotations: READ,
     },

@@ -14,6 +14,7 @@
     { id: "entity", label: t("Entità (persona, cliente, prodotto…)") },
     { id: "concept", label: t("Concetto") },
     { id: "decision", label: t("Decisione") },
+    { id: "process", label: t("Procedura (passi con input e verifica)") },
     { id: "synthesis", label: t("Sintesi") },
   ];
 
@@ -48,6 +49,26 @@
     } else if (!n && dialog?.open) dialog.close();
   });
 
+  /**
+   * A process page starts with one step in the format that brain_read and the nightly check read
+   * (packages/brain/src/process.ts): the "Input" and "Output" keys are the same in every language.
+   */
+  function processTemplate(title: string): string {
+    return [
+      `# ${title}`,
+      ``,
+      t("Scopo della procedura e quando si usa."),
+      ``,
+      `## 1. ${t("Primo passo")}`,
+      `- Input: [[${t("Pagina da leggere")}]]`,
+      `- Output: ${t("cosa produce il passo")}`,
+      `- ${t("Fatto quando")}: ${t("come si verifica che il passo è finito")}`,
+      ``,
+      t("Istruzioni del passo."),
+      ``,
+    ].join("\n");
+  }
+
   async function create(e: SubmitEvent) {
     e.preventDefault();
     busy = true;
@@ -57,7 +78,7 @@
       const r = await api.post<{ id: string }>(`/api/vaults/${encodeURIComponent(vaultId)}/pages`, {
         title: t,
         type,
-        body: `# ${t}\n\n`,
+        body: type === "process" ? processTemplate(t) : `# ${t}\n\n`,
         ...(classification !== "default" ? { classification: Number(classification) } : {}),
       });
       pageEvents.notify(r.id);

@@ -87,6 +87,13 @@ const BEST_PAGE = `(select a.page_id from aliases a join pages p on p.id = a.pag
 const TYPE_PREFIX: Record<string, string> = { entity: "ent", concept: "cpt", decision: "dec", source: "spg", synthesis: "syn", note: "pag" };
 const TYPE_FOLDER: Record<string, string> = { entity: "entities", concept: "concepts", decision: "decisions", source: "sources", synthesis: "syntheses", note: "notes" };
 
+/**
+ * Path of the "Parti da qui" page of a vault: written by a person, it says what the vault holds,
+ * its rules and where to look. `brain_overview` gives it to the agent first. The name follows the
+ * AGENTS.md convention of coding agents, so an Obsidian export works the same way offline.
+ */
+export const START_PAGE_PATH = "AGENTS.md";
+
 export function pageFolder(type: string): string {
   return TYPE_FOLDER[type.split("/")[0]!] ?? "notes";
 }

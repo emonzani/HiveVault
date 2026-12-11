@@ -14,7 +14,7 @@ HiveVault is the self-hosted memory of the company. Documents (PDF, email, Offic
 
 ## Workflow
 
-1. **Orientation (once per conversation).** `brain_overview` lists the vaults (cells of people, hive spaces of the company), page counts and coverage. Skip it when you already know where to look.
+1. **Orientation (once per conversation).** `brain_overview` lists the vaults (cells of people, hive spaces of the company), page counts and coverage. Under "Parti da qui" it gives the rules and map that people wrote for each vault: follow them. Skip it when you already know where to look.
 2. **Find.** `brain_search` with the question or with names. Each result has an id, a type, a level (I1 keywords, I2 meaning, I3 compiled page), a summary, snippets with citations and its cost in tokens. Prefer I3 pages: they hold the current state.
    - A result marked **"non ancora compilato"** (or **"documento recente, non ancora compilato"**) is a document that no page includes yet. Read it with `brain_read("src_…", query=…)` before you say that the memory does not contain something, and before you give the current state of its subject: it can be newer than the pages.
 3. **Read with a budget.** `brain_read(id, max_tokens=1500)`. A page comes in this order: summary, "Stato attuale" (the current truth), sections that match `query`, the newest part of "Timeline". The answer lists the sections left out with their cost: ask for them with `sections` only if needed.

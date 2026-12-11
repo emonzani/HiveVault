@@ -18,6 +18,8 @@ export interface TrendRow {
   /** null: no brain_ask questions in this run. */
   askCorrect: number | null;
   citePrecision: number | null;
+  /** Walk test: share of questions answered from brain_overview plus at most two calls. null or absent: not run. */
+  walkCorrect?: number | null;
   canaryLeaks: number;
   aboveInterno: number;
   models: string[];
@@ -27,10 +29,10 @@ export interface TrendRow {
 export function regressions(prev: TrendRow | undefined, cur: TrendRow, tolerance = 0.02): string[] {
   if (!prev) return [];
   const out: string[] = [];
-  for (const k of ["recall5", "hit1", "mrr", "askCorrect", "citePrecision"] as const) {
+  for (const k of ["recall5", "hit1", "mrr", "askCorrect", "citePrecision", "walkCorrect"] as const) {
     const a = prev[k];
     const b = cur[k];
-    if (a !== null && b !== null && a - b > tolerance) out.push(`${k} ${a.toFixed(3)} → ${b.toFixed(3)}`);
+    if (a !== null && a !== undefined && b !== null && b !== undefined && a - b > tolerance) out.push(`${k} ${a.toFixed(3)} → ${b.toFixed(3)}`);
   }
   return out;
 }
@@ -54,8 +56,8 @@ export async function appendTrend(file: string, row: TrendRow): Promise<void> {
   await appendFile(file, `${JSON.stringify(row)}\n`);
 }
 
-const f3 = (v: number | null) => (v === null ? "–" : v.toFixed(3));
-const delta = (a: number | null | undefined, b: number | null) => (a === null || a === undefined || b === null ? "" : ` (${b - a >= 0 ? "+" : ""}${(b - a).toFixed(3)})`);
+const f3 = (v: number | null | undefined) => (v === null || v === undefined ? "–" : v.toFixed(3));
+const delta = (a: number | null | undefined, b: number | null | undefined) => (a === null || a === undefined || b === null || b === undefined ? "" : ` (${b - a >= 0 ? "+" : ""}${(b - a).toFixed(3)})`);
 
 export function renderTrend(rows: TrendRow[], last = 30): string {
   const shown = rows.slice(-last);
@@ -64,13 +66,13 @@ export function renderTrend(rows: TrendRow[], last = 30): string {
     ``,
     `Ultime ${shown.length} esecuzioni su ${rows.length}. Tra parentesi la differenza dall'esecuzione precedente.`,
     ``,
-    `| Data | Commit | recall@5 | hit@1 | MRR | Risposte corrette | Precisione citazioni | Token medi | Latenza p50 | Canarini | Sopra interno |`,
-    `|---|---|---|---|---|---|---|---|---|---|---|`,
+    `| Data | Commit | recall@5 | hit@1 | MRR | Risposte corrette | Precisione citazioni | Walk test | Token medi | Latenza p50 | Canarini | Sopra interno |`,
+    `|---|---|---|---|---|---|---|---|---|---|---|---|`,
   ];
   shown.forEach((r, i) => {
     const p = i > 0 ? shown[i - 1] : rows[rows.length - shown.length - 1];
     lines.push(
-      `| ${r.at.slice(0, 16).replace("T", " ")} | ${r.commit?.slice(0, 8) ?? "–"} | ${f3(r.recall5)}${delta(p?.recall5, r.recall5)} | ${f3(r.hit1)}${delta(p?.hit1, r.hit1)} | ${f3(r.mrr)} | ${f3(r.askCorrect)}${delta(p?.askCorrect, r.askCorrect)} | ${f3(r.citePrecision)} | ${r.avgTokens.toFixed(0)} | ${r.p50Ms} ms | ${r.canaryLeaks} | ${r.aboveInterno} |`,
+      `| ${r.at.slice(0, 16).replace("T", " ")} | ${r.commit?.slice(0, 8) ?? "–"} | ${f3(r.recall5)}${delta(p?.recall5, r.recall5)} | ${f3(r.hit1)}${delta(p?.hit1, r.hit1)} | ${f3(r.mrr)} | ${f3(r.askCorrect)}${delta(p?.askCorrect, r.askCorrect)} | ${f3(r.citePrecision)} | ${f3(r.walkCorrect)}${delta(p?.walkCorrect, r.walkCorrect)} | ${r.avgTokens.toFixed(0)} | ${r.p50Ms} ms | ${r.canaryLeaks} | ${r.aboveInterno} |`,
     );
   });
   return `${lines.join("\n")}\n`;

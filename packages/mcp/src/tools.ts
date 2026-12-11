@@ -23,6 +23,7 @@ import {
   reliabilityOf,
   sections,
   slugify,
+  START_PAGE_PATH,
   withReader,
   type Principal,
   type Reliability,
@@ -105,6 +106,19 @@ const tok = (n: number) => `${n.toLocaleString("it-IT")} token`;
 // brain_overview
 // ---------------------------------------------------------------------------
 
+/** Token budget of one "Parti da qui" page in the overview, and of all of them together. */
+const START_PAGE_TOKENS = 600;
+const START_TOTAL_TOKENS = 2000;
+
+/** The text cut at a line end so that it fits the budget; `tokens` is the stored estimate of the whole text. */
+export function clipTokens(text: string, tokens: number, budget: number): { text: string; cut: boolean } {
+  if (tokens <= budget) return { text, cut: false };
+  const max = Math.floor((text.length * budget) / Math.max(1, tokens));
+  const head = text.slice(0, max);
+  const nl = head.lastIndexOf("\n");
+  return { text: (nl > max / 2 ? head.slice(0, nl) : head).trimEnd() + " …", cut: true };
+}
+
 export async function brainOverview(ctx: ToolContext): Promise<string> {
   const p = readerOf(ctx);
   if (!p.vaults.length) return "Nessun vault accessibile a questo account. Chiedi all'amministratore di concedere l'accesso.";
@@ -118,11 +132,16 @@ export async function brainOverview(ctx: ToolContext): Promise<string> {
     select p.id, p.title, v.slug as vault, to_char(p.updated_at, 'YYYY-MM-DD') as day
     from pages p join vaults v on v.id = p.vault_id
     where p.vault_id = any(${p.vaults}) and p.path not like '\\_inbox/%' order by p.updated_at desc limit 8`);
+  // the "Parti da qui" pages, under the reader's clearance like every other read
+  const starts = await withReader(ctx.sql, p, (tx) => tx<{ id: string; vault: string; name: string; body: string; tokens: number }[]>`
+    select p.id, v.slug as vault, v.name, p.body, p.tokens
+    from pages p join vaults v on v.id = p.vault_id
+    where p.vault_id = any(${p.vaults}) and p.path = ${START_PAGE_PATH} order by v.kind, v.name`);
   const lines = [
     `# HiveVault`,
     ``,
     `Memoria aziendale compilata in pagine collegate. Vedi solo le pagine «pubblico» e «interno» dei vault concessi a questo account.`,
-    `Flusso consigliato: brain_search → brain_read (con max_tokens) → brain_neighbors / brain_timeline. Cita ogni fatto con l'id tra ^[ ].`,
+    `Flusso consigliato: ${starts.length ? "leggi «Parti da qui» più sotto → " : ""}brain_search → brain_read (con max_tokens) → brain_neighbors / brain_timeline. Cita ogni fatto con l'id tra ^[ ].`,
     ``,
     `## Vault (${rows.length})`,
   ];
@@ -134,11 +153,25 @@ export async function brainOverview(ctx: ToolContext): Promise<string> {
     const folders = Object.entries(v.folders ?? {}).sort().map(([f, n]) => `${f} ${n}`).join(", ");
     lines.push(`- **${v.name}** \`${v.slug}\` (${v.kind === "space" ? "alveare" : "cella"}): ${pages} pagine${folders ? ` (${folders})` : ""}${cov}${v.updated ? ` · aggiornato ${v.updated}` : ""}`);
   }
+  if (starts.length) {
+    lines.push(``, `## Parti da qui`, ``, `Regole e mappa di ogni vault, scritte dalle persone che lo curano.`);
+    let left = START_TOTAL_TOKENS;
+    for (const st of starts) {
+      const budget = Math.min(START_PAGE_TOKENS, left);
+      if (budget < 50) {
+        lines.push(``, `### ${st.name} \`${st.vault}\``, `Oltre il budget della panoramica: brain_read ${st.id}.`);
+        continue;
+      }
+      const { text, cut } = clipTokens(st.body.replace(/^#\s+.*\n+/, "").trim(), st.tokens, budget);
+      left -= Math.min(st.tokens, budget);
+      lines.push(``, `### ${st.name} \`${st.vault}\` [${st.id}]`, ``, text, ...(cut ? [``, `(continua: brain_read ${st.id})`] : []));
+    }
+  }
   if (recent.length) {
     lines.push(``, `## Aggiornate di recente`, ...recent.map((r) => `- [${r.id}] ${r.title} · ${r.vault} · ${r.day}`));
   }
   lines.push(``, `Livelli: I1 cercabile per parole, I2 anche per significato, I3 compilato in pagine. Indici: risorse brain://<vault>/index e brain://<vault>/llms.txt; cosa è cambiato: brain://<vault>/changes?since=<data>.`);
-  audit(ctx, "mcp.overview", null, { vaults: rows.length });
+  audit(ctx, "mcp.overview", null, { vaults: rows.length, ...(starts.length ? { start: starts.map((x) => x.id) } : {}) });
   return lines.join("\n");
 }
 

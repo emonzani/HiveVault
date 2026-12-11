@@ -102,6 +102,9 @@ describe("MCP server", () => {
     const ris = await pages!.upsert({ vaultId: v.id, markdown: md(`Riservato ${run}`, "riservato", `Acme ${run} postazioni: margine del 40%.`) });
     await pages!.upsert({ vaultId: v.id, markdown: md(`Segreto ${run}`, "segreto", `Acme ${run} postazioni: piano di acquisizione.`) });
     await pages!.upsert({ vaultId: other.id, markdown: md(`Fuori ${run}`, "interno", `Acme ${run} postazioni in un altro vault.`) });
+    // "Parti da qui": the page at AGENTS.md of each readable vault comes with the overview
+    await pages!.upsert({ vaultId: v.id, path: "AGENTS.md", markdown: md(`Parti da qui ${run}`, "interno", `I clienti sono in entities/. Regola ${run}: cita sempre il contratto.`, "note") });
+    await pages!.upsert({ vaultId: other.id, path: "AGENTS.md", markdown: md(`Parti da qui altro ${run}`, "interno", `Regola nascosta ${run}.`, "note") });
     await new EmbeddingIndexer(sql!, dispatcher, { model: MOCK_EMBED_MODEL }).run(v.id);
 
     // an account with clearance "segreto": MCP still caps it at "interno"
@@ -122,6 +125,9 @@ describe("MCP server", () => {
     expect(overview).toContain(`Clienti MCP`);
     expect(overview).not.toContain("Altro");
     expect(overview).not.toContain(`Riservato ${run}`);
+    expect(overview).toContain("## Parti da qui");
+    expect(overview).toContain(`Regola ${run}: cita sempre il contratto.`);
+    expect(overview).not.toContain(`Regola nascosta ${run}`);
 
     const search = text(await client.callTool({ name: "brain_search", arguments: { query: `Acme ${run} postazioni` } }));
     expect(search).toContain(`[${acme.page.id}]`);

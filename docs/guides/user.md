@@ -73,6 +73,16 @@ If another person saves the same page while you write, the editor warns you. Cop
 
 Hive pages (badge "Hive · N cells") are written by the nightly cycle: to change them, edit your cell's page or ask a curator.
 
+### "Start here" page for agents
+
+Each vault can have one "Start here" page. The cloud agent reads it first, in `brain_overview`. Use it to tell the agent what the vault contains, which folders and pages are important, and which rules apply.
+
+1. Make a new page in the vault.
+2. In the frontmatter, add the line `path: AGENTS.md`.
+3. Keep the page short. The agent gets at most about 600 tokens of each page, and about 2000 tokens for all vaults together. The agent can read the rest with `brain_read`.
+
+The page has the same classification rules as other pages. The agent sees it only when it is "pubblico" or "interno" and the API account has that clearance.
+
 ## 8. Uploading documents
 
 1. Select **Upload documents**, or drag files into the window.

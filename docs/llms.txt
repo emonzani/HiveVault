@@ -9,7 +9,7 @@
 
 ## MCP tools
 
-- `brain_overview`: vaults, page counts, coverage, recent pages. Call it first.
+- `brain_overview`: vaults, page counts, coverage, the "Parti da qui" page of each vault (`AGENTS.md`: rules and map), recent pages. Call it first.
 - `brain_search`: hybrid search with filters; returns IDs, summaries, snippets with citations, and token costs.
 - `brain_read`: reads a page or document within a token budget; current state first.
 - `brain_neighbors`: links and backlinks, up to 2 hops.

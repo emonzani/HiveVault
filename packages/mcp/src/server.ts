@@ -52,7 +52,7 @@ export function createMcpServer(ctx: ToolContext, o: { version?: string } = {}):
     "brain_overview",
     {
       title: "Panoramica della memoria",
-      description: "Vault accessibili, pagine per categoria, copertura dei documenti (I1/I2/I3) e pagine aggiornate di recente. Usalo per primo se non conosci i vault.",
+      description: "Vault accessibili, pagine per categoria, copertura dei documenti (I1/I2/I3), le pagine «Parti da qui» dei vault (regole e mappa) e le pagine aggiornate di recente. Usalo per primo se non conosci i vault.",
       annotations: READ,
     },
     () => run(() => brainOverview(ctx)),

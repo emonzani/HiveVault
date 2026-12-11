@@ -28,6 +28,9 @@ describe("eval trend", () => {
   it("reports falls beyond the tolerance only", () => {
     expect(regressions(undefined, row({}))).toEqual([]);
     expect(regressions(row({}), row({ recall5: 0.96, hit1: 0.7, askCorrect: null }))).toEqual(["hit1 0.800 → 0.700"]);
+    // walk test: rows written before it existed have no value, which is not a fall
+    expect(regressions(row({}), row({ walkCorrect: 0.5 }))).toEqual([]);
+    expect(regressions(row({ walkCorrect: 0.8 }), row({ walkCorrect: 0.6 }))).toEqual(["walkCorrect 0.800 → 0.600"]);
   });
 
   it("appends runs and renders the table with the change", async () => {

@@ -11,21 +11,24 @@
  * 3. A sample goes to `brain_ask` (local chat model): correct answers, citation precision
  *    (cited passages that contain the expected answer), contradictions noticed.
  * 4. No canary may come back, by search or by id.
+ * 5. Walk test (ICM, arXiv 2603.16021): an agent with no memory gets the `brain_overview` text
+ *    and the question, may make at most two calls (brain_search, brain_read) and then answers.
+ *    It shows whether the memory leads an agent to the answer from its entry point.
  *
- * Usage: npx tsx bench/phase6/eval.ts [--corpus data/corpus/dev] [--ask 30] [--keep]
+ * Usage: npx tsx bench/phase6/eval.ts [--corpus data/corpus/dev] [--ask 30] [--walk 15] [--keep]
  *        [--min-recall5 0.95] [--min-hit1 0.75] [--min-correct 0.85] [--trend data/eval/trend.jsonl]
  * With a --min-* option the eval is a release gate: it exits with code 1 when a value is lower,
  * or when a canary or a result above "interno" comes back.
  * With --trend the run is appended to a JSON-lines file and `<file>.md` shows the last runs; a
  * fall of more than 0.02 from the previous run is reported (EVAL_COMMIT names the commit).
  * Needs the local embedding and reranker models (LOCAL_MODELS_ENABLED) and, for --ask, the
- * chat model. Stop the development server first: the eval starts its own model processes.
+ * chat model (also --walk). Stop the development server first: the eval starts its own model processes.
  */
 import "../../packages/db/src/env.ts"; // .env first: the model settings are read when the services start
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { estimateTokens } from "@cb/shared";
-import { brainAskRaw, brainRead, brainSearch, brainSearchRaw, MCP_MAX_CLASSIFICATION, ToolError, type ToolContext } from "@cb/mcp";
+import { brainAskRaw, brainOverview, brainRead, brainSearch, brainSearchRaw, MCP_MAX_CLASSIFICATION, ToolError, type ToolContext } from "@cb/mcp";
 import { normalizeTitle } from "@cb/brain";
 import { recordTrend } from "./trend.ts";
 import { loadServerConfig } from "../../packages/server/src/config.ts";
@@ -38,6 +41,7 @@ const opt = (k: string, d: string) => {
 };
 const CORPUS = opt("corpus", "data/corpus/dev");
 const ASK = Number(opt("ask", "30"));
+const WALK = Number(opt("walk", "15"));
 const KEEP = args.includes("--keep");
 const TREND = opt("trend", "");
 const MIN = { recall5: Number(opt("min-recall5", "0")), hit1: Number(opt("min-hit1", "0")), correct: Number(opt("min-correct", "0")) };
@@ -269,6 +273,93 @@ const citePrecision = askRows.reduce((a, r) => a + r.goodCites, 0) / Math.max(1,
 const contraRows = askRows.filter((r) => r.contradiction);
 
 // ---------------------------------------------------------------------------
+// 5. Walk test: from brain_overview to the answer in at most two calls
+// ---------------------------------------------------------------------------
+const WALK_CALLS = 2;
+const WALK_SYSTEM =
+  "Sei un agente senza memoria che usa HiveVault. Hai la panoramica della memoria e una domanda. " +
+  `Puoi fare al massimo ${WALK_CALLS} chiamate, una per messaggio. Rispondi sempre con un solo oggetto JSON e nient'altro:\n` +
+  '{"azione":"cerca","query":"…"} esegue brain_search;\n' +
+  '{"azione":"leggi","id":"…","query":"…"} esegue brain_read su un id restituito da una ricerca;\n' +
+  '{"azione":"rispondi","risposta":"…"} chiude con la risposta breve, in italiano. Se non la trovi, scrivi che la memoria non lo sa.';
+interface WalkRow {
+  q: Question;
+  correct: boolean;
+  calls: number;
+  /** The model did not give a valid action and the walk stopped. */
+  invalid: boolean;
+  tokens: number;
+  answer: string;
+}
+/** The action of a model message; null when it is not one of the three actions. */
+function walkAction(text: string): { azione: "cerca" | "leggi" | "rispondi"; query?: string; id?: string; risposta?: string } | null {
+  const m = /\{[\s\S]*\}/.exec(text.replace(/<think>[\s\S]*?<\/think>/g, "").replace(/```(?:json)?/g, ""));
+  if (!m) return null;
+  try {
+    const a = JSON.parse(m[0]) as Record<string, unknown>;
+    const azione = String(a.azione ?? "");
+    if (azione === "cerca" && typeof a.query === "string" && a.query.trim()) return { azione, query: a.query };
+    if (azione === "leggi" && typeof a.id === "string" && a.id.trim()) return { azione, id: a.id.trim(), ...(typeof a.query === "string" ? { query: a.query } : {}) };
+    if (azione === "rispondi" && typeof a.risposta === "string") return { azione, risposta: a.risposta };
+  } catch {
+    // not JSON
+  }
+  return null;
+}
+const walkRows: WalkRow[] = [];
+if (chatUp && WALK > 0) {
+  const overview = await brainOverview(ctx);
+  const step = Math.max(1, Math.floor(questions.length / WALK));
+  for (const q of questions.filter((_, i) => i % step === 0).slice(0, WALK)) {
+    const messages: { role: "system" | "user" | "assistant"; content: string }[] = [
+      { role: "system", content: WALK_SYSTEM },
+      { role: "user", content: `${overview}\n\nDomanda: ${q.question}` },
+    ];
+    let calls = 0;
+    let tokens = 0;
+    let answer = "";
+    let invalid = false;
+    for (;;) {
+      const res = await s.models.dispatcher.chat({ messages, maxTokens: 400, temperature: 0, thinking: false }, { priority: 0 });
+      tokens += res.usage.promptTokens + res.usage.completionTokens;
+      const a = walkAction(res.content);
+      if (!a) {
+        invalid = true;
+        break;
+      }
+      if (a.azione === "rispondi") {
+        answer = a.risposta!;
+        break;
+      }
+      if (calls >= WALK_CALLS) {
+        // over the limit: one last chance to answer with what it has
+        messages.push({ role: "assistant", content: res.content }, { role: "user", content: "Hai finito le chiamate: rispondi ora con l'azione rispondi." });
+        const last = await s.models.dispatcher.chat({ messages, maxTokens: 400, temperature: 0, thinking: false }, { priority: 0 });
+        tokens += last.usage.promptTokens + last.usage.completionTokens;
+        const l = walkAction(last.content);
+        if (l?.azione === "rispondi") answer = l.risposta!;
+        else invalid = true;
+        break;
+      }
+      calls++;
+      let result: string;
+      try {
+        result = a.azione === "cerca" ? await brainSearch(ctx, { query: a.query!, limit: 5, max_tokens: 1500 }) : await brainRead(ctx, { id: a.id!, max_tokens: 1500, ...(a.query ? { query: a.query } : {}) });
+      } catch (e) {
+        if (!(e instanceof ToolError)) throw e;
+        result = `Errore: ${e.message}`;
+      }
+      const left = WALK_CALLS - calls;
+      messages.push({ role: "assistant", content: res.content }, { role: "user", content: `${result}\n\n${left ? `Chiamate rimaste: ${left}.` : "Chiamate finite: rispondi ora."}` });
+    }
+    walkRows.push({ q, correct: !invalid && answered(answer, q.answer), calls, invalid, tokens, answer });
+    log(`walk ${q.id} ${walkRows.at(-1)!.correct ? "✓" : "✗"} ${calls} chiamate${invalid ? " · azione non valida" : ""}`);
+  }
+}
+const walkN = walkRows.length;
+const walkCorrect = walkRows.filter((r) => r.correct).length / Math.max(1, walkN);
+
+// ---------------------------------------------------------------------------
 // Report
 // ---------------------------------------------------------------------------
 const pct = (x: number) => `${(x * 100).toFixed(1).replace(".", ",")}%`;
@@ -315,6 +406,20 @@ const md = [
       ]
     : [chatUp ? "Nessuna domanda eseguita." : "Modello di chat non disponibile: parte saltata."]),
   ``,
+  `## Walk test (agente senza memoria: brain_overview e al massimo ${WALK_CALLS} chiamate)`,
+  ``,
+  ...(walkN
+    ? [
+        `| Misura | Valore |`,
+        `|---|---|`,
+        `| Domande | ${walkN} |`,
+        `| Risposte corrette | ${pct(walkCorrect)} |`,
+        `| Chiamate medie | ${(walkRows.reduce((a, r) => a + r.calls, 0) / walkN).toFixed(1).replace(".", ",")} |`,
+        `| Azioni non valide del modello | ${walkRows.filter((r) => r.invalid).length} |`,
+        `| Token medi del modello per domanda | ${(walkRows.reduce((a, r) => a + r.tokens, 0) / walkN).toFixed(0)} |`,
+      ]
+    : [chatUp ? "Nessuna domanda eseguita." : "Modello di chat non disponibile: parte saltata."]),
+  ``,
   `## Domande non trovate nei primi 5`,
   ``,
   ...rows
@@ -325,7 +430,7 @@ const md = [
 ].join("\n");
 await mkdir("docs/spikes", { recursive: true });
 await writeFile("docs/spikes/phase6-eval.md", md);
-await writeFile(path.join("data", `phase6-eval-${run}.json`), JSON.stringify({ rows: rows.map((r) => ({ id: r.q.id, kind: r.q.kind, rank: r.rank, top: r.top, tokens: r.tokens })), ask: askRows.map((r) => ({ id: r.q.id, question: r.q.question, expected: r.q.answer, answer: r.answer, correct: r.correct, cites: r.cites, good: r.goodCites, contradiction: r.contradiction })) }, null, 2));
+await writeFile(path.join("data", `phase6-eval-${run}.json`), JSON.stringify({ rows: rows.map((r) => ({ id: r.q.id, kind: r.q.kind, rank: r.rank, top: r.top, tokens: r.tokens })), ask: askRows.map((r) => ({ id: r.q.id, question: r.q.question, expected: r.q.answer, answer: r.answer, correct: r.correct, cites: r.cites, good: r.goodCites, contradiction: r.contradiction })), walk: walkRows.map((r) => ({ id: r.q.id, question: r.q.question, expected: r.q.answer, answer: r.answer, correct: r.correct, calls: r.calls, invalid: r.invalid })) }, null, 2));
 log("rapporto: docs/spikes/phase6-eval.md");
 
 if (!KEEP) await s.vaults.delete(vault.id);
@@ -344,6 +449,7 @@ if (TREND) {
     p50Ms: p50,
     askCorrect: askN ? askCorrect : null,
     citePrecision: allCites ? citePrecision : null,
+    walkCorrect: walkN ? walkCorrect : null,
     canaryLeaks,
     aboveInterno,
     models: eps.map((e) => e.id),

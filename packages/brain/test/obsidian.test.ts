@@ -71,7 +71,7 @@ describe("obsidian export / import", () => {
     const ps = new PageStore(sql!, { minTokens: 1 });
     const v = await vs.create({ kind: "space", slug: `obs-s-${run}`, name: "Con regole" });
     const st = await ps.upsert({ vaultId: v.id, path: "AGENTS.md", markdown: "---\ntitle: Parti da qui\n---\nRegola: cita il contratto.\n" });
-    await ps.upsert({ vaultId: v.id, markdown: "---\ntitle: Context\n---\nUna nota che si chiama come la mappa.\n" });
+    await ps.upsert({ vaultId: v.id, markdown: "---\ntitle: Context\ngenerated: hivevault\n---\nUna nota che si chiama come la mappa e porta il segno dei file generati.\n" });
     const out = path.join(tmp, "export-start");
     await exportVault(sql!, v.id, out);
     expect(parseDocument(await readFile(path.join(out, "AGENTS.md"), "utf8")).frontmatter).toMatchObject({ id: st.page.id });

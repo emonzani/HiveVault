@@ -305,7 +305,14 @@ async function readStep(ctx: ToolContext, p: Principal, id: string, n: number, b
   const st = steps.find((s) => s.n === n);
   if (!st) throw new ToolError(`La procedura «${page.title}» non ha il passo ${n}. Passi: ${steps.map((s) => `${s.n}. ${s.title}`).join("; ") || "nessuno"}.`);
   audit(ctx, "page.read", page.id, { classification: page.classification, step: n });
-  let used = estimateTokens(st.text) + 80;
+  // the step text stays inside the budget too: half of it when the step has inputs to read
+  const stepBudget = Math.max(100, (st.inputs.length ? Math.floor(budget / 2) : budget) - 80);
+  const stepTokens = estimateTokens(st.text);
+  const clipped = clipTokens(st.text, stepTokens, stepBudget);
+  const stepText = clipped.cut ? `${clipped.text}\n(passo tagliato: leggilo intero con brain_read sections=["${st.sectionId}"])` : st.text;
+  let used = Math.min(stepTokens, stepBudget) + 80;
+  // an input resolves in the vault of the process first, like the links of the page
+  const home: Principal = { ...p, vaults: [page.vaultId] };
   const blocks: string[] = [];
   const missing: string[] = [];
   const over: string[] = [];
@@ -316,7 +323,8 @@ async function readStep(ctx: ToolContext, p: Principal, id: string, n: number, b
       over.push(name);
       continue;
     }
-    const r = await readPage(ctx.sql, p, inp.target, { maxTokens: share, query: st.title, ...(inp.section ? { sections: [inp.section] } : {}) });
+    const opts = { maxTokens: share, query: st.title, ...(inp.section ? { sections: [inp.section] } : {}) };
+    const r = (await readPage(ctx.sql, home, inp.target, opts)) ?? (await readPage(ctx.sql, p, inp.target, opts));
     if (!r) {
       missing.push(name);
       continue;
@@ -331,7 +339,7 @@ async function readStep(ctx: ToolContext, p: Principal, id: string, n: number, b
     `[${page.id}] procedura «${page.title}» · ${CLASS[page.classification]} · passo ${n} di ${steps.length} · qui ${tok(used)}`,
     `Cita il passo come ^[${page.id}#${st.sectionId}] e gli input con il loro id.`,
     ``,
-    st.text,
+    stepText,
     ...(blocks.length ? [``, `---`, `## Input del passo (${blocks.length} di ${st.inputs.length})`, ``, blocks.join("\n\n")] : []),
     ...(st.declaresInputs && !st.inputs.length ? [``, `Il passo non dichiara pagine di input.`] : []),
     ...(!st.declaresInputs ? [``, `Il passo non dichiara i suoi input (riga «Input:»): cerca con brain_search quello che serve.`] : []),

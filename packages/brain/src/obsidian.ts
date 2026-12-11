@@ -77,6 +77,8 @@ export async function exportVault(sql: Sql, vaultId: string, dir: string): Promi
 
   for (const p of pages) {
     const fm: Record<string, unknown> = { ...(p.frontmatter as Record<string, unknown>) };
+    // the mark of generated files would make the import skip this page
+    if (fm.generated === GENERATED_MARK) delete fm.generated;
     fm.id = p.id;
     fm.title = p.title;
     fm.type = p.type;

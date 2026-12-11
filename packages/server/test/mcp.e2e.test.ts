@@ -166,6 +166,22 @@ describe("MCP server", () => {
     expect(step2).toContain("È l'ultimo passo della procedura.");
     expect((await client.callTool({ name: "brain_read", arguments: { id: proc.page.id, step: 3 } })).isError).toBe(true);
     expect(text(await client.callTool({ name: "brain_read", arguments: { id: acme.page.id, step: 1 } }))).toMatch(/non è una procedura/);
+    // an input resolves in the vault of the process first, even when another readable vault has a
+    // more important page with the same name
+    const twin = await pages!.upsert({ vaultId: other.id, markdown: md(`Acme ${run}`, "interno", `## Stato attuale\n- Postazioni: 999`) });
+    await sql!`update pages set importance = 1 where id = ${twin.page.id}`;
+    const { client: both } = await account(["read"], [v.id, other.id], 1);
+    const home = text(await both.callTool({ name: "brain_read", arguments: { id: proc.page.id, step: 1 } }));
+    expect(home).toContain(`[${acme.page.id}]`);
+    expect(home).not.toContain("Postazioni: 999");
+    // a long step is cut to the budget and says how to read it whole
+    const long = await pages!.upsert({
+      vaultId: v.id,
+      markdown: md(`Lungo ${run}`, "interno", `## 1. Scrivi\n- Input: nessuno\n- Output: testo\n- Fatto quando: fatto\n\n${"Una riga di istruzioni del passo.\n".repeat(400)}`, "process"),
+    });
+    const cut = text(await client.callTool({ name: "brain_read", arguments: { id: long.page.id, step: 1, max_tokens: 300 } }));
+    expect(cut).toContain('passo tagliato: leggilo intero con brain_read sections=["1-scrivi"]');
+    expect(cut.length).toBeLessThan(2500);
 
     const denied = await client.callTool({ name: "brain_read", arguments: { id: ris.page.id } });
     expect(denied.isError).toBe(true);

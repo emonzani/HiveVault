@@ -279,7 +279,8 @@ export function mergePage(i: MergeInput): MergeOutput {
       out.updated++;
     } else if (i.sourceDate && before && i.sourceDate < before) {
       moved.push(`- ${i.sourceDate} · ${f.label}: ${f.value} ${cite(f.chunk)}`);
-    } else {
+    } else if (!lines.slice(state.head, state.end).includes(`> - ${f.value} ${cite(f.chunk)}`)) {
+      // (a compile that runs again finds the block it wrote)
       conflicts.push(`> [!conflict] ${cur.label}`, `> - ${cur.value} ${cur.cites.join(" ")}`.trimEnd(), `> - ${f.value} ${cite(f.chunk)}`, "");
       out.conflicts++;
     }

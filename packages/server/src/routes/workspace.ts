@@ -14,6 +14,7 @@ import {
   graph,
   listPages,
   PageStore,
+  PageVersionError,
   parseDocument,
   PERSONAL,
   recentPages,
@@ -69,6 +70,12 @@ function keepGeneratedMarks(cur: { frontmatter: Record<string, unknown>; path: s
   return serializeDocument(fm, doc.body);
 }
 
+/** Another save came between the version check and the write. */
+const changedMeanwhile = (e: unknown): never => {
+  if (e instanceof PageVersionError) throw new AuthError("conflict", "La pagina è cambiata in questo momento: ricarica e riprova.");
+  throw e;
+};
+
 export function workspaceRoutes(app: FastifyInstance, sql: Sql, auth: AuthService, o: { digestAvailable?: boolean } = {}): void {
   const pages = new PageStore(sql);
   const reader = (req: FastifyRequest, only?: string[]) => {
@@ -82,9 +89,16 @@ export function workspaceRoutes(app: FastifyInstance, sql: Sql, auth: AuthServic
     if (classification > AGENT_MAX_CLASSIFICATION) return false;
     const [r] = await sql<{ ok: boolean }[]>`
       select exists(
-        select 1 from principals pr join vault_grants g on g.principal_id = pr.id
+        select 1 from principals pr join vaults v on v.id = ${vaultId} left join principals u on u.id = pr.user_id
         where pr.kind = 'api' and pr.status = 'active' and (pr.expires_at is null or pr.expires_at > now())
-          and pr.scopes && array['read', 'write', 'ingest']::text[] and pr.clearance >= ${classification} and g.vault_id = ${vaultId}
+          and pr.scopes && array['read', 'write', 'ingest']::text[] and pr.clearance >= ${classification}
+          -- a key bound to a user: the user must be usable too, and lends the key its own access (Access.apiContext)
+          and (pr.user_id is null or (u.status = 'active' and (u.expires_at is null or u.expires_at > now()) and u.clearance >= ${classification}))
+          and (exists (select 1 from vault_grants g where g.vault_id = v.id and g.principal_id = pr.id)
+            or (u.id is not null and coalesce(v.owner, '') not like 'user:%' and (
+              u.role = 'admin'
+              or exists (select 1 from vault_grants g where g.vault_id = v.id and (g.principal_id = u.id or g.principal_id in (select team_id from team_members where member_id = u.id)))
+              or exists (select 1 from team_members m where m.member_id = u.id and v.owner = 'team:' || m.team_id))))
       ) as ok`;
     return !!r?.ok;
   }
@@ -274,7 +288,9 @@ export function workspaceRoutes(app: FastifyInstance, sql: Sql, auth: AuthServic
       if (cur.version !== req.body.baseVersion) {
         throw new AuthError("conflict", `La pagina è stata modificata (versione ${cur.version}) mentre la stavi scrivendo.`);
       }
-      const r = await pages.upsert({ vaultId: cur.vaultId, id: req.params.id, markdown, author: a.principal.id });
+      const asId = parseDocument(markdown).frontmatter.id;
+      if (asId !== undefined && asId !== req.params.id) throw new AuthError("invalid_request", "Il frontmatter ha l'id di un'altra pagina: toglilo e salva di nuovo.");
+      const r = await pages.upsert({ vaultId: cur.vaultId, id: req.params.id, markdown, author: a.principal.id, ifVersion: cur.version }).catch(changedMeanwhile);
       let rectification: { itemId: string } & RectificationTargets | undefined;
       if (r.changed && gen) {
         // the wrong data comes from the cited pages and documents: they must be corrected too
@@ -315,7 +331,7 @@ export function workspaceRoutes(app: FastifyInstance, sql: Sql, auth: AuthServic
       const old = await version(sql, p, req.params.id, req.body.version);
       if (!old) throw new AuthError("not_found", "Versione non trovata.");
       const markdown = serializeDocument({ ...old.frontmatter, id: req.params.id, title: old.title }, old.body);
-      const r = await pages.upsert({ vaultId: cur.vaultId, id: req.params.id, markdown, author: a.principal.id });
+      const r = await pages.upsert({ vaultId: cur.vaultId, id: req.params.id, markdown, author: a.principal.id, ifVersion: cur.version }).catch(changedMeanwhile);
       await auth.audit.writeNow({ principalId: a.principal.id, action: "page.restore", resource: r.page.id, ...meta(req), data: { from: req.body.version, version: r.page.version } });
       return { id: r.page.id, version: r.page.version, changed: r.changed };
     },

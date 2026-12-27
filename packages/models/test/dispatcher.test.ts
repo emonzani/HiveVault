@@ -299,3 +299,22 @@ describe("ModelDispatcher pools (M4)", () => {
     });
   });
 });
+
+describe("requests refused by the server", () => {
+  it("a 400 fails its own job once and leaves the endpoint up for the others", async () => {
+    const ep = new MockEndpoint({
+      kind: "chat",
+      script: (req) => {
+        if (String(req.messages[0]!.content) === "troppo lungo") throw Object.assign(new Error("HTTP 400"), { status: 400 });
+        return { content: "ok" };
+      },
+    });
+    const d = new ModelDispatcher({ expected: {} });
+    await d.addEndpoint(ep);
+    const ask = (content: string) => d.chat({ messages: [{ role: "user", content }] }, { priority: 1 });
+    for (let i = 0; i < 3; i++) await expect(ask("troppo lungo")).rejects.toThrow("HTTP 400");
+    expect(ep.calls).toBe(3);
+    expect((await ask("breve")).content).toBe("ok");
+    d.stop();
+  });
+});

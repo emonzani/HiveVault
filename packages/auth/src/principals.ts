@@ -191,7 +191,7 @@ export class Principals {
       return p!;
     } catch (e) {
       if ((e as { code?: string }).code === "23505") throw new AuthError("conflict", `Il nome "${row.name}" è già in uso.`);
-      if ((e as { code?: string }).code === "23514") throw new AuthError("invalid_request", "Valori non validi.");
+      if ((e as { code?: string }).code === "23514" || (e as { code?: string }).code === "22P02") throw new AuthError("invalid_request", "Valori non validi.");
       throw e;
     }
   }
@@ -242,7 +242,7 @@ export class Principals {
         update principals set ${this.sql(set as never)} where id = ${id} returning ${this.sql.unsafe(PRINCIPAL_COLS)}`;
       return row!;
     } catch (e) {
-      if ((e as { code?: string }).code === "23514") throw new AuthError("invalid_request", "Valori non validi.");
+      if ((e as { code?: string }).code === "23514" || (e as { code?: string }).code === "22P02") throw new AuthError("invalid_request", "Valori non validi.");
       throw e;
     }
   }

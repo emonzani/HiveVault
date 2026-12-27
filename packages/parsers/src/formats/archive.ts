@@ -12,7 +12,8 @@ const MAX_MEMBER = 500 * 1024 ** 2;
 
 export const zipParser: Parser = {
   id: "zip",
-  version: "1",
+  // 2: the files inside were lost by the worker pool; parsing again stores them
+  version: "2",
   async parse(data, ctx) {
     const zip = await JSZip.loadAsync(data);
     const files = Object.values(zip.files).filter((f) => !f.dir && !/(^|\/)(__MACOSX|\.DS_Store|Thumbs\.db)/.test(f.name));

@@ -12,7 +12,7 @@
 
   let {
     owner = $bindable(""),
-    /** Display name of a user owner (the value holds its id). */
+    /** Display name of a user or team owner (the value holds its id). */
     ownerLabel = null,
     /** False while the kind is chosen but the name is missing or not picked. */
     complete = $bindable(true),
@@ -24,7 +24,7 @@
   const [start, startLabel] = untrack(() => [/^(user|project|team|edge):(.+)$/.exec(owner), ownerLabel] as const);
   let kind = $state<Kind | "">((start?.[1] as Kind) ?? "");
   let value = $state(start?.[2] ?? "");
-  let text = $state(start ? (start[1] === "user" ? (startLabel ?? start[2]!) : start[2]!) : "");
+  let text = $state(start ? (startLabel ?? start[2]!) : "");
 
   $effect(() => {
     owner = kind && value ? `${kind}:${value}` : "";

@@ -37,13 +37,15 @@ async function verify(): Promise<void> {
   // 1. reference state and the first marker, then a fresh differential backup
   psql(`create table if not exists backup_check (run text, n int, at timestamptz default now())`);
   psql(`insert into backup_check (run, n) values ('${run}', 1)`);
-  const counts = (q: (sql: string) => string) =>
-    Object.fromEntries(["principals", "vaults", "pages", "page_versions", "sources", "audit_log", "metric_series"].map((t) => [t, Number(q(`select count(*) from ${t}`))]));
+  const TABLES = ["principals", "vaults", "pages", "page_versions", "sources", "audit_log", "metric_series"];
+  const COUNTS = `json_build_object(${TABLES.map((t) => `'${t}', (select count(*) from ${t})`).join(", ")})`;
   pgbr("--type=diff", "backup");
   // 2. the target time; the second marker is written after it and must not come back
   psql(`select pg_switch_wal()`);
-  const target = psql(`select to_char(clock_timestamp(), 'YYYY-MM-DD HH24:MI:SS.US+00') from (select pg_sleep(1.1)) s`);
-  const before = counts(psql);
+  execFileSync("node", ["-e", "setTimeout(()=>{},1100)"]);
+  // time and counts in one statement: on a server in use rows arrive between two of them
+  const [target = "", ...json] = psql(`select to_char(now(), 'YYYY-MM-DD HH24:MI:SS.US+00') || '|' || ${COUNTS}::text`).split("|");
+  const before = JSON.parse(json.join("|")) as Record<string, number>;
   execFileSync("node", ["-e", "setTimeout(()=>{},1200)"]);
   psql(`insert into backup_check (run, n) values ('${run}', 2)`);
   psql(`select pg_switch_wal()`);
@@ -87,7 +89,7 @@ async function verify(): Promise<void> {
     }
     if (!ready) throw new Error("il database ripristinato non si è avviato in 10 minuti");
     const markers = q(`select string_agg(n::text, ',' order by n) from backup_check where run = '${run}'`);
-    const after = counts(q);
+    const after = JSON.parse(q(`select ${COUNTS}::text`)) as Record<string, number>;
     const integrity = q(`select count(*) from pages p where not exists (select 1 from vaults v where v.id = p.vault_id)`);
     const vectorRows = q(`select count(*) from chunks where embedding is not null`);
     const ok = markers === "1" && JSON.stringify(after) === JSON.stringify(before) && integrity === "0";

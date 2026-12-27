@@ -27,6 +27,9 @@ export interface RenderEnv extends Record<string, unknown> {
   headings?: { id: string; level: number; title: string }[];
 }
 
+/** A citation of a page (^[page#block]), not of a source. */
+export const PAGE_REF = /^(ent|cpt|dec|syn|pag|spg|prc)_/;
+
 export function slugify(s: string): string {
   return normalizeTitle(s).replace(/\s+/g, "-").slice(0, 96) || "pagina";
 }
@@ -128,6 +131,7 @@ function taskRule(state: StateCore): void {
 /** Heading ids identical to the server section ids. */
 function headingIdRule(state: StateCore): void {
   const used = new Map<string, number>();
+  const taken = new Set<string>();
   const env = state.env as RenderEnv;
   const tokens = state.tokens;
   for (let i = 0; i < tokens.length; i++) {
@@ -136,9 +140,11 @@ function headingIdRule(state: StateCore): void {
     const inline = tokens[i + 1]!;
     const title = inline.content.trim();
     const base = slugify(title);
-    const n = used.get(base) ?? 0;
-    used.set(base, n + 1);
-    const id = n === 0 ? base : `${base}-${n + 1}`;
+    let n = (used.get(base) ?? 0) + 1;
+    let id = n === 1 ? base : `${base}-${n}`;
+    while (taken.has(id)) id = `${base}-${++n}`; // "Fase", "Fase", "Fase 2"
+    used.set(base, n);
+    taken.add(id);
     t.attrSet("id", id);
     env.headings?.push({ id, level: Number(t.tag.slice(1)), title: plain(inline) });
   }
@@ -185,7 +191,7 @@ md.renderer.rules.citation = (tokens, idx, _o, e) => {
   const c = env.citations?.get(ref);
   const n = order.get(ref)!;
   // provenance of hive pages: a page of a cell the reader cannot open is not a broken source
-  const cls = c && c.kind !== "unknown" ? "cite" : /^(ent|cpt|dec|syn|pag|spg)_/.test(ref) ? "cite private" : "cite missing";
+  const cls = c && c.kind !== "unknown" ? "cite" : PAGE_REF.test(ref) ? "cite private" : "cite missing";
   return `<button type="button" class="${cls}" data-cite="${esc(ref)}" aria-label="Fonte ${n}${c?.name ? `: ${esc(c.name)}` : ""}">${n}</button>`;
 };
 

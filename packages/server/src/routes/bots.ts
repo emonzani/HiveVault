@@ -15,7 +15,7 @@
  */
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { FastifyInstance } from "fastify";
-import { base32Encode, type AuthService } from "@cb/auth";
+import { base32Encode, isUsable, type AuthService } from "@cb/auth";
 import type { PageStore, SearchEngine } from "@cb/brain";
 import type { Sql } from "@cb/db";
 import { brainAskRaw, ToolError } from "@cb/mcp";
@@ -160,7 +160,7 @@ export function botRoutes(app: FastifyInstance, d: BotDeps): void {
 
       const [linked] = await d.sql<{ principalId: string }[]>`select principal_id as "principalId" from bot_links where provider = 'mattermost' and external_id = ${userId}`;
       const principal = linked ? await d.auth.principals.get(linked.principalId) : undefined;
-      if (!principal || principal.kind !== "user" || principal.status !== "active") {
+      if (!principal || principal.kind !== "user" || !isUsable(principal)) {
         return ephemeral("Il tuo account Mattermost non è collegato alla memoria aziendale. In HiveVault apri «Il mio account», crea un codice per Mattermost e scrivi `/memoria collega <codice>`.");
       }
       if (asking.has(principal.id)) return ephemeral("Sto ancora rispondendo alla tua domanda precedente: aspetta la risposta.");

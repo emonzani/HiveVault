@@ -269,6 +269,8 @@ describe("rate limiting", () => {
     }
     expect(codes.slice(0, 3)).toEqual([200, 200, 200]);
     expect(codes[4]).toBe(429);
+    // the same handler with an encoded path counts in the same bucket
+    expect((await limited.inject({ method: "GET", url: `/api/%61uth/challenge?username=rl-${run}`, remoteAddress: "10.9.9.9" })).statusCode).toBe(429);
     await limited.close();
   });
 

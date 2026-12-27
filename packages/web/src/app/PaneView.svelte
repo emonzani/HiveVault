@@ -88,7 +88,7 @@
         {:else if v.kind === "source"}
           <SourceView tabId={tab.id} id={v.id} chunk={v.chunk} />
         {:else if v.kind === "inbox"}
-          <InboxView tab={v.tab ?? "inbox"} />
+          <InboxView tabId={tab.id} tab={v.tab ?? "inbox"} />
         {:else if v.kind === "agent"}
           <AgentView />
         {:else if v.kind === "history"}

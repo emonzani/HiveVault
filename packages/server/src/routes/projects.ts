@@ -11,7 +11,7 @@
  */
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { Access, AuthError, type AuthService } from "@cb/auth";
-import { extractCitations, PageStore, withReader, type VaultStore } from "@cb/brain";
+import { CLASSIFICATIONS, extractCitations, PageStore, PageVersionError, withReader, type VaultStore } from "@cb/brain";
 import type { Sql } from "@cb/db";
 import { SourceError, type IngestService } from "@cb/ingest";
 import { meta, requireAuth } from "../http.ts";
@@ -178,7 +178,11 @@ export function projectRoutes(app: FastifyInstance, sql: Sql, auth: AuthService,
     async (req) => {
       const section = sectionOf(req.params.section);
       const { a, v } = await project(req, req.params.slug, "write");
-      const [cur] = await sql<{ id: string; version: number }[]>`select id, version from pages where vault_id = ${v.id} and path = ${pathOf(section)}`;
+      const [found] = await sql<{ id: string }[]>`select id from pages where vault_id = ${v.id} and path = ${pathOf(section)}`;
+      const [cur] = await withReader(sql, Access.toReader(a.ctx, [v.id]), (tx) => tx<{ id: string; version: number; classification: number; frontmatter: Record<string, unknown> }[]>`
+        select id, version, classification, frontmatter from pages where vault_id = ${v.id} and path = ${pathOf(section)}`);
+      // a person raised its classification above this account
+      if (found && !cur) throw new AuthError("forbidden", "Questa sezione ha una classificazione che questo account non può leggere: non può nemmeno riscriverla.");
       if (cur && req.body.baseVersion !== cur.version) {
         throw new AuthError("conflict", `La sezione è alla versione ${cur.version}${req.body.baseVersion ? `, non alla ${req.body.baseVersion}` : ""}: leggila di nuovo e scrivi sopra quella.`);
       }
@@ -194,11 +198,18 @@ export function projectRoutes(app: FastifyInstance, sql: Sql, auth: AuthService,
           tldr: req.body.summary.replace(/\s+/g, " ").trim(),
           tags: ["progetto", section],
           project_section: section,
+          // what a person decided about who reads the page stays
+          ...(cur ? { classification: CLASSIFICATIONS[cur.classification] } : {}),
+          ...(cur?.frontmatter.visibility !== undefined ? { visibility: cur.frontmatter.visibility } : {}),
           written_by: a.principal.name,
           ...(req.body.commit ? { commit: req.body.commit } : {}),
         },
         body: `${body}\n`,
         author: a.principal.id,
+        ...(cur ? { ifVersion: cur.version } : {}),
+      }).catch((e) => {
+        if (e instanceof PageVersionError) throw new AuthError("conflict", "La sezione è cambiata in questo momento: leggila di nuovo e scrivi sopra quella.");
+        throw e;
       });
       await auth.audit.writeNow({ principalId: a.principal.id, action: "project.doc.write", resource: r.page.id, ...meta(req), data: { vault: v.id, section, version: r.page.version, tokens: r.page.tokens } });
       // what the text links or cites and the vault does not have: the agent can fix it now

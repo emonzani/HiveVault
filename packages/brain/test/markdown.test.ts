@@ -258,3 +258,17 @@ describe("chunker", () => {
     expect(body.slice(c!.start, c!.end)).toBe("Primo paragrafo.\n\nSecondo paragrafo.");
   });
 });
+
+describe("ids and sizes", () => {
+  it("gives every section its own id, also when a title looks like a numbered one", () => {
+    const ids = sections("## Fase\na\n\n## Fase\nb\n\n## Fase 2\nc\n").map((s) => s.id);
+    expect(new Set(ids).size).toBe(3);
+  });
+
+  it("splits a long list without sentences and loses no line", () => {
+    const lines = Array.from({ length: 600 }, (_, i) => `- voce numero ${i} senza punto finale`);
+    const chunks = chunkMarkdown(`# Elenco\n\n${lines.join("\n")}\n`);
+    expect(Math.max(...chunks.map((c) => estimateTokens(c.text)))).toBeLessThan(1000);
+    for (const l of lines) expect(chunks.some((c) => c.text.includes(l)), l).toBe(true);
+  });
+});

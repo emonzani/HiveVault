@@ -13,6 +13,7 @@ import type { BlobStore } from "@cb/blobs";
 import { CheckpointStore, CLASSIFICATIONS, exportVault, importVault, isMassChange, PageStore, PERSONAL, serializeDocument } from "@cb/brain";
 import type { Sql } from "@cb/db";
 import { mergePages, MergeVisibilityError } from "@cb/hive";
+import { SourceStore } from "@cb/ingest";
 import { gpuSnapshot, hostInfo, type Agg, type MetricsService } from "@cb/metrics";
 import { metrics as registry } from "@cb/shared";
 import type { TaskEngine } from "@cb/tasks";
@@ -22,6 +23,9 @@ import type { Settings, SettingsShape } from "../ops/settings.ts";
 
 const str = (max = 200) => ({ type: "string", minLength: 1, maxLength: max }) as const;
 const int = (min: number, max: number) => ({ type: "integer", minimum: min, maximum: max }) as const;
+
+/** "19:00-07:00", with hours and minutes that exist. */
+const HOURS = /^([01]?\d|2[0-3]):[0-5]\d-([01]?\d|2[0-3]):[0-5]\d$/;
 
 export interface OpsDeps {
   sql: Sql;
@@ -39,8 +43,6 @@ export interface OpsDeps {
   /** The compilation queue with its estimated wait (M14). */
   queue?: () => Promise<unknown>;
 }
-
-/** Constant-time comparison of two secrets (hashes first, so lengths do not leak). */
 
 /** Limits of a vault import: an archive that expands far beyond its size is refused (zip bomb). */
 export const IMPORT_LIMITS = { files: 50_000, fileBytes: 50 * 1024 ** 2, totalBytes: 2 * 1024 ** 3 };
@@ -164,8 +166,8 @@ export function opsRoutes(app: FastifyInstance, d: OpsDeps): void {
       from sources where status in ('failed', 'unsupported') group by 1, 2, 3 order by n desc limit 20`,
     backlog: async () => {
       const [r] = await sql<{ queued: number; rate: number }[]>`
-        select (select count(*)::int from tasks where name = 'ingest' and status in ('queued', 'running')) as queued,
-               (select count(*)::float8 / 60 from tasks where name = 'ingest' and status = 'done' and finished_at > now() - interval '1 hour') as rate`;
+        select (select count(*)::int from tasks where name = 'ingest-source' and status in ('queued', 'running')) as queued,
+               (select count(*)::float8 / 60 from tasks where name = 'ingest-source' and status = 'done' and finished_at > now() - interval '1 hour') as rate`;
       return { queued: r!.queued, perMinute: r!.rate, etaMinutes: r!.rate > 0 ? Math.round(r!.queued / r!.rate) : null };
     },
     // M14: sources waiting for the chat model, the backlog of the imports, the estimated wait
@@ -401,28 +403,27 @@ export function opsRoutes(app: FastifyInstance, d: OpsDeps): void {
 
   app.delete<{ Params: { id: string } }>("/api/admin/sources/:id", async (req) => {
     admin(req);
-    const tree = await sql<{ id: string; vaultId: string; sha256: string; extracted: string | null; name: string }[]>`
+    const tree = await sql<{ id: string; vaultId: string; name: string }[]>`
       with recursive t as (select id from sources where id = ${req.params.id} and classification <> ${PERSONAL} union all select s.id from sources s join t on s.parent_id = t.id)
-      select s.id, s.vault_id as "vaultId", s.sha256, s.extracted_sha as extracted, s.name from sources s join t using (id)`;
+      select s.id, s.vault_id as "vaultId", s.name from sources s join t using (id)`;
     if (!tree.length) throw new AuthError("not_found", "Sorgente non trovata.");
     const ids = tree.map((t) => t.id);
     const vaultId = tree[0]!.vaultId;
+    // a worker on one of them would write its chunks after the deletion
+    const [busy] = await sql`select 1 from tasks where name = 'ingest-source' and status = 'running' and input->>'sourceId' = any(${ids}) limit 1`;
+    if (busy) throw new AuthError("conflict", "Il documento è in elaborazione in questo momento. Riprova tra poco.");
+    const store = new SourceStore(sql, d.blobs);
+    const blobs = await store.blobsOf(ids);
     await sql.begin(async (tx) => {
       await tx`delete from chunks where vault_id = ${vaultId} and source_id = any(${ids})`;
-      await tx`update tasks set status = 'cancelled', finished_at = now() where name = 'ingest' and status not in ('done', 'failed', 'cancelled') and input->>'sourceId' = any(${ids})`;
+      await tx`update tasks set status = 'cancelled', finished_at = now() where name = 'ingest-source' and status not in ('done', 'failed', 'cancelled') and input->>'sourceId' = any(${ids})`;
       await tx`delete from sources where id = any(${ids})`;
       await tx`update vaults set version = version + 1 where id = ${vaultId}`;
     });
-    const blobs = [...new Set(tree.flatMap((t) => [t.sha256, t.extracted].filter((x): x is string => !!x)))];
-    const used = new Set(
-      (await sql<{ sha: string }[]>`select sha256 as sha from sources where vault_id = ${vaultId} and sha256 = any(${blobs})
-        union select extracted_sha from sources where vault_id = ${vaultId} and extracted_sha = any(${blobs})`).map((r) => r.sha),
-    );
     let removed = 0;
-    for (const sha of blobs.filter((b) => !used.has(b))) {
+    for (const sha of blobs) {
       try {
-        await d.blobs.delete(vaultId, sha);
-        removed++;
+        removed += await store.dropBlobs(vaultId, [sha]);
       } catch {
         /* a blob that cannot be removed stays: the nightly check reports leftovers */
       }
@@ -536,7 +537,7 @@ export function opsRoutes(app: FastifyInstance, d: OpsDeps): void {
     dream: {
       type: "object",
       required: ["window", "minutes", "tokens", "compilePerNight", "useModel"],
-      properties: { window: { type: "string", pattern: "^\\d{1,2}:\\d{2}-\\d{1,2}:\\d{2}$" }, minutes: int(1, 1440), tokens: int(0, 100_000_000), compilePerNight: int(0, 100_000), useModel: { type: "boolean" } },
+      properties: { window: { type: "string", pattern: HOURS.source }, minutes: int(1, 1440), tokens: int(0, 100_000_000), compilePerNight: int(0, 100_000), useModel: { type: "boolean" } },
       additionalProperties: false,
     },
     notice: { type: "object", required: ["text"], properties: { text: { type: "string", maxLength: 5000 } }, additionalProperties: false },
@@ -575,12 +576,14 @@ export function opsRoutes(app: FastifyInstance, d: OpsDeps): void {
     } catch {
       /* no export yet */
     }
+    // WAL archiving (pgBackRest, docker-compose.yml), or none on a database managed elsewhere
+    const [archive] = await sql<{ active: boolean; lastAt: Date | null }[]>`select current_setting('archive_mode') <> 'off' as active, last_archived_time as "lastAt" from pg_stat_archiver`;
     const [check] = await sql<{ at: Date; data: unknown }[]>`select at, data from vault_log where kind = 'dream' order by at desc limit 1`;
     return {
       databaseBytes: db!.db,
       documentsBytes: db!.docs,
       exports: exports.slice(0, 30),
-      pgbackrest: { configured: false, note: "Backup continuo del database con pgBackRest: fase 8." },
+      archive: { active: archive!.active, lastAt: archive!.lastAt },
       lastNightlyCheck: check ?? null,
     };
   });

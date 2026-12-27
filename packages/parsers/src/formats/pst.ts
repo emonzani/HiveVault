@@ -107,7 +107,8 @@ export function messageToEml(m: PSTMessage, warnings: string[], depth = 0): Buff
 
 export const pstParser: Parser = {
   id: "pst",
-  version: "1",
+  // 2: the files inside were lost by the worker pool; parsing again stores them
+  version: "2",
   async parse(data, ctx) {
     const pst = new PSTFile(data);
     const warnings: string[] = [];

@@ -286,6 +286,13 @@ describe("MCP server", () => {
     const diary = text(await journal({ action: "leggi" }));
     expect(diary).toContain("## Aperto\n- Firma del contratto");
     expect(diary.indexOf("Giornata")).toBeLessThan(diary.indexOf("Sessione"));
+    // the day note of another account is a second page: the first one is not replaced
+    const { client: colleague } = await account(["read", "write"], [v.id], 1);
+    const day2 = await colleague.callTool({ name: "brain_journal", arguments: { vault: `mcpv-${run}`, action: "giornata", fatto: ["Altro lavoro"], links: [`Acme ${run}`] } });
+    expect(day2.isError, text(day2)).toBeFalsy();
+    const days = await sql!<{ body: string }[]>`select body from pages where vault_id = ${v.id} and type = 'note/journal' and frontmatter->>'journal' = 'giornata'`;
+    expect(days).toHaveLength(2);
+    expect(days.filter((d) => d.body.includes("Rinnovo Acme"))).toHaveLength(1);
 
     const prop = text(
       await writer.callTool({

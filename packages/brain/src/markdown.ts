@@ -160,10 +160,14 @@ export function sections(body: string): Section[] {
   }
   const out: Section[] = [];
   const used = new Map<string, number>();
+  const taken = new Set<string>();
   const uniqueId = (base: string) => {
-    const n = used.get(base) ?? 0;
-    used.set(base, n + 1);
-    return n === 0 ? base : `${base}-${n + 1}`;
+    let n = (used.get(base) ?? 0) + 1;
+    let id = n === 1 ? base : `${base}-${n}`;
+    while (taken.has(id)) id = `${base}-${++n}`; // "Fase", "Fase", "Fase 2" (the web renderer does the same)
+    used.set(base, n);
+    taken.add(id);
+    return id;
   };
   const firstStart = heads[0]?.lineStart ?? body.length;
   if (firstStart > 0 && body.slice(0, firstStart).trim()) {

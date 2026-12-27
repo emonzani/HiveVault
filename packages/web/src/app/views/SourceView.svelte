@@ -19,9 +19,13 @@
   let { tabId, id, chunk }: { tabId: string; id: string; chunk?: string | undefined } = $props();
 
   const PAGE = 200;
+  /** The most parts the server gives in one answer. */
+  const MAX_CHUNKS = 1000;
   let src = $state<SourceDetail | null>(null);
   let chunks = $state<SourceChunk[]>([]);
   let more = $state(false);
+  /** First part shown: a citation deep in a long document opens a window around it. */
+  let start = $state(0);
   let error = $state("");
   let showOriginal = $state(true);
   let textEl: HTMLDivElement | undefined = $state();
@@ -50,12 +54,18 @@
   async function load(sourceId: string) {
     error = "";
     try {
-      src = await api.get<SourceDetail>(`/api/sources/${encodeURIComponent(sourceId)}`);
+      const s = await api.get<SourceDetail>(`/api/sources/${encodeURIComponent(sourceId)}`);
+      if (sourceId !== id) return; // the tab shows another document now
+      src = s;
       ws.setTitle(tabId, src.title ?? src.name);
-      const ord = chunk ? Number(chunk.split(":").pop()) : 0;
-      const first = await api.get<SourceChunk[]>(`/api/sources/${encodeURIComponent(sourceId)}/chunks${qs({ limit: Math.max(PAGE, ord + 50) })}`);
+      const ord = (chunk && Number(chunk.split(":").pop())) || 0;
+      const offset = ord + 50 > MAX_CHUNKS ? ord - 50 : 0;
+      const limit = Math.max(PAGE, ord + 50 - offset);
+      const first = await api.get<SourceChunk[]>(`/api/sources/${encodeURIComponent(sourceId)}/chunks${qs({ offset, limit })}`);
+      if (sourceId !== id) return;
       chunks = first;
-      more = first.length >= Math.max(PAGE, ord + 50);
+      start = offset;
+      more = first.length >= limit;
       await tick();
       if (chunk) {
         const el = textEl?.querySelector<HTMLElement>(`[data-chunk="${CSS.escape(chunk)}"]`);
@@ -63,25 +73,36 @@
         el?.classList.add("flash");
       }
     } catch (e) {
+      if (sourceId !== id) return;
       error = (e as Error).message;
       ws.setTitle(tabId, t("Sorgente non disponibile"));
     }
   }
 
   async function loadMore() {
-    const r = await api.get<SourceChunk[]>(`/api/sources/${encodeURIComponent(id)}/chunks${qs({ offset: chunks.length, limit: PAGE })}`);
+    const r = await api.get<SourceChunk[]>(`/api/sources/${encodeURIComponent(id)}/chunks${qs({ offset: start + chunks.length, limit: PAGE })}`);
     chunks = [...chunks, ...r];
     more = r.length >= PAGE;
+  }
+  async function loadPrevious() {
+    const from = Math.max(0, start - PAGE);
+    const r = await api.get<SourceChunk[]>(`/api/sources/${encodeURIComponent(id)}/chunks${qs({ offset: from, limit: start - from })}`);
+    chunks = [...r, ...chunks];
+    start = from;
   }
 
   $effect(() => {
     const sid = id;
+    void chunk; // another citation of the same document
     untrack(() => void load(sid));
   });
   // live status while the pipeline works on it
   $effect(() => {
     const e = sourceEvents.status[id];
-    if (e && src && (e.status !== src.status || e.level !== src.level)) untrack(() => void load(id));
+    // only a new event reloads: the document can be ahead of the last event received
+    untrack(() => {
+      if (e && src && (e.status !== src.status || e.level !== src.level)) void load(id);
+    });
   });
 
   async function act(kind: "reingest" | "compile") {
@@ -165,6 +186,7 @@
         {#if !chunks.length}
           <p class="dim pad">{["stored", "parsed"].includes(src.status) ? t("Il testo è in elaborazione: appare qui appena è pronto.") : t("Nessun testo estratto da questo documento.")}</p>
         {/if}
+        {#if start}<div class="pad"><Button size="sm" onclick={loadPrevious}>{t("Mostra le parti precedenti")}</Button></div>{/if}
         {#each chunks as c (c.id)}
           <section class="chunk" class:cited={c.id === chunk} data-chunk={c.id} id="chunk-{c.ord}">
             <span class="ord mono" title={t("Cita come ^[{id}#c{ord}]", { id: src.id, ord: c.ord })}>c{c.ord}</span>

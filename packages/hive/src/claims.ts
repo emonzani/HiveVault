@@ -79,11 +79,17 @@ export function normalizeValue(value: string): string {
 
 const ISO = /\b(\d{4})-(\d{2})-(\d{2})\b/;
 const IT = /\b(\d{2})\/(\d{2})\/(\d{4})\b/;
+/** The day when it exists in the calendar: "2024-13-45" is a code, and Postgres refuses it as a date. */
+function realDate(y: string, m: string, d: string): string | null {
+  const day = `${y}-${m}-${d}`;
+  const t = new Date(`${day}T00:00:00Z`);
+  return y !== "0000" && !Number.isNaN(t.getTime()) && t.toISOString().startsWith(day) ? day : null;
+}
 function dateOf(text: string): string | null {
   const a = ISO.exec(text);
-  if (a) return `${a[1]}-${a[2]}-${a[3]}`;
+  if (a) return realDate(a[1]!, a[2]!, a[3]!);
   const b = IT.exec(text);
-  return b ? `${b[3]}-${b[2]}-${b[1]}` : null;
+  return b ? realDate(b[3]!, b[2]!, b[1]!) : null;
 }
 
 /** "250 postazioni", "1.200 utenti": a number followed by a counted noun. */
@@ -217,7 +223,8 @@ export async function withSourceDates(sql: Sql, claims: ExtractedClaim[]): Promi
   if (!ids.length) return claims;
   const dates = new Map<string, string>();
   for (const r of await sql<{ id: string; d: string | null }[]>`select id, coalesce(meta->>'date', meta->>'created') as d from sources where id = any(${ids})`) {
-    const d = /^\d{4}-\d{2}-\d{2}/.exec(r.d ?? "")?.[0];
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(r.d ?? "");
+    const d = m && realDate(m[1]!, m[2]!, m[3]!);
     if (d) dates.set(r.id, d);
   }
   return claims.map((c) => {

@@ -48,7 +48,8 @@ function headerBlock(h: { from?: string; to?: string; cc?: string; date?: Date |
 
 export const emlParser: Parser = {
   id: "eml",
-  version: "1",
+  // 2: the files inside were lost by the worker pool; parsing again stores them
+  version: "2",
   async parse(data) {
     const m = await simpleParser(data, { skipImageLinks: true });
     const raw = m.text?.trim() ? m.text : m.html ? turndown.turndown(m.html) : "";
@@ -76,10 +77,17 @@ export const emlParser: Parser = {
   },
 };
 
+/** The reader gives "Mon, 15 Feb 2026 …": the compiler orders documents by an ISO date. */
+function isoDate(v: string | undefined): string | undefined {
+  const t = new Date(v ?? NaN);
+  return Number.isNaN(t.getTime()) ? undefined : t.toISOString();
+}
+
 /** Outlook .msg (CFB container). */
 export const msgParser: Parser = {
   id: "msg",
-  version: "1",
+  // 2: the files inside were lost by the worker pool; parsing again stores them
+  version: "2",
   async parse(data) {
     // CommonJS module with a default export: under ESM the class is one level down
     type MsgReaderClass = (typeof import("@kenjiuno/msgreader"))["default"];
@@ -98,7 +106,7 @@ export const msgParser: Parser = {
     return {
       markdown: `${headerBlock({ from, to, subject: info.subject ?? "", ...(date ? { date } : {}) })}\n\n${stripQuotes(info.body ?? "")}`.trim(),
       ...(info.subject ? { title: info.subject } : {}),
-      meta: { from, to, subject: info.subject, date, messageId: info.messageId, attachments: attachments.map((a) => a.name) },
+      meta: { from, to, subject: info.subject, date: isoDate(date), messageId: info.messageId, attachments: attachments.map((a) => a.name) },
       attachments,
       warnings: [],
     };
@@ -108,7 +116,8 @@ export const msgParser: Parser = {
 /** MBOX: every message becomes a child source (parsed by emlParser). */
 export const mboxParser: Parser = {
   id: "mbox",
-  version: "1",
+  // 2: the files inside were lost by the worker pool; parsing again stores them
+  version: "2",
   async parse(data, ctx) {
     const text = data.toString("latin1"); // byte-preserving: each message is re-encoded as it was
     const starts: number[] = [];

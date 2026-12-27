@@ -13,7 +13,7 @@
  * model the model steps degrade: duplicates go to the curator queue, tldr are left as they are.
  */
 import type { Sql } from "@cb/db";
-import { EmbeddingIndexer, PageStore } from "@cb/brain";
+import { EmbeddingIndexer, PageStore, PageVersionError } from "@cb/brain";
 import { EXTRACT_POOL, type ChatRequest, type ModelDispatcher } from "@cb/models";
 import { createLogger, metrics } from "@cb/shared";
 import { defineTask, submitTask, type PhaseContext, type TaskDefinition } from "@cb/tasks";
@@ -174,6 +174,17 @@ export class DreamBusyError extends Error {}
 export class DreamVaultError extends Error {}
 
 /**
+ * A task that failed or was cancelled leaves its run open, and an open run keeps the vault out
+ * of every later night: such runs are closed as failed.
+ */
+async function closeDeadRuns(sql: Sql, vaultId?: string): Promise<void> {
+  await sql`
+    update dream_runs r set status = 'failed', finished_at = now()
+    where r.status in ('running', 'paused') and (${vaultId ?? null}::text is null or r.vault_id = ${vaultId ?? null})
+      and not exists (select 1 from tasks t where t.id = r.task_id and t.status not in ('failed', 'cancelled'))`;
+}
+
+/**
  * Starts the cycle of a vault now, for an administrator (route or CLI). The vault is given by
  * id or slug; an unknown one is refused (DreamVaultError) before a task exists. The run of this
  * night is replaced when it is finished; a running or paused one is refused (DreamBusyError).
@@ -187,6 +198,7 @@ export async function startDream(
   if (!vault) throw new DreamVaultError(`Vault sconosciuto: ${o.vaultId}.`);
   const vaultId = vault.id;
   const night = nightOf(o.now ?? new Date(), o.window);
+  await closeDeadRuns(sql, vaultId);
   const [running] = await sql<{ status: string }[]>`select status from dream_runs where vault_id = ${vaultId} and night = ${night}`;
   if (running && running.status !== "done" && running.status !== "failed") throw new DreamBusyError("Il ciclo di questa notte è già in corso o in pausa.");
   if (running) await sql`delete from dream_runs where vault_id = ${vaultId} and night = ${night}`;
@@ -384,8 +396,13 @@ export const STEPS: Step[] = [
           rejected++;
           continue;
         }
-        await deps.pages.upsert({ vaultId, id: page.id, path: page.path, frontmatter: { ...page.frontmatter, tldr: t }, body: page.body, author: "dream:tldr" });
-        written++;
+        try {
+          await deps.pages.upsert({ vaultId, id: page.id, path: page.path, frontmatter: { ...page.frontmatter, tldr: t }, body: page.body, author: "dream:tldr", ifVersion: page.version });
+          written++;
+        } catch (e) {
+          // somebody wrote the page while the model answered: the newer text stays
+          if (!(e instanceof PageVersionError)) throw e;
+        }
       }
       return { done: rows.length < 5, cursor: rows.at(-1)?.id ?? cursor, tokens, report: { sintesi: written, scartate: rejected } };
     },
@@ -394,7 +411,10 @@ export const STEPS: Step[] = [
     name: "promote",
     title: "Promozione all'alveare",
     async run({ deps, vaultId, kind, cursor }): Promise<StepOut> {
-      if (kind !== "space" || !(await feedsOf(deps.sql, vaultId)).length) return { done: true, report: { saltato: kind === "space" ? "nessuna cella collegata" : "cella" } };
+      if (kind !== "space") return { done: true, report: { saltato: "cella" } };
+      // without cells the pages built from the unlinked ones still have to go
+      const [built] = await deps.sql`select 1 from pages where vault_id = ${vaultId} and frontmatter ? 'hive_subject' limit 1`;
+      if (!built && !(await feedsOf(deps.sql, vaultId)).length) return { done: true, report: { saltato: "nessuna cella collegata" } };
       const r = await promoteSpace(deps.sql, deps.pages, vaultId, { after: (cursor as string) ?? "", limit: 200 });
       const cleanup = r.next ? null : await promoteSpace(deps.sql, deps.pages, vaultId, { cleanup: true });
       return {
@@ -586,6 +606,7 @@ export interface SchedulerDeps {
  * night). A vault whose previous cycle is still paused continues that one instead.
  */
 export async function scheduleNight(sql: Sql, submit: (input: DreamInput, requestId: string, priority: number) => Promise<unknown>, night: string): Promise<{ submitted: number; continuing: number }> {
+  await closeDeadRuns(sql);
   const vaults = await sql<{ id: string; kind: string; open: number }[]>`
     select v.id, v.kind, (select count(*)::int from dream_runs r where r.vault_id = v.id and r.status in ('running', 'paused') and r.night < ${night}) as open
     from vaults v order by v.kind, v.id`;

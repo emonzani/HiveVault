@@ -55,6 +55,7 @@
   async function load() {
     try {
       data = await api.get(`/api/admin/tasks${qs({ status, name, q: q.trim(), limit: 200 })}`);
+      error = "";
     } catch (e) {
       error = (e as Error).message;
     }

@@ -334,7 +334,7 @@ async function readStep(ctx: ToolContext, p: Principal, id: string, n: number, b
     const left = r.omitted.length ? `\n(sezioni non incluse: ${r.omitted.map((s) => `${s.id} ${tok(s.tokens)}`).join(", ")})` : "";
     blocks.push(`### Input: [${r.id}] ${r.title}${inp.section ? ` · sezione ${inp.section}` : ""}\n\n${r.content.trim()}${left}`);
   }
-  const next = steps.find((s) => s.n === n + 1);
+  const next = steps[steps.indexOf(st) + 1]; // in page order: the numbers can have a gap
   return [
     `[${page.id}] procedura «${page.title}» · ${CLASS[page.classification]} · passo ${n} di ${steps.length} · qui ${tok(used)}`,
     `Cita il passo come ^[${page.id}#${st.sectionId}] e gli input con il loro id.`,
@@ -529,7 +529,7 @@ export async function brainTimeline(ctx: ToolContext, a: { entity?: string; from
       select p.id, p.title, p.body from pages p
       where p.id = ${page.id}
          or p.id in (select l.src_page from links l where l.vault_id = any(${p.vaults}) and l.dst_page = ${page.id})
-      limit 60`);
+      order by (p.id = ${page.id}) desc, p.updated_at desc limit 60`);
     const name = normalizeTitle(page.title);
     for (const r of rows) {
       for (const s of sections(r.body)) {
@@ -571,7 +571,7 @@ export async function brainSource(ctx: ToolContext, a: { ref: string; context?: 
   if (!m) {
     // a page citation ^[page#section]: read that section
     const [id, section] = ref.split("#");
-    if (/^(ent|cpt|dec|syn|pag|spg)_/.test(id ?? "")) return brainRead(ctx, { id: id!, ...(section ? { sections: [section] } : {}), max_tokens: 1500 });
+    if (/^(ent|cpt|dec|syn|pag|spg|prc)_/.test(id ?? "")) return brainRead(ctx, { id: id!, ...(section ? { sections: [section] } : {}), max_tokens: 1500 });
     throw new ToolError(`Citazione non valida: «${a.ref}». Formato: src_…#c3 oppure pagina#sezione.`);
   }
   const src = m[1]!;
@@ -946,11 +946,11 @@ export async function brainJournal(
   if (!links.length) throw new ToolError("Una nota di diario si aggancia ad almeno una pagina vera: passa links con i titoli di clienti, progetti o persone toccati.");
   const found = await withReader(ctx.sql, p, async (tx) => {
     const out: { link: string; title: string | null }[] = [];
-    for (const l of links) out.push({ link: l, title: (await PageStore.resolve(tx, p.vaults, l))[0]?.title ?? null });
+    for (const l of links) out.push({ link: l, title: (await PageStore.resolve(tx, [v.id], l))[0]?.title ?? null }); // a link resolves only inside its vault
     return out;
   });
   const missing = found.filter((f) => !f.title).map((f) => f.link);
-  if (missing.length) throw new ToolError(`Queste pagine non esistono: ${missing.join(", ")}. Usa solo pagine che ci sono (brain_search), senza inventarne.`);
+  if (missing.length) throw new ToolError(`Queste pagine non esistono nel vault ${v.name}: ${missing.join(", ")}. Usa solo pagine che ci sono (brain_search), senza inventarne.`);
   const day = journalDay();
   const now = new Date();
   const hhmm = `${String(now.getHours()).padStart(2, "0")}${String(now.getMinutes()).padStart(2, "0")}`;
@@ -968,6 +968,12 @@ export async function brainJournal(
   } else {
     title = `Giornata ${day}`;
     path = `inbox/diario/giornate/${day}.md`;
+    // one note a day for each account: the note of another account stays as it is
+    const [taken] = await ctx.sql<{ by: string | null }[]>`select frontmatter->>'captured_by' as by from pages where vault_id = ${v.id} and path = ${path}`;
+    if (taken && taken.by !== ctx.account.name) {
+      title += ` (${ctx.account.name})`;
+      path = `inbox/diario/giornate/${day}-${slugify(ctx.account.name)}.md`;
+    }
     const sessions = await ctx.sql<{ title: string }[]>`
       select title from pages where vault_id = ${v.id} and type = ${JOURNAL_TYPE} and frontmatter->>'journal' = 'sessione' and path like ${`inbox/diario/sessioni/sessione-${day}-%`} order by path`;
     extra = `\n\n## Sessioni\n${sessions.length ? sessions.map((x) => `- [[${x.title}]]`).join("\n") : "- Nessuna nota di sessione oggi."}`;

@@ -80,8 +80,8 @@ export class MergeVisibilityError extends Error {}
 
 /**
  * Merges `dropId` into `keepId`: the kept page gets the other title as alias and its sections
- * under "Unito da «…»"; the other page goes. Links to the removed page become unresolved and
- * resolve again on the alias in the same write, so no link breaks. A private page is never
+ * under "Unito da «…»"; the other page goes, and its links move to the alias in the same write,
+ * so no link breaks. A private page is never
  * merged into a page that is not private (MergeVisibilityError, nothing written): its text
  * would take the visibility of the kept page and be promoted (invariant 15).
  */
@@ -99,10 +99,13 @@ export async function mergePages(sql: Sql, pages: PageStore, keepId: string, dro
   ]);
   aliases.delete(keep.title);
   const dropBody = drop.body.replace(/^\s*#\s+[^\n]*\n+/, "").trim();
-  const body = dropBody && !keep.body.includes(dropBody) ? `${keep.body.trimEnd()}\n\n## Unito da «${drop.title}»\n\n${dropBody.replace(/^(#{1,5}) /gm, "#$1 ")}\n` : keep.body;
+  // a merge interrupted before the delete already has the text
+  const merged = list(keep.frontmatter.merged_from);
+  const body = dropBody && !merged.includes(drop.id) && !keep.body.includes(dropBody) ? `${keep.body.trimEnd()}\n\n## Unito da «${drop.title}»\n\n${dropBody.replace(/^(#{1,5}) /gm, "#$1 ")}\n` : keep.body;
   const sources = [...new Set([...list(keep.frontmatter.sources), ...list(drop.frontmatter.sources)])];
-  await pages.delete(drop.id);
-  const r = await pages.upsert({
+  const [links] = await sql<{ n: number }[]>`select count(*)::int as n from links where dst_page = ${drop.id} and src_page <> ${drop.id}`;
+  // the kept page first: a crash between the two writes leaves both pages, never a lost text
+  await pages.upsert({
     vaultId: keep.vaultId,
     id: keep.id,
     path: keep.path,
@@ -112,11 +115,13 @@ export async function mergePages(sql: Sql, pages: PageStore, keepId: string, dro
       classification: CLASSIFICATIONS[Math.max(keep.classification, drop.classification)],
       aliases: [...aliases].sort(),
       ...(sources.length ? { sources } : {}),
-      merged_from: [...list(keep.frontmatter.merged_from), drop.id],
+      merged_from: [...new Set([...merged, drop.id])],
     },
     body,
     author,
+    ifVersion: keep.version,
   });
+  await pages.delete(drop.id);
   await sql`
     insert into vault_log (vault_id, kind, title, ref, data, classification)
     values (${keep.vaultId}, 'merge', ${`Unita «${drop.title}» in «${keep.title}»`.slice(0, 300)}, ${keep.id}, ${sql.json({ removed: drop.id })}, ${Math.max(keep.classification, drop.classification)})`;
@@ -125,7 +130,7 @@ export async function mergePages(sql: Sql, pages: PageStore, keepId: string, dro
     update curator_items set status = 'superseded'
     where kind = 'duplicate' and status = 'open' and (data->'a'->>'id' = ${drop.id} or data->'b'->>'id' = ${drop.id})
       and not (data->'a'->>'id' = any(${[keep.id, drop.id]}) and data->'b'->>'id' = any(${[keep.id, drop.id]}))`;
-  return { kept: keep.id, removed: drop.id, relinked: r.linksResolved };
+  return { kept: keep.id, removed: drop.id, relinked: links!.n };
 }
 
 /** The page to keep: more backlinks, then older. */
@@ -314,6 +319,7 @@ export function crosslinkBody(
   blank(/^#{1,6}[^\n]*$/gm);
   blank(/\[![a-z-]+\][^\n]*/gi);
   blank(/https?:\/\/\S+/g);
+  blank(/^[^\n]*\|[^\n]*$/gm); // table rows: the "|" of [[title|text]] would split the cell
   const byLower = new Map(candidates.map((t) => [t.name.toLowerCase(), t]));
   const edits: { at: number; len: number; text: string }[] = [];
   const done = new Set<string>();
@@ -522,8 +528,8 @@ export async function lintVault(sql: Sql, pages: PageStore, vaultId: string): Pr
                   and s.updated_at > p.updated_at + interval '1 hour' and s.level >= 1)
     limit 500`;
   // the same subject and predicate with different values in the vault
-  const contra = await sql<{ subject: string; subjectNorm: string; predicate: string; values: { value: string; valueNorm: string; pageId: string; blockId: string | null }[] }[]>`
-    select min(subject) as subject, subject_norm as "subjectNorm", predicate,
+  const contra = await sql<{ classification: number; subject: string; subjectNorm: string; predicate: string; values: { value: string; valueNorm: string; pageId: string; blockId: string | null }[] }[]>`
+    select max(classification)::int as classification, min(subject) as subject, subject_norm as "subjectNorm", predicate,
            json_agg(json_build_object('value', value, 'valueNorm', value_norm, 'pageId', page_id, 'blockId', block_id) order by value_norm) as values
     from claims where vault_id = ${vaultId} and status = 'active' and predicate <> ${NOTE}
     group by subject_norm, predicate having count(distinct value_norm) > 1 limit 500`;
@@ -562,7 +568,7 @@ export async function lintVault(sql: Sql, pages: PageStore, vaultId: string): Pr
     .map((p) => ({ ...p, problems: processProblems(parseProcess(p.body)) }))
     .filter((p) => p.problems.length);
 
-  const listed = [...orphans, ...broken, ...stale, ...review, ...procs];
+  const listed = [...orphans, ...broken, ...stale, ...review, ...procs, ...contra];
   const classification = listed.length ? Math.max(...listed.map((x) => x.classification)) : 0;
   const section = (title: string, lines: string[], empty: string) => [`## ${title}`, ...(lines.length ? lines : [`Nessuna: ${empty}.`]), ""];
   const md = [
@@ -599,7 +605,7 @@ export async function updateImportance(sql: Sql, vaultId: string): Promise<numbe
       select dst_page as id, count(distinct src_page) as n from links where vault_id = ${vaultId} and dst_page is not null group by 1
     ), rd as (
       select resource as id, count(*) as n from audit_log
-      where action = 'page.read' and at > now() - interval '30 days' and resource like any (array['ent\\_%', 'cpt\\_%', 'dec\\_%', 'syn\\_%', 'pag\\_%', 'spg\\_%'])
+      where action = 'page.read' and at > now() - interval '30 days' and resource like any (array['ent\\_%', 'cpt\\_%', 'dec\\_%', 'syn\\_%', 'pag\\_%', 'spg\\_%', 'prc\\_%'])
       group by 1
     ), score as (
       select p.id, round((ln(1 + coalesce(bl.n, 0)) + 0.7 * ln(1 + coalesce(rd.n, 0))
@@ -734,6 +740,9 @@ export async function globalUpkeep(sql: Sql, o: UpkeepOptions = {}): Promise<{ t
     delete from audit_log where seq is not null and at < ${cutoff}
       and seq < coalesce((select min(seq) from audit_log where seq is not null and at >= ${cutoff}), (select seq from audit_chain_head))`; // the last row stays: it anchors the head
   const failures = await sql`delete from auth_failures where at < now() - interval '24 hours'`;
+  // sessions ended and login challenges expired long ago
+  await sql`delete from sessions where expires_at < now() - interval '30 days' or revoked_at < now() - interval '30 days'`;
+  await sql`delete from auth_challenges where expires_at < now() - interval '1 day'`;
   const [head] = await sql<{ seq: string; hash: string | null }[]>`select seq::text, encode(hash, 'hex') as hash from audit_chain_head`;
   const chain = { seq: Number(head?.seq ?? 0), hash: head?.hash ?? null };
   log.info("audit chain head", chain);

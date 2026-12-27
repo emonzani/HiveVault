@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { createCanvas } from "@napi-rs/canvas";
@@ -129,6 +129,9 @@ describe("OCR in the ingestion pipeline", () => {
     expect(md).toContain(`## Pagina 2\n\nPagina di testo vero ${run}`);
     expect(md).toContain("## Pagina 4\n\nTesto riconosciuto 1 di 1");
     expect(md).not.toContain("## Pagina 5");
+    // only the original and the final text stay on disk: not the OCR parts, not the text before OCR
+    const kept = (await readdir(path.join(tmp, "blobs", v.id), { recursive: true, withFileTypes: true })).filter((e) => e.isFile());
+    expect(kept).toHaveLength(2);
     const hit = await search!.search({ id: "u", vaults: [v.id], clearance: 3 }, "Testo riconosciuto");
     expect(hit.hits[0]?.id).toBe(r.source.id);
   }, 60_000);

@@ -7,7 +7,8 @@ import { availableParallelism } from "node:os";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { Piscina } from "piscina";
-import type { ParseResult } from "./types.ts";
+import { UnsupportedFormatError, type ParseResult } from "./types.ts";
+import type { ParseOutcome } from "./worker.ts";
 
 export interface PoolOptions {
   threads?: number;
@@ -39,7 +40,10 @@ export class ParserPool {
     const ab = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer;
     const signal = AbortSignal.timeout(this.timeoutMs);
     try {
-      return await this.pool.run({ data: ab, name, maxChars: this.maxChars }, { transferList: [ab], signal });
+      const r: ParseOutcome = await this.pool.run({ data: ab, name, maxChars: this.maxChars }, { transferList: [ab], signal });
+      if ("unsupported" in r) throw new UnsupportedFormatError(r.unsupported);
+      // a Buffer arrives from the worker as a plain Uint8Array: the raw store takes it for a stream
+      return { ...r, attachments: r.attachments.map((a) => ({ ...a, data: Buffer.from(a.data.buffer, a.data.byteOffset, a.data.byteLength) })) };
     } catch (e) {
       if (signal.aborted) throw new Error(`Analisi interrotta: "${name}" ha superato ${Math.round(this.timeoutMs / 1000)} s.`);
       throw e;

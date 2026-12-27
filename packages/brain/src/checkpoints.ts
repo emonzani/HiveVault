@@ -96,9 +96,11 @@ export class CheckpointStore {
   async restore(id: string, by: string | null): Promise<RestoreResult> {
     const cp = await this.get(id);
     if (!cp) throw new Error("checkpoint not found");
-    const undo = await this.create(cp.vaultId, `Prima del ripristino di «${cp.name}»`, { by, kind: "auto" });
+    // read before the undo checkpoint: `create` prunes the oldest automatic one, which can be this
     const saved = await this.sql<{ pageId: string; path: string; hash: string; frontmatter: Record<string, unknown>; body: string }[]>`
       select page_id as "pageId", path, hash, frontmatter, body from vault_checkpoint_pages where checkpoint_id = ${id}`;
+    if (saved.length !== cp.pages) throw new Error("checkpoint is incomplete or was deleted: nothing was restored");
+    const undo = await this.create(cp.vaultId, `Prima del ripristino di «${cp.name}»`, { by, kind: "auto" });
     const current = await this.sql<{ id: string; path: string; hash: string }[]>`
       select id, path, hash from pages where vault_id = ${cp.vaultId} and ${this.sql.unsafe(NOT_HIVE)}`;
     const keep = new Set(saved.map((s) => s.pageId));

@@ -151,3 +151,11 @@ describe("EgressGuard", () => {
     for (const ip of ["8.8.8.8", "2a00:1450::1", "::ffff:808:808", "::ffff:8.8.8.8", "::c0a8:b226"]) expect(isNonPublicAddress(ip)).toBe(false);
   });
 });
+
+describe("IPv6 addresses in configured URLs", () => {
+  it("are allowed as the socket connects to them, without brackets", async () => {
+    const g = new EgressGuard({ allow: [] });
+    g.allowUrls(["http://[2001:db8::7]:8080/v1"]);
+    expect(g.isAllowed("2001:db8::7", 8080)).toBe(true);
+  });
+});

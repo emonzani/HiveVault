@@ -19,25 +19,32 @@
 
   const activeId = $derived(ws.tab.view.kind === "page" ? ws.tab.view.id : null);
 
+  /** Counts the lists started: an answer for an earlier vault or list is dropped. */
+  let gen = 0;
   async function more() {
     if (loading || done) return;
     loading = true;
+    const g = gen;
     try {
       const r = await api.get<{ items: PageListItem[]; next: string | null }>(`/api/vaults/${encodeURIComponent(vaultId)}/pages${qs({ folder, cursor: next, limit: 200 })}`);
+      if (g !== gen) return;
       items = [...items, ...r.items];
       next = r.next;
       done = !r.next;
     } catch (e) {
+      if (g !== gen) return;
       error = (e as Error).message;
       done = true;
     } finally {
-      loading = false;
+      if (g === gen) loading = false;
     }
   }
 
   $effect(() => {
     void reload;
     void vaultId;
+    gen++;
+    loading = false;
     items = [];
     next = null;
     done = false;

@@ -143,7 +143,7 @@ export class SearchEngine {
     if (!q || vaults.length === 0) return empty();
 
     const versions = await this.sql<{ id: string; version: number }[]>`select id, version from vaults where id = any(${vaults}) order by id`;
-    const key = JSON.stringify([p.clearance, (p.personal ?? []).filter((v) => vaults.includes(v)).sort(), vaults, versions.map((v) => Number(v.version)), normalizeTitle(q), opts]);
+    const key = JSON.stringify([p.clearance, (p.personal ?? []).filter((v) => vaults.includes(v)).sort(), vaults, versions.map((v) => Number(v.version)), q.replace(/\s+/g, " "), opts]);
     const hit = this.cache.get(key);
     if (hit && Date.now() - hit.at < (this.o.cacheTtlMs ?? 10 * 60_000)) {
       this.cache.delete(key);
@@ -219,7 +219,8 @@ export class SearchEngine {
     metrics.inc("search_requests", { cache: "miss", result: out.length ? "hits" : "empty" });
     metrics.observe("search_ms", result.tookMs, { branch: "total" });
     for (const d of degraded) metrics.inc("search_degraded", { branch: d });
-    this.remember(key, result);
+    // a fallback result is not kept: the model can be back at the next request
+    if (!degraded.length) this.remember(key, result);
     return result;
   }
 

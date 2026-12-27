@@ -105,6 +105,8 @@ interface State {
   /** Times the compile phase gave its worker back because the chat model was busy. */
   compileWaits?: number;
   ocr?: OcrState;
+  /** Blobs this run no longer needs (OCR parts, the text it replaced): deleted after the index phase. */
+  leftover?: string[];
 }
 
 /**
@@ -174,6 +176,7 @@ export function defineIngestTask(d: PipelineDeps): IngestTask {
         metrics.inc("ingest_parsed", { format: r.parser, outcome: "ok" });
         metrics.inc("ingest_bytes", { format: r.parser }, src.size);
         const extracted = await d.store.blobs.put(src.vaultId, r.markdown);
+        const leftover = src.extractedSha && src.extractedSha !== extracted.sha256 ? [src.extractedSha] : [];
         await d.store.update(
           src.id,
           {
@@ -224,9 +227,9 @@ export function defineIngestTask(d: PipelineDeps): IngestTask {
           const total = Number(r.meta.pages ?? 1);
           const all = r.parser === "image" ? [1] : ((r.meta.scanPages as number[] | undefined) ?? Array.from({ length: total }, (_, i) => i + 1));
           const pages = all.slice(0, ocr.maxPages);
-          return c.next("ocr", { lang: r.lang, children, ocr: { pages, done: 0, parts: [], truncated: pages.length < all.length } });
+          return c.next("ocr", { lang: r.lang, children, leftover, ocr: { pages, done: 0, parts: [], truncated: pages.length < all.length } });
         }
-        return c.next("index", { lang: r.lang, children });
+        return c.next("index", { lang: r.lang, children, leftover });
       },
 
       ocr: async (c) => {
@@ -235,7 +238,7 @@ export function defineIngestTask(d: PipelineDeps): IngestTask {
         const { ocr: st, ...rest } = c.task.state;
         const ocr = d.ocr?.();
         // no OCR endpoint any more: index the text layer, the warning stays
-        if (!st || !ocr) return c.next("index", rest);
+        if (!st || !ocr) return c.next("index", { ...rest, leftover: [...(rest.leftover ?? []), ...(st?.parts ?? [])] });
         if (st.done < st.pages.length) {
           if (!ocr.ready()) {
             const waits = (st.waits ?? 0) + 1;
@@ -257,12 +260,13 @@ export function defineIngestTask(d: PipelineDeps): IngestTask {
             failed += batch.length;
           }
           metrics.inc("ingest_ocr_pages", { outcome: failed > (st.failed ?? 0) ? "failed" : "ok" }, batch.length);
-          const part = await d.store.blobs.put(src.vaultId, JSON.stringify(batch.map((p, i) => [p, r.pages[i] ?? ""])));
+          const part = await d.store.blobs.put(src.vaultId, JSON.stringify({ task: c.task.id, pages: batch.map((p, i) => [p, r.pages[i] ?? ""]) })); // the task id: no other source shares the blob
           return c.next("ocr", { ...rest, ocr: { ...st, done: st.done + batch.length, parts: [...st.parts, part.sha256], model: r.model || st.model, waits: 0, failed } });
         }
         const text = new Map<number, string>();
         for (const sha of st.parts) {
-          for (const [p, t] of JSON.parse((await d.store.readBlob(src.vaultId, sha)).toString("utf8")) as [number, string][]) text.set(p, t.trim());
+          const part = JSON.parse((await d.store.readBlob(src.vaultId, sha)).toString("utf8")) as [number, string][] | { pages: [number, string][] };
+          for (const [p, t] of Array.isArray(part) ? part : part.pages) text.set(p, t.trim());
         }
         const before = src.extractedSha ? (await d.store.readBlob(src.vaultId, src.extractedSha)).toString("utf8") : "";
         const pdf = src.mime === "application/pdf";
@@ -275,7 +279,8 @@ export function defineIngestTask(d: PipelineDeps): IngestTask {
         if (!found) warnings.push("no_text");
         await d.store.update(src.id, { extracted_sha: blob.sha256, text_tokens: Math.ceil(merged.length / 3.6) }, { warnings, ocr: { model: st.model ?? null, pages: st.pages.length, failed: st.failed ?? 0 } });
         await d.store.log(src.vaultId, "ingest", `${src.name}: OCR di ${st.pages.length} pagine`, src.id, undefined, src.classification);
-        return c.next("index", { ...rest, lang: found ? detectLang(merged) : (rest.lang ?? "simple") });
+        const leftover = [...(rest.leftover ?? []), ...st.parts, ...(src.extractedSha && src.extractedSha !== blob.sha256 ? [src.extractedSha] : [])];
+        return c.next("index", { ...rest, leftover, lang: found ? detectLang(merged) : (rest.lang ?? "simple") });
       },
 
       index: async (c) => {
@@ -285,9 +290,11 @@ export function defineIngestTask(d: PipelineDeps): IngestTask {
         const n = await d.store.writeChunks(src, md, c.task.state.lang ?? "italian", d.chunk);
         // MinHash of the text: the dream cycle finds near-duplicate documents of the vault with it
         await writeSignature(d.store.sql, src, md);
+        await d.store.dropBlobs(src.vaultId, c.task.state.leftover ?? []);
         await d.store.update(src.id, { status: "indexed", level: 1 });
         await d.store.log(src.vaultId, "ingest", src.title ?? src.name, src.id, { chunks: n, origin: src.origin }, src.classification);
-        return c.next("embed", c.task.state);
+        const { leftover: _dropped, ...state } = c.task.state;
+        return c.next("embed", state);
       },
 
       embed: async (c) => {

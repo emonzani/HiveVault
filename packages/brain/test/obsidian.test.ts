@@ -94,3 +94,15 @@ describe("obsidian export / import", () => {
     expect(r).toMatchObject({ pages: 2, created: 2, unresolvedLinks: 0 });
   });
 });
+
+describe("notes written by Windows editors", () => {
+  db()("a note with BOM and CRLF keeps its classification and title", async () => {
+    const v = await new VaultStore(sql!, 16).create({ kind: "space", slug: `obs-crlf-${run}`, name: "Windows" });
+    const dir = path.join(tmp, "crlf");
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, "Riservata.md"), Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from("---\r\ntitle: Nota riservata\r\ntype: note\r\nclassification: riservato\r\n---\r\nTesto.\r\n")]));
+    await importVault(sql!, new PageStore(sql!, { minTokens: 1 }), v.id, dir);
+    const [p] = await sql!<{ title: string; classification: number }[]>`select title, classification from pages where vault_id = ${v.id}`;
+    expect(p).toMatchObject({ title: "Nota riservata", classification: 2 });
+  });
+});

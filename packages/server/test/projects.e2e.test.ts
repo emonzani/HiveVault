@@ -112,3 +112,21 @@ describe("project documentation", () => {
     expect((await stranger.call("POST", "/api/projects", { slug, name: "P2" })).statusCode).toBe(409);
   });
 });
+
+describe("a section above the clearance of the agent", () => {
+  db()("is not overwritten and keeps its classification", async () => {
+    const agent = await key(["projects"]);
+    const slug = `prog-cls-${run}`;
+    const { id } = (await agent.call("POST", "/api/projects", { slug, name: "Classificato" })).json();
+    const url = `/api/projects/${slug}/docs/specifiche`;
+    expect((await agent.call("PUT", url, { markdown: "## A\nuno\n", summary: "Uno." })).statusCode).toBe(200);
+    // still readable: a write keeps the level a person gave
+    await sql!`update pages set classification = 0 where vault_id = ${id}`;
+    expect((await agent.call("PUT", url, { markdown: "## A\ndue\n", summary: "Due.", baseVersion: 1 })).statusCode).toBe(200);
+    const page = async () => (await sql!<{ classification: number; body: string }[]>`select classification, body from pages where vault_id = ${id} and path = 'progetto/specifiche.md'`)[0]!;
+    expect((await page()).classification).toBe(0);
+    await sql!`update pages set classification = 3 where vault_id = ${id}`;
+    expect((await agent.call("PUT", url, { markdown: "## A\ntre\n", summary: "Tre.", baseVersion: 2 })).statusCode).toBeGreaterThanOrEqual(400);
+    expect(await page()).toMatchObject({ classification: 3, body: expect.stringContaining("due") });
+  });
+});

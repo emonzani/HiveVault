@@ -74,3 +74,17 @@ describe("CheckpointStore", () => {
     expect(list.some((c) => c.name === "manuale")).toBe(true);
   });
 });
+
+describe("restore of the oldest automatic checkpoint", () => {
+  db()("the undo checkpoint does not prune the one being restored: the pages come back", async () => {
+    const v = await new VaultStore(sql!, 16).create({ kind: "cell", slug: `cp-old-${run}`, name: "cp" });
+    const ps = pages();
+    const store = new CheckpointStore(sql!, ps);
+    const a = (await ps.upsert({ vaultId: v.id, markdown: page("Uno", "Testo originale.") })).page;
+    const oldest = await store.create(v.id, "auto 0", { kind: "auto" });
+    for (let i = 1; i < 5; i++) await store.create(v.id, `auto ${i}`, { kind: "auto" });
+    await ps.upsert({ vaultId: v.id, id: a.id, markdown: page("Uno", "Testo rovinato.") });
+    expect(await store.restore(oldest.id, null)).toMatchObject({ restored: 1, removed: 0 });
+    expect((await PageStore.get(sql!, a.id))?.body).toContain("Testo originale.");
+  });
+});

@@ -3,10 +3,11 @@
   import Button from "../../components/Button.svelte";
   import ClassTag from "../../components/ClassTag.svelte";
   import Icon from "../../components/Icon.svelte";
+  import { copy } from "../../lib/admin.ts";
   import { api, ApiError } from "../../lib/api.ts";
   import { current, scrollToAnchor } from "../../lib/current.svelte.ts";
   import { classificationName, folderLabel, folderOf, nf, typeLabel, valueLabel, VISIBILITIES, when } from "../../lib/format.ts";
-  import { renderPage, type RenderedPage } from "../../lib/markdown.ts";
+  import { PAGE_REF, renderPage, type RenderedPage } from "../../lib/markdown.ts";
   import { pageCache, pageEvents, prefetch } from "../../lib/pages.svelte.ts";
   import { session } from "../../lib/session.svelte.ts";
   import type { FullPage } from "../../lib/types.ts";
@@ -75,13 +76,14 @@
   onDestroy(() => current.clear(tabId));
 
   function setEdit(on: boolean) {
-    ws.replace({ kind: "page", id, ...(anchor ? { anchor } : {}), ...(on ? { edit: true } : {}) });
+    ws.replace({ kind: "page", id, ...(anchor ? { anchor } : {}), ...(on ? { edit: true } : {}) }, tabId);
   }
 
   function onKey(e: KeyboardEvent) {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "e" && page?.canWrite) {
+    // with two panes both pages hear the key: only the focused one answers
+    if (ws.focused === paneIndex && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "e" && page?.canWrite) {
       e.preventDefault();
-      setEdit(!edit);
+      if (!edit || ws.mayLeave(tabId)) setEdit(!edit);
     }
   }
 
@@ -120,27 +122,25 @@
   async function remove() {
     menu = false;
     if (!page || !confirm(t("Eliminare la pagina \"{title}\"? I link che puntano qui resteranno in attesa di una nuova pagina.", { title: page.title }))) return;
+    const p = page;
     try {
-      await api.del(`/api/pages/${encodeURIComponent(page.id)}`);
-      pageEvents.notify(page.id);
-      ui.toast(t("Pagina \"{title}\" eliminata.", { title: page.title }), "ok");
-      ws.replace({ kind: "home" });
+      await api.del(`/api/pages/${encodeURIComponent(p.id)}`);
+      // the tab may show another page by now
+      if (id === p.id) ws.replace({ kind: "home" }, tabId);
+      pageEvents.notify(p.id);
+      ui.toast(t("Pagina \"{title}\" eliminata.", { title: p.title }), "ok");
     } catch (e) {
       ui.toast((e as Error).message, "error");
     }
   }
 
-  function copyLink() {
+  async function copyText(text: string, done: string) {
     menu = false;
-    void navigator.clipboard?.writeText(`${location.origin}/#/p/${id}`);
-    ui.toast(t("Link copiato."), "ok");
+    if (await copy(text)) ui.toast(done, "ok");
+    else ui.toast(t("Copia non riuscita."), "error");
   }
-
-  function copyWikilink() {
-    menu = false;
-    if (page) void navigator.clipboard?.writeText(`[[${page.title}]]`);
-    ui.toast(t("Wikilink copiato."), "ok");
-  }
+  const copyLink = () => copyText(`${location.origin}/#/p/${id}`, t("Link copiato."));
+  const copyWikilink = () => page && copyText(`[[${page.title}]]`, t("Wikilink copiato."));
 
   let verifying = $state(false);
   /** "È corretta": the page counts as checked from today (its review period starts again). */
@@ -179,7 +179,7 @@
     <div class="empty">
       <h2>{error.status === 404 ? t("Pagina non trovata") : t("Pagina non disponibile")}</h2>
       <p>{error.status === 404 ? t("La pagina non esiste, è stata eliminata oppure non hai accesso al suo vault.") : error.message}</p>
-      <Button onclick={() => ws.replace({ kind: "home" })}>{t("Torna all'inizio")}</Button>
+      <Button onclick={() => ws.replace({ kind: "home" }, tabId)}>{t("Torna all'inizio")}</Button>
     </div>
   {:else if !page || !rendered}
     <div class="scroll"><div class="col sk">
@@ -193,7 +193,8 @@
     {#await loadEditor()}
       <div class="scroll"><span class="skeleton" style="height:60vh"></span></div>
     {:then { default: Editor }}
-      <Editor {page} onclose={() => setEdit(false)} />
+      <!-- one editor per page: it reads the text once, when it opens -->
+      {#key page.id}<Editor {page} {tabId} onclose={() => setEdit(false)} />{/key}
     {/await}
   {:else}
     <div class="scroll" bind:this={scroller}>
@@ -286,7 +287,7 @@
                     {#if s.c.excerpt}<span class="ex">«{s.c.excerpt.slice(0, 140)}{s.c.excerpt.length > 140 ? "…" : ""}»</span>{/if}
                   {:else if s.c && s.c.kind === "page"}
                     <a href="#/p/{s.c.id}" onclick={(e) => (e.preventDefault(), ws.open({ kind: "page", id: s.c!.id }, target(e)))}>{s.c.name}</a>
-                  {:else if /^(ent|cpt|dec|syn|pag|spg)_/.test(s.ref)}
+                  {:else if PAGE_REF.test(s.ref)}
                     <span class="private">{t("Pagina di una cella a cui non hai accesso")}</span>
                   {:else}
                     <span class="missing">{t("Fonte non disponibile")} <span class="mono">{s.ref}</span></span>

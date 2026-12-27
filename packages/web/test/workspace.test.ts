@@ -26,6 +26,8 @@ interface Workspace {
   setTitle(id: string, title: string): void;
   focus(pane: number): void;
   back(): void;
+  replace(view: View, id?: string): void;
+  guard(id: string, mayLeave: (() => boolean) | null): void;
 }
 
 const MODULE = "../src/lib/workspace.svelte.ts";
@@ -142,5 +144,33 @@ describe("workspace of the logged-in principal", () => {
     expect(store.has("cb-workspace")).toBe(false);
     ws.setOwner("usr_b");
     expect(titles()).toEqual(["Nuova scheda"]);
+  });
+});
+
+describe("tabs with unsaved text", () => {
+  it("a tab whose guard refuses keeps its view; without the guard it moves", () => {
+    ws.setOwner("usr_a");
+    ws.open({ kind: "page", id: "p1" });
+    const id = ws.tab.id;
+    let asked = 0;
+    ws.guard(id, () => (asked++, false));
+    ws.open({ kind: "page", id: "p2" });
+    ws.open({ kind: "graph" }, "tab");
+    ws.back();
+    expect(asked).toBe(3);
+    expect(ws.tab.view).toMatchObject({ kind: "page", id: "p1" });
+    ws.guard(id, null);
+    ws.open({ kind: "page", id: "p2" });
+    expect(ws.tab.view.id).toBe("p2");
+  });
+
+  it("replace changes the tab it names, not the one in front", () => {
+    ws.setOwner("usr_a");
+    ws.open({ kind: "page", id: "p1" });
+    const id = ws.tab.id;
+    ws.open({ kind: "graph" }, "tab");
+    ws.replace({ kind: "page", id: "p1b" }, id);
+    expect(ws.tab.view.kind).toBe("graph");
+    expect(ws.panes[0]!.tabs.find((t) => t.id === id)!.view.id).toBe("p1b");
   });
 });

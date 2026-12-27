@@ -141,6 +141,32 @@ export class SourceStore {
     });
   }
 
+  /**
+   * The files of the sources `ids` in the raw store: original, extracted text, and the pieces an
+   * unfinished task left (OCR parts, a text replaced by a newer one).
+   */
+  async blobsOf(ids: string[]): Promise<string[]> {
+    if (!ids.length) return [];
+    const rows = await this.sql<{ sha: string }[]>`
+      select sha256 as sha from sources where id = any(${ids})
+      union select extracted_sha from sources where id = any(${ids}) and extracted_sha is not null
+      union select jsonb_array_elements_text(coalesce(t.state->'ocr'->'parts', '[]') || coalesce(t.state->'leftover', '[]'))
+        from tasks t where t.input->>'sourceId' = any(${ids})`;
+    return rows.map((r) => r.sha);
+  }
+
+  /** Deletes the blobs that no source of the vault uses any more; returns how many. */
+  async dropBlobs(vaultId: string, shas: string[]): Promise<number> {
+    let n = 0;
+    for (const sha of shas) {
+      const used = await this.sql`select 1 from sources where vault_id = ${vaultId} and (sha256 = ${sha} or extracted_sha = ${sha}) limit 1`;
+      if (used.length) continue;
+      await this.blobs.delete(vaultId, sha);
+      n++;
+    }
+    return n;
+  }
+
   async readBlob(vaultId: string, sha: string): Promise<Buffer> {
     const s = await this.blobs.get(vaultId, sha);
     const parts: Buffer[] = [];
@@ -159,6 +185,10 @@ export class SourceStore {
   async writeChunks(src: Source, markdown: string, lang: string, opts: ChunkOptions = {}): Promise<number> {
     const chunks = chunkMarkdown(markdown, opts);
     const n = await this.sql.begin(async (tx) => {
+      // the classification of now, not the one the caller read: it can be raised meanwhile. The
+      // lock makes a change wait, and then find these chunks
+      const [cur] = await tx<{ classification: number }[]>`select classification from sources where id = ${src.id} for share`;
+      const classification = cur?.classification ?? src.classification;
       const old = await tx<{ hash: string; embedding: string | null; embedding_model: string | null }[]>`
         delete from chunks where vault_id = ${src.vaultId} and source_id = ${src.id}
         returning hash, embedding::text as embedding, embedding_model`;
@@ -178,7 +208,7 @@ export class SourceStore {
           tokens: c.tokens,
           lang: regconfig,
           hash,
-          classification: src.classification,
+          classification,
           embedding: k?.embedding ?? null,
           embedding_model: k?.embedding_model ?? null,
         };

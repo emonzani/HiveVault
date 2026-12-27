@@ -29,7 +29,19 @@ export class ModelsAdmin {
    * and when the console of another node of the cluster changed them (`Settings.onChange`). It
    * touches only the endpoints that differ, so it can run any number of times.
    */
-  async sync(): Promise<void> {
+  sync(): Promise<void> {
+    return this.serial(() => this.syncNow());
+  }
+
+  /** One change at a time: two at once would each start a process for the same model. */
+  private tail: Promise<unknown> = Promise.resolve();
+  private serial<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.tail.then(fn);
+    this.tail = run.catch(() => undefined);
+    return run;
+  }
+
+  private async syncNow(): Promise<void> {
     const dispatcher = this.runtime.dispatcher;
     const eps = dispatcher.snapshot().endpoints;
     const remote = this.settings.get("models.remote");
@@ -75,16 +87,18 @@ export class ModelsAdmin {
   }
 
   async local(kind: "embed" | "rerank", action: "start" | "stop" | "restart"): Promise<void> {
-    const s = this.supervisor(kind);
-    if (action !== "start") await s.stop();
-    if (action !== "stop") s.start();
+    await this.serial(async () => {
+      const s = this.supervisor(kind);
+      if (action !== "start") await s.stop();
+      if (action !== "stop") s.start();
+    });
   }
 
   /** New threads or schedule: the processes start again with the new settings. */
   async setLocal(v: LocalModelSettings, by: string): Promise<void> {
-    if (!/^\d{1,2}:\d{2}-\d{1,2}:\d{2}$/.test(v.offHours)) throw new ModelsAdminError("Fascia oraria non valida: usa HH:MM-HH:MM.");
+    if (!/^([01]?\d|2[0-3]):[0-5]\d-([01]?\d|2[0-3]):[0-5]\d$/.test(v.offHours)) throw new ModelsAdminError("Fascia oraria non valida: usa HH:MM-HH:MM.");
     await this.settings.set("models.local", v, by);
-    await this.replaceSupervisors(v);
+    await this.sync(); // (the change of the settings may have started one already)
   }
 
   private async replaceSupervisors(v: LocalModelSettings): Promise<void> {

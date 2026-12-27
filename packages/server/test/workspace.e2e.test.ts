@@ -271,3 +271,16 @@ describe("web interface API", () => {
     expect((await app!.inject({ method: "GET", url: "/api/recent" })).statusCode).toBe(401);
   });
 });
+
+describe("saves at the limits", () => {
+  db()("the frontmatter id of another page is refused, and neither page changes", async () => {
+    const v = await vaults!.create({ kind: "space", slug: `wsid-${run}`, name: "Id" });
+    const u = await user([[v.id, "write"]]);
+    const one = (await pages!.upsert({ vaultId: v.id, markdown: md(`Prima ${run}`, "Testo uno.") })).page;
+    const two = (await pages!.upsert({ vaultId: v.id, markdown: md(`Seconda ${run}`, "Testo due.") })).page;
+    const r = await u.call("PUT", `/api/pages/${one.id}`, { markdown: md(`Prima ${run}`, "Scritta sopra.", `id: ${two.id}\n`), baseVersion: one.version });
+    expect(r.statusCode, r.body).toBe(400);
+    expect((await PageStore.get(sql!, two.id))!.body).toContain("Testo due.");
+    expect((await PageStore.get(sql!, one.id))!.body).toContain("Testo uno.");
+  });
+});

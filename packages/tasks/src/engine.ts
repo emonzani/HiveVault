@@ -32,6 +32,11 @@ export interface SubmitOptions {
   priority?: number;
   runAfter?: Date;
   parentId?: string;
+  /**
+   * When the task of this requestId already ended with one of these statuses, it runs again from
+   * its first phase (same id). Without it an ended task is returned as it is, and nothing runs.
+   */
+  restart?: ("done" | "failed" | "cancelled")[];
 }
 
 export interface EngineOptions {
@@ -476,6 +481,20 @@ export async function submitTask<I>(
   if (rows[0]) {
     await sql`insert into task_events (task_id, kind, phase) values (${id}, 'created', ${def.firstPhase})`;
     return { id, created: true };
+  }
+  if (o.restart?.length) {
+    // the effects of the ended run go with it: a new run must do them again
+    const [again] = await sql<{ id: string }[]>`
+      with t as (
+        update tasks set status = 'queued', phase = ${def.firstPhase}, version = ${def.version}, input = ${sql.json(input as never)},
+               state = ${sql.json(def.initial(input) as never)}, priority = ${o.priority ?? 1}, attempts = 0, error = null, result = null,
+               finished_at = null, run_after = ${o.runAfter ?? new Date()}, updated_at = now()
+        where request_id = ${o.requestId!} and status = any(${o.restart})
+        returning id
+      ), e as (delete from task_effects where task_id in (select id from t))
+      , v as (insert into task_events (task_id, kind, phase) select id, 'restarted', ${def.firstPhase} from t)
+      select id from t`;
+    if (again) return { id: again.id, created: true };
   }
   const [existing] = await sql<{ id: string }[]>`select id from tasks where request_id = ${o.requestId!}`;
   return { id: existing!.id, created: false };

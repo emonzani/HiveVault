@@ -122,7 +122,7 @@ export function titleShapeRange(xml: string): [number, number] | undefined {
 /** PowerPoint: one section per slide (title, text, speaker notes). */
 export const pptxParser: Parser = {
   id: "pptx",
-  version: "1",
+  version: "2",
   async parse(data) {
     const zip = await JSZip.loadAsync(data);
     const slideFiles = Object.keys(zip.files)
@@ -146,7 +146,10 @@ export const pptxParser: Parser = {
         body = body.slice(1);
       }
       const n = /(\d+)\.xml$/.exec(f)![1];
-      const notesXml = await zip.file(`ppt/notesSlides/notesSlide${n}.xml`)?.async("string");
+      // notes are numbered on their own: the relations of the slide say which are its notes
+      const rels = await zip.file(`ppt/slides/_rels/slide${n}.xml.rels`)?.async("string");
+      const notesFile = rels === undefined ? `notesSlide${n}.xml` : /Target="[^"]*\/(notesSlide\d+\.xml)"/.exec(rels)?.[1];
+      const notesXml = notesFile ? await zip.file(`ppt/notesSlides/${notesFile}`)?.async("string") : undefined;
       const notes = notesXml ? paragraphs(notesXml).filter((t) => !/^\d+$/.test(t)) : [];
       sections.push(
         [`## Slide ${i + 1}${title ? ` — ${title}` : ""}`, body.map((b) => `- ${b}`).join("\n"), notes.length ? `> Note del relatore: ${notes.join(" ")}` : ""]

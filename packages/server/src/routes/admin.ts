@@ -165,6 +165,7 @@ export function adminRoutes(app: FastifyInstance, auth: AuthService, vaults: Vau
         throw new AuthError("conflict", "Non puoi sospendere o retrocedere il tuo account.");
       }
       await keepOneAdmin(req.params.id, req.body);
+      if (req.body.expiresAt && (await auth.principals.get(req.params.id))?.kind !== "api") throw new AuthError("invalid_request", "La scadenza vale solo per gli account API: per una persona usa la sospensione.");
       const patch: UpdatePrincipal = { ...req.body, expiresAt: req.body.expiresAt === undefined ? undefined : req.body.expiresAt ? new Date(req.body.expiresAt) : null };
       const p = await auth.principals.update(req.params.id, patch);
       if (req.body.status === "suspended") await auth.sessions.revokeAllFor(p.id);

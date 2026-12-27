@@ -24,9 +24,10 @@
   $effect(() => {
     const d = days;
     data = null;
+    error = "";
     api.get<{ vaults: string[]; reads: Read[] }>(`/api/me/agent-reads?days=${d}`).then(
-      (r) => (data = r),
-      (e: Error) => (error = e.message),
+      (r) => d === days && (data = r),
+      (e: Error) => d === days && (error = e.message),
     );
   });
 

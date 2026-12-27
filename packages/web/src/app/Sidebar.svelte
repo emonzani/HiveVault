@@ -60,6 +60,7 @@
   async function loadCounts(id: string) {
     try {
       const rows = await api.get<{ folder: string; count: number }[]>(`/api/vaults/${encodeURIComponent(id)}/folders`);
+      if (session.vault?.id !== id) return; // another vault was chosen meanwhile
       counts = Object.fromEntries(rows.map((r) => [r.folder, r.count]));
       try {
         open = JSON.parse(localStorage.getItem(`cb-open-${id}`) ?? "{}") as Record<string, boolean>;
@@ -67,6 +68,7 @@
         open = {};
       }
     } catch {
+      if (session.vault?.id !== id) return;
       counts = {};
     }
   }

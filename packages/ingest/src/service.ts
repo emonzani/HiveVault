@@ -3,11 +3,11 @@
  */
 import { createHash } from "node:crypto";
 import type { Readable } from "node:stream";
-import { CheckpointStore, isMassChange, PageStore, PageVersionError, PERSONAL, type Page, type Principal, type SearchHit } from "@cb/brain";
+import { CheckpointStore, isMassChange, PageStore, PageVersionError, PERSONAL, withReader, type Page, type Principal, type SearchHit } from "@cb/brain";
 import type { Sql } from "@cb/db";
 import type { EgressGuard } from "@cb/shared";
 import { createLogger } from "@cb/shared";
-import type { TaskEngine } from "@cb/tasks";
+import type { SubmitOptions, TaskEngine } from "@cb/tasks";
 import { fetchLink } from "./links.ts";
 import type { IngestTask } from "./pipeline.ts";
 import { stripSources } from "./retract.ts";
@@ -70,10 +70,17 @@ export class SourceError extends Error {
 export interface AddOptions {
   classification?: number;
   compile?: boolean;
+  /** Asked when the data has been read: true for a file cut at the size limit, which is not kept. */
+  truncated?: () => boolean;
 }
+
+const ENDED: NonNullable<SubmitOptions["restart"]> = ["done", "failed", "cancelled"];
 
 /** An upload or a link; `source: null`: the same content as a source the caller may not read. */
 export type Added = { source: Source; created: boolean; taskId: string | null } | { source: null; created: false; taskId: null };
+
+/** A source whose processing has to start: it failed, or a crash came between its creation and its task. */
+export const toStart = (s: Source) => s.status === "failed" || (s.level === 0 && !s.taskId);
 
 export class IngestService {
   private readonly o: Required<IngestServiceOptions>;
@@ -92,7 +99,8 @@ export class IngestService {
   }
 
   private async start(src: Source, priority: number): Promise<string> {
-    const { id } = await this.engine.submit(this.task, { sourceId: src.id }, { requestId: `ingest:${src.id}:${src.sha256}`, priority });
+    // the same content added again after a failure: its ended task runs again
+    const { id } = await this.engine.submit(this.task, { sourceId: src.id }, { requestId: `ingest:${src.id}:${src.sha256}`, priority, ...(src.status === "failed" ? { restart: ENDED } : {}) });
     await this.store.update(src.id, { task_id: id });
     return id;
   }
@@ -107,7 +115,11 @@ export class IngestService {
     const compile = o.compile ?? this.o.compileUploads;
     const { source, created } = await this.store.create(data, { vaultId, name, origin: "upload", createdBy: by, compile, priority: 1, ...(o.classification !== undefined ? { classification: o.classification } : {}) }, reader);
     if (!source) return { source: null, created: false, taskId: null };
-    const taskId = created || source.status === "failed" ? await this.start(source, 1) : source.taskId;
+    if (o.truncated?.()) {
+      if (created) await this.drop(source, [source.id], []);
+      return { source: null, created: false, taskId: null };
+    }
+    const taskId = created || toStart(source) ? await this.start(source, 1) : source.taskId;
     return { source: (await this.store.get(source.id))!, created, taskId };
   }
 
@@ -130,7 +142,7 @@ export class IngestService {
       reader,
     );
     if (!source) return { source: null, created: false, taskId: null };
-    const taskId = created ? await this.start(source, 1) : source.taskId;
+    const taskId = created || toStart(source) ? await this.start(source, 1) : source.taskId;
     return { source: (await this.store.get(source.id))!, created, taskId };
   }
 
@@ -179,7 +191,7 @@ export class IngestService {
       "system",
     );
     if (source.id === src.id) return "same";
-    if (created) await this.start(source, 2);
+    if (created || toStart(source)) await this.start(source, 2);
     // an older download with the same bytes is current again: without this, the two sources
     // would replace each other and the cleanup would delete both
     else await this.sql`update sources set meta = (meta - 'replacedBy' - 'keep' - 'refreshError') || ${this.sql.json({ checkedAt } as never)} where id = ${source.id}`;
@@ -242,11 +254,11 @@ export class IngestService {
     const old = await this.store.get(sourceId);
     if (!old) throw new Error("source not found");
     if (old.origin !== "link") throw new SourceError("not_link", "Solo i documenti aggiunti da un link hanno un indirizzo da cambiare.");
-    await this.removable([old.id]);
+    await this.removable([old.id], reader);
     const r = await this.link(old.vaultId, url, by, reader, { classification: old.classification, compile: old.compile });
     // the new address gives the content of a source the caller may not read: the old link stays
     if (!r.source) throw new SourceError("duplicate", "Il contenuto di quel link è già nel vault. Il link resta com'era.");
-    if (r.source.id !== old.id) await this.remove(old.id);
+    if (r.source.id !== old.id) await this.remove(old.id, reader);
     return r;
   }
 
@@ -258,16 +270,23 @@ export class IngestService {
     return rows.map((r) => r.id);
   }
 
-  /** Refuses when a worker runs on one of the sources or another page cites them. */
-  private async removable(ids: string[]): Promise<{ compiled: string[] }> {
+  /**
+   * Refuses when a worker runs on one of the sources or another page cites them. The refusal
+   * names only the pages `reader` may read; the others are counted.
+   */
+  private async removable(ids: string[], reader: Principal | "system"): Promise<{ compiled: string[] }> {
     await this.notBusy(ids);
     const compiled = (await this.sql<{ p: string }[]>`select compiled_page as p from sources where id = any(${ids}) and compiled_page is not null`).map((r) => r.p);
-    const cites = await this.sql<{ title: string }[]>`
-      select title from pages
+    const cites = await this.sql<{ id: string; title: string }[]>`
+      select id, title from pages
       where id <> all(${compiled}) and body like any(${ids.map((id) => `%^[${id}%`)})
-      order by title limit 4`;
+      order by title`;
     if (cites.length) {
-      throw new SourceError("cited", `Il documento è citato da altre pagine (${cites.map((c) => `«${c.title}»`).join(", ")}). Togli prima le citazioni, oppure ritira il documento: le frasi che cita solo lui vengono tolte dalle pagine.`);
+      const readable = reader === "system" ? null : new Set((await withReader(this.sql, reader, (tx) => tx<{ id: string }[]>`select id from pages where id = any(${cites.map((c) => c.id)})`)).map((r) => r.id));
+      const shown = cites.filter((c) => !readable || readable.has(c.id)).slice(0, 4);
+      const more = cites.length - shown.length;
+      const list = [...shown.map((c) => `«${c.title}»`), ...(more ? [shown.length ? `altre ${more}` : `${more}`] : [])].join(", ");
+      throw new SourceError("cited", `Il documento è citato da altre pagine (${list}). Togli prima le citazioni, oppure ritira il documento: le frasi che cita solo lui vengono tolte dalle pagine.`);
     }
     return { compiled };
   }
@@ -276,11 +295,11 @@ export class IngestService {
    * Deletes a source for good: its attachments and members, their chunks, the pages compiled
    * from them and the original files (L0) that no other source of the vault uses.
    */
-  async remove(sourceId: string): Promise<{ sources: number; pages: number }> {
+  async remove(sourceId: string, reader: Principal | "system" = "system"): Promise<{ sources: number; pages: number }> {
     const src = await this.store.get(sourceId);
     if (!src) throw new Error("source not found");
     const ids = await this.tree(sourceId);
-    const { compiled } = await this.removable(ids);
+    const { compiled } = await this.removable(ids, reader);
     const r = await this.drop(src, ids, compiled);
     await this.store.log(src.vaultId, "delete", `Eliminato: ${src.title ?? src.name}`, src.id, r, src.classification);
     log.info("source removed", { source: src.id, ...r });
@@ -383,8 +402,7 @@ export class IngestService {
 
   /** Deletes the sources `ids`, their chunks, the pages compiled from them and unused originals. */
   private async drop(src: Source, ids: string[], compiled: string[]): Promise<{ sources: number; pages: number }> {
-    const blobs = await this.sql<{ sha: string }[]>`
-      select sha256 as sha from sources where id = any(${ids}) union select extracted_sha from sources where id = any(${ids}) and extracted_sha is not null`;
+    const blobs = await this.store.blobsOf(ids);
     const tasks = await this.sql<{ id: string }[]>`select task_id as id from sources where id = any(${ids}) and task_id is not null`;
     for (const t of tasks) await this.engine.cancel(t.id);
     await this.sql.begin(async (tx) => {
@@ -393,10 +411,7 @@ export class IngestService {
     });
     const pages = new PageStore(this.sql);
     for (const p of compiled) await pages.delete(p);
-    for (const { sha } of blobs) {
-      const used = await this.sql`select 1 from sources where vault_id = ${src.vaultId} and (sha256 = ${sha} or extracted_sha = ${sha}) limit 1`;
-      if (!used.length) await this.store.blobs.delete(src.vaultId, sha);
-    }
+    await this.store.dropBlobs(src.vaultId, blobs);
     return { sources: ids.length, pages: compiled.length };
   }
 
@@ -407,8 +422,7 @@ export class IngestService {
   async purgePersonal(vaultId: string): Promise<{ pages: number; sources: number; blobs: number }> {
     const roots = await this.sql<{ id: string }[]>`select id from sources where vault_id = ${vaultId} and classification = ${PERSONAL}`;
     const ids = [...new Set((await Promise.all(roots.map((r) => this.tree(r.id)))).flat())];
-    const shas = await this.sql<{ sha: string }[]>`
-      select sha256 as sha from sources where id = any(${ids}) union select extracted_sha from sources where id = any(${ids}) and extracted_sha is not null`;
+    const shas = await this.store.blobsOf(ids);
     const tasks = await this.sql<{ id: string }[]>`select task_id as id from sources where id = any(${ids}) and task_id is not null`;
     for (const t of tasks) await this.engine.cancel(t.id).catch(() => undefined);
     const pageIds = (await this.sql<{ id: string }[]>`select id from pages where vault_id = ${vaultId} and classification = ${PERSONAL}`).map((p) => p.id);
@@ -422,26 +436,18 @@ export class IngestService {
       await tx`delete from curator_items where space_id = ${vaultId} and kind in ('duplicate', 'lint')`;
       await tx`update vaults set version = version + 1 where id = ${vaultId}`;
     });
-    let blobs = 0;
-    for (const { sha } of shas) {
-      const used = await this.sql`select 1 from sources where vault_id = ${vaultId} and (sha256 = ${sha} or extracted_sha = ${sha}) limit 1`;
-      if (!used.length) {
-        await this.store.blobs.delete(vaultId, sha);
-        blobs++;
-      }
-    }
+    const blobs = await this.store.dropBlobs(vaultId, shas);
     log.info("personal content purged", { vault: vaultId, pages: pageIds.length, sources: ids.length, blobs });
     return { pages: pageIds.length, sources: ids.length, blobs };
   }
 
   /** Deletes the original files (L0) of every source of a vault: before the vault itself goes. */
   async deleteVaultFiles(vaultId: string): Promise<number> {
-    const shas = await this.sql<{ sha: string }[]>`
-      select sha256 as sha from sources where vault_id = ${vaultId} union select extracted_sha from sources where vault_id = ${vaultId} and extracted_sha is not null`;
+    const shas = await this.store.blobsOf((await this.sql<{ id: string }[]>`select id from sources where vault_id = ${vaultId}`).map((s) => s.id));
     const tasks = await this.sql<{ id: string }[]>`
       select t.id from sources s join tasks t on t.id = s.task_id where s.vault_id = ${vaultId} and t.status not in ('done', 'failed', 'cancelled')`;
     for (const t of tasks) await this.engine.cancel(t.id).catch(() => undefined);
-    for (const { sha } of shas) await this.store.blobs.delete(vaultId, sha);
+    for (const sha of shas) await this.store.blobs.delete(vaultId, sha);
     return shas.length;
   }
 
@@ -484,7 +490,7 @@ export class IngestService {
   async compileNow(sourceId: string, priority = 1): Promise<string> {
     await this.store.update(sourceId, { compile: true });
     const src = (await this.store.get(sourceId))!;
-    const { id } = await this.engine.submit(this.task, { sourceId }, { requestId: `compile:${sourceId}`, priority });
+    const { id } = await this.engine.submit(this.task, { sourceId }, { requestId: `compile:${sourceId}`, priority, ...(src.level < 3 ? { restart: ENDED } : {}) }); // an ended task did not get there: again
     await this.store.update(src.id, { task_id: id });
     return id;
   }

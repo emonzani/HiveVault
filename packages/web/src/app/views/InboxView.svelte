@@ -18,7 +18,7 @@
   import { t } from "../../lib/i18n.ts";
   import { tablist } from "../../lib/tablist.ts";
 
-  let { tab }: { tab: "inbox" | "review" } = $props();
+  let { tabId, tab }: { tabId: string; tab: "inbox" | "review" } = $props();
 
   let rows = $state<SourceRow[] | null>(null);
   let reviewCount = $state<number | null>(null);
@@ -28,7 +28,6 @@
   let filter = $state<Filter>("all");
   let vaultFilter = $state<string | null>(null);
   let selected = $state<string | null>(null);
-  const tabId = ws.tab.id;
 
   async function load() {
     try {

@@ -362,3 +362,22 @@ describe("bootstrap", () => {
     await expect(auth!.bootstrapAdmin(uname(), "Secondo")).rejects.toThrow(/già un amministratore/);
   });
 });
+
+describe("events and keys at the limits", () => {
+  db()("an audit event with NUL characters is written, with the others of its batch", async () => {
+    const mark = `test.nul.${run}`;
+    auth!.audit.write({ action: mark, resource: `a${String.fromCharCode(0)}b`, data: { q: `x${String.fromCharCode(0)}y` } });
+    auth!.audit.write({ action: mark, resource: "normale" });
+    await auth!.audit.flush();
+    const rows = await sql!<{ resource: string }[]>`select resource from audit_log where action = ${mark} order by resource`;
+    expect(rows.map((r) => r.resource)).toEqual(["ab", "normale"]);
+  });
+
+  db()("a key with the admin scope bound to a member is not an administrator", async () => {
+    const member = await auth!.principals.createUser({ username: uname(), displayName: "M" });
+    const admin = await auth!.principals.createUser({ username: uname(), displayName: "A", role: "admin" });
+    const key = async (userId: string, name: string) => auth!.access.context(await auth!.principals.createApiAccount({ name: `${name}-${run}`, scopes: ["admin"], userId }));
+    expect((await key(member.id, "adm-m")).isAdmin).toBe(false);
+    expect((await key(admin.id, "adm-a")).isAdmin).toBe(true);
+  });
+});

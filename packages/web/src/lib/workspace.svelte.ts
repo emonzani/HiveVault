@@ -179,7 +179,16 @@ function load(owner: string): Pane[] {
   return home();
 }
 
+/** The title of a tab that moves to `view`: kept on the same document, whose view does not load it again. */
+function titleOf(t: Tab, view: View): string {
+  const from = t.view as { kind: string; id?: string };
+  const same = from.kind === view.kind && from.id !== undefined && from.id === (view as { id?: string }).id;
+  return same && view.kind !== "admin" ? t.title : defaultTitle(view);
+}
+
 class Workspace {
+  /** Tabs with text not saved: the function asks, and is true when the text may be lost. */
+  private guards = new Map<string, () => boolean>();
   panes = $state<Pane[]>(home());
   focused = $state(0);
   /** Principal whose tabs are saved: null while nobody is logged in. */
@@ -225,8 +234,26 @@ class Workspace {
     this.save();
   }
 
+  /** An editor in tab `id` guards its unsaved text; null when it closes. */
+  guard(id: string, mayLeave: (() => boolean) | null) {
+    if (mayLeave) this.guards.set(id, mayLeave);
+    else this.guards.delete(id);
+  }
+  mayLeave(id: string): boolean {
+    return this.guards.get(id)?.() ?? true;
+  }
+  /** Only the active tab of a pane is mounted: it is the one another tab or view would unmount. */
+  private leavePane(pane: Pane | undefined): boolean {
+    const t = pane?.tabs[pane.active];
+    return !t || this.mayLeave(t.id);
+  }
+
   /** Opens a view: in the current tab (default), in a new tab, or in the other pane. */
   open(view: View, where: "here" | "tab" | "split" = "here") {
+    const dest = where === "split" ? this.panes[this.focused === 0 ? 1 : 0] : this.pane;
+    const now = dest?.tabs[dest.active];
+    const stays = !!now && sameView(now.view, view) && (where !== "here" || (now.view.kind === "page" && !!now.view.edit) === (view.kind === "page" && !!view.edit));
+    if (!stays && !this.leavePane(dest)) return this.syncHash();
     if (where === "split") {
       if (this.panes.length === 1) this.panes.push({ tabs: [], active: 0 });
       const target = this.focused === 0 ? 1 : 0;
@@ -249,8 +276,8 @@ class Workspace {
         t.back.push(t.view);
         if (t.back.length > 100) t.back.shift();
         t.fwd = [];
+        t.title = titleOf(t, view);
         t.view = view;
-        t.title = defaultTitle(view);
       } else if (view.kind === "page" && t.view.kind === "page") {
         t.view = view; // same page, new anchor or mode
       }
@@ -258,9 +285,12 @@ class Workspace {
     this.syncHash();
   }
 
-  /** Replaces the current view without a history entry (e.g. toggling edit mode). */
-  replace(view: View) {
-    this.tab.view = view;
+  /** Replaces the view of a tab (default: the current one) without a history entry (e.g. toggling edit mode). */
+  replace(view: View, id = this.tab.id) {
+    const t = this.panes.flatMap((p) => p.tabs).find((x) => x.id === id);
+    if (!t) return;
+    t.title = t.view.kind === "search" && view.kind === "search" ? t.title : titleOf(t, view);
+    t.view = view;
     this.syncHash();
   }
 
@@ -271,23 +301,26 @@ class Workspace {
 
   back() {
     const t = this.tab;
-    const v = t.back.pop();
-    if (!v) return;
+    if (!t.back.length || !this.mayLeave(t.id)) return;
+    const v = t.back.pop()!;
     t.fwd.push(t.view);
+    t.title = titleOf(t, v);
     t.view = v;
     this.syncHash();
   }
 
   forward() {
     const t = this.tab;
-    const v = t.fwd.pop();
-    if (!v) return;
+    if (!t.fwd.length || !this.mayLeave(t.id)) return;
+    const v = t.fwd.pop()!;
     t.back.push(t.view);
+    t.title = titleOf(t, v);
     t.view = v;
     this.syncHash();
   }
 
   activate(pane: number, index: number) {
+    if (this.panes[pane]!.active !== index && !this.leavePane(this.panes[pane])) return;
     this.focused = pane;
     this.panes[pane]!.active = index;
     this.syncHash();
@@ -301,6 +334,7 @@ class Workspace {
 
   close(pane: number, index: number) {
     const p = this.panes[pane]!;
+    if (index === p.active && !this.leavePane(p)) return;
     p.tabs.splice(index, 1);
     if (!p.tabs.length) {
       if (this.panes.length > 1) {
@@ -313,6 +347,7 @@ class Workspace {
   }
 
   newTab() {
+    if (!this.leavePane(this.pane)) return;
     this.pane.tabs.splice(this.pane.active + 1, 0, { id: tabId(), view: { kind: "home" }, title: t("Nuova scheda"), back: [], fwd: [] });
     this.pane.active++;
     this.syncHash();
@@ -322,6 +357,7 @@ class Workspace {
   toggleSplit() {
     if (this.panes.length === 2) {
       const [a, b] = this.panes as [Pane, Pane];
+      if (!this.leavePane(b)) return;
       for (const t of b.tabs) if (!a.tabs.some((x) => sameView(x.view, t.view))) a.tabs.push(t);
       this.panes.splice(1, 1);
       this.focused = 0;
@@ -335,6 +371,7 @@ class Workspace {
 
   cycleTab(step: number) {
     const p = this.pane;
+    if (p.tabs.length < 2 || !this.leavePane(p)) return;
     p.active = (p.active + step + p.tabs.length) % p.tabs.length;
     this.syncHash();
   }

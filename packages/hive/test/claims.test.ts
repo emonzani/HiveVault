@@ -148,3 +148,12 @@ describe("short forms of names", () => {
     expect(once).toBe("Vedi Verbale [bozza].docx, Offerta #12.pdf e Linguaggio C# avanzato.");
   });
 });
+
+describe("dates of claims", () => {
+  it("a code that only looks like a date is not a date (Postgres refuses it)", () => {
+    const claims = extractClaims("## Stato attuale\n- Protocollo: 2024-13-45\n- Rinnovo: 2024-02-29\n- Scadenza: 31/02/2024\n");
+    expect(JSON.stringify(claims)).toContain("2024-02-29");
+    const dates = claims.flatMap((c) => Object.values(c)).filter((v) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v));
+    expect(dates).not.toContain("2024-02-31");
+  });
+});

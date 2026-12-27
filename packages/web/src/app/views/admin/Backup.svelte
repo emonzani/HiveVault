@@ -15,7 +15,7 @@
     databaseBytes: number;
     documentsBytes: number;
     exports: { file: string; bytes: number; at: string }[];
-    pgbackrest: { configured: boolean; note: string };
+    archive: { active: boolean; lastAt: string | null };
     lastNightlyCheck: { at: string; data: Record<string, unknown> } | null;
   }
   let st = $state<Status | null>(null);
@@ -73,8 +73,11 @@
       </section>
       <section class="adm-card">
         <h2>{t("Backup continuo del database")}</h2>
-        <p class="dim">{st.pgbackrest.note}</p>
-        <p class="notice warn">{@html tHtml("Fino ad allora, esegui ogni notte `pg_dump` del database e copia la cartella dati su un disco esterno.")}</p>
+        {#if st.archive.active}
+          <p class="dim">{@html tHtml("Archiviazione continua attiva: ultimo segmento archiviato {at}. I backup si avviano con `npm run backup` (guida dell'operatore).", { at: st.archive.lastAt ? when(st.archive.lastAt) : "—" })}</p>
+        {:else}
+          <p class="notice warn">{@html tHtml("L'archiviazione continua non è attiva su questo database. Esegui ogni notte `pg_dump` del database e copia la cartella dati su un disco esterno.")}</p>
+        {/if}
       </section>
     </div>
 

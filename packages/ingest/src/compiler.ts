@@ -150,6 +150,8 @@ export class Compiler {
     const priority = o.priority ?? this.o.priority;
     // the model reads first: the source page carries the map of the sections it wrote
     const ex = model && this.o.mode === "extract" ? await this.extract(src, priority, o.signal) : null;
+    // the model can take minutes: a classification raised meanwhile applies to every page written
+    await this.refreshLevel(src);
     const sourcePage = await this.sourcePage(src, ex);
     const result: CompileResult = { sourcePage, pages: [], usedModel: false, turns: 0, refusedWrites: 0, tokens: { prompt: 0, completion: 0 }, skippedParts: 0 };
     if (model) Object.assign(result, await (ex ? this.writeAll(src, ex) : this.agent(src, priority, o.signal)), { sourcePage });
@@ -158,6 +160,9 @@ export class Compiler {
     // M20: the text compiled with the model; a reingest that extracts the same text skips the compilation.
     // M14: the time of a model compile, for the estimated wait of the queue.
     await this.store.update(src.id, { compiled_page: sourcePage, level: 3, status: "compiled" }, model ? { compiledWith: this.o.mode, compiledSha: src.extractedSha, compileMs: ms } : undefined);
+    const from = src.classification;
+    await this.refreshLevel(src);
+    if (src.classification > from) await this.raise([sourcePage, ...result.pages], src.classification);
     // M19: what the compiler does, per mode (bounded labels)
     const mode = model ? this.o.mode : "extractive";
     metrics.inc("compile_sources", { mode });
@@ -167,6 +172,28 @@ export class Compiler {
     metrics.inc("compile_parts_skipped", { mode }, result.skippedParts);
     await this.store.log(src.vaultId, "compile", src.title ?? src.name, src.id, { pages: result.pages.length, model: result.usedModel }, src.classification);
     return result;
+  }
+
+  /** Takes the classification the source has now, when it is higher (never lower during a compile). */
+  private async refreshLevel(src: Source): Promise<void> {
+    const [r] = await this.sql<{ c: number }[]>`select classification as c from sources where id = ${src.id}`;
+    if (r && r.c > src.classification) src.classification = r.c;
+  }
+
+  /** Pages written while the source was raised: they get its level too. */
+  private async raise(ids: string[], level: number): Promise<void> {
+    for (const id of new Set(ids)) {
+      for (let attempt = 0; ; attempt++) {
+        const p = await PageStore.get(this.sql, id);
+        if (!p || p.classification >= level) break;
+        try {
+          await this.pages.upsert({ vaultId: p.vaultId, id, path: p.path, frontmatter: { ...p.frontmatter, classification: CLASSIFICATIONS[level] }, body: p.body, author: "compiler:classification", ifVersion: p.version });
+          break;
+        } catch (e) {
+          if (!(e instanceof PageVersionError) || attempt >= 2) throw e;
+        }
+      }
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -220,8 +247,11 @@ export class Compiler {
       "",
       ...facts,
     ].join("\n");
+    // the path has the title: with another title the page moves, it is not a second page
+    const [own] = src.compiledPage ? await this.sql<{ id: string }[]>`select id from pages where id = ${src.compiledPage} and vault_id = ${src.vaultId}` : [];
     const r = await this.pages.upsert({
       vaultId: src.vaultId,
+      ...(own ? { id: own.id } : {}),
       path: `sources/${slugify(title)}-${src.id.slice(-6).toLowerCase()}.md`,
       frontmatter: {
         title,
@@ -424,6 +454,7 @@ export class Compiler {
     }
     const m = mergePage({ existing: page ? { frontmatter: page.frontmatter, body: page.body } : null, entity: e, sourceId: src.id, sourceDate, citedDates: dates, linkable });
     if (page && m.body === page.body && JSON.stringify(m.frontmatter) === JSON.stringify(page.frontmatter)) return page.id;
+    await this.refreshLevel(src);
     const markdown = this.atLeast(src, serializeDocument(m.frontmatter, m.body));
     const v = await this.validate(src, markdown);
     if (v.error) {
@@ -543,6 +574,7 @@ export class Compiler {
                 out = `Pagina rifiutata: esiste già «${dup.title}» (id ${dup.id}), la stessa entità con un altro nome. Leggila con wiki_read e riscrivila con il suo titolo.`;
                 break;
               }
+              await this.refreshLevel(src);
               const w = await this.pages.upsert({ vaultId: src.vaultId, markdown: this.atLeast(src, String(args.markdown)), author: `compiler:${src.id}` });
               if (!parseDocument(String(args.markdown)).frontmatter.tldr) metrics.inc("compile_no_tldr", { mode: "agent" });
               writes++;

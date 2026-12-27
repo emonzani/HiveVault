@@ -52,6 +52,7 @@
   async function load() {
     try {
       jobs = await api.get<Job[]>("/api/admin/imports");
+      error = "";
     } catch (e) {
       error = (e as Error).message;
     }

@@ -68,6 +68,14 @@
     }
   }
 
+  // the address of the tab changed (a shared link, back): search for it
+  $effect(() => {
+    const next = q;
+    untrack(() => {
+      if (next !== query.trim()) query = next;
+    });
+  });
+
   $effect(() => {
     void query;
     void vaults.join();
@@ -75,7 +83,7 @@
     clearTimeout(timer);
     timer = setTimeout(() => {
       untrack(() => {
-        if (ws.tab.view.kind === "search" && ws.tab.view.q !== query.trim()) ws.replace({ kind: "search", q: query.trim() });
+        if (q !== query.trim()) ws.replace({ kind: "search", q: query.trim() }, tabId);
         void run();
       });
     }, 220);

@@ -13,6 +13,12 @@ import { blocksToMarkdown, layoutBlocks, readPage, type PageLayout } from "./pdf
 /** Characters under which a page is a scan (page numbers and headers only). */
 const SCAN_CHARS = 40;
 
+/** "D:20261227170226+01'00'" as the day "2026-12-27", the form the compiler orders documents by. */
+function pdfDate(v: unknown): string | undefined {
+  const m = /^(?:D:)?(\d{4})(\d{2})(\d{2})/.exec(typeof v === "string" ? v : "");
+  return m ? `${m[1]}-${m[2]}-${m[3]}` : undefined;
+}
+
 export const pdfParser: Parser = {
   id: "pdf",
   // 3: parts of pdf@2 sources had code blocks cut by the chunker; parsing again rebuilds them
@@ -49,7 +55,7 @@ export const pdfParser: Parser = {
     return {
       markdown,
       ...(title ? { title } : {}),
-      meta: { pages: totalPages, ...(warnings.includes("needs_ocr") ? { scanPages } : {}), author: info.Author ?? undefined, producer: info.Producer ?? undefined, created: info.CreationDate ?? undefined },
+      meta: { pages: totalPages, ...(warnings.includes("needs_ocr") ? { scanPages } : {}), author: info.Author ?? undefined, producer: info.Producer ?? undefined, created: pdfDate(info.CreationDate) },
       attachments: [],
       warnings,
     };

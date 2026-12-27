@@ -4,7 +4,7 @@
  */
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { Access, AuthError, type AuthService } from "@cb/auth";
-import { embeddingStatus, startReembed, withReader, type PageStore, type ReembedVaultTask } from "@cb/brain";
+import { embeddingStatus, PageVersionError, startReembed, withReader, type PageStore, type ReembedVaultTask } from "@cb/brain";
 import type { Sql } from "@cb/db";
 import { Curator, CuratorError, DreamBusyError, DreamVaultError, feedsOf, mergePages, MergeVisibilityError, renderIndexes, setFeeds, startDream, type DreamTask } from "@cb/hive";
 import type { TaskEngine } from "@cb/tasks";
@@ -24,28 +24,62 @@ export interface HiveDeps {
 }
 
 export function hiveRoutes(app: FastifyInstance, sql: Sql, auth: AuthService, d: HiveDeps): void {
+  /** An API account reads only with the scope "read", as in the other read routes. */
+  const apiMayRead = (req: FastifyRequest) => {
+    const a = requireAuth(req);
+    if (a.principal.kind === "api" && !a.principal.scopes.includes("read")) throw new AuthError("forbidden", "Questo account API non ha l'ambito di lettura.");
+    return a;
+  };
+
   /** Vaults where the caller curates (curate or admin permission). */
   const curated = (req: FastifyRequest) => {
     const a = requireUser(req);
     return { a, ids: [...a.ctx.vaults.keys()].filter((v) => Access.can(a.ctx, "vault.curate", v)) };
   };
 
-  /** Near-duplicate items whose two sources the caller may not both read (classification). */
+  /** Pages whose titles or values an item shows, when it is not tied to one page. */
+  type PageRef = { id?: string; pageId?: string };
+  const shownPages = (i: { kind: string; data: Record<string, unknown> }): string[] => {
+    const refs: (PageRef | undefined)[] =
+      i.kind === "duplicate"
+        ? [i.data.a as PageRef | undefined, i.data.b as PageRef | undefined]
+        : i.kind === "conflict"
+          ? ((i.data.values as { refs?: PageRef[] }[] | undefined) ?? []).flatMap((v) => v.refs ?? [])
+          : [];
+    return refs.map((r) => r?.id ?? r?.pageId).filter((x): x is string => !!x);
+  };
+  const PAIR_KINDS = ["near_duplicate", "duplicate", "conflict"];
+
+  /**
+   * Items above the caller: near-duplicates whose two sources they may not both read, duplicates
+   * and conflicts with a page above their clearance. Only the classification counts for pages: the
+   * curator of a space sees the conflicts of cells they are not in.
+   */
   async function hiddenPairs(a: ReturnType<typeof requireUser>, items: { id: string; kind: string; data: Record<string, unknown> }[]): Promise<Set<string>> {
     const near = items.filter((i) => i.kind === "near_duplicate");
     const ids = near.flatMap((i) => [(i.data.a as { id?: string } | undefined)?.id, (i.data.b as { id?: string } | undefined)?.id]).filter((x): x is string => !!x);
-    if (!ids.length) return new Set(near.map((i) => i.id));
+    const reader = Access.toReader(a.ctx);
+    const pageIds = [...new Set(items.flatMap(shownPages))];
+    const above = new Set(
+      pageIds.length
+        ? (await sql<{ id: string }[]>`select id from pages where id = any(${pageIds}) and classification > ${reader.clearance}`).map((r) => r.id)
+        : [],
+    );
+    const hidden = new Set(items.filter((i) => shownPages(i).some((x) => above.has(x))).map((i) => i.id));
+    if (!ids.length) return new Set([...hidden, ...near.map((i) => i.id)]);
     const readable = new Set(
-      (await withReader(sql, Access.toReader(a.ctx), (tx) => tx<{ id: string }[]>`select id from sources where id = any(${ids})`)).map((r) => r.id),
+      (await withReader(sql, reader, (tx) => tx<{ id: string }[]>`select id from sources where id = any(${ids})`)).map((r) => r.id),
     );
     const both = (i: (typeof near)[number]) => readable.has((i.data.a as { id?: string } | undefined)?.id ?? "") && readable.has((i.data.b as { id?: string } | undefined)?.id ?? "");
-    return new Set(near.filter((i) => !both(i)).map((i) => i.id));
+    return new Set([...hidden, ...near.filter((i) => !both(i)).map((i) => i.id)]);
   }
 
   async function item(req: FastifyRequest, id: string) {
     const a = requireUser(req);
     const it = await d.curator.get(id);
     if (!it || !Access.can(a.ctx, "vault.curate", it.spaceId) || (await hiddenPairs(a, [it])).size) throw new AuthError("not_found", "Voce non trovata.");
+    // as in the list: an item tied to a page the caller cannot read does not exist for them
+    if (it.pageId && !(await withReader(sql, Access.toReader(a.ctx), (tx) => tx`select 1 from pages where id = ${it.pageId!}`)).length) throw new AuthError("not_found", "Voce non trovata.");
     return { a, it };
   }
 
@@ -53,6 +87,7 @@ export function hiveRoutes(app: FastifyInstance, sql: Sql, auth: AuthService, d:
     try {
       return await fn();
     } catch (e) {
+      if (e instanceof PageVersionError) throw new AuthError("conflict", "La pagina è cambiata in questo momento: ricarica e riprova.");
       if (e instanceof CuratorError || e instanceof MergeVisibilityError) throw new AuthError("invalid_request", e.message);
       throw e;
     }
@@ -77,7 +112,7 @@ export function hiveRoutes(app: FastifyInstance, sql: Sql, auth: AuthService, d:
       type Ref = { id: string };
       const rect = items.filter((i) => i.kind === "rectification");
       const refIds = rect.flatMap((i) => [...((i.data.pages as Ref[] | undefined) ?? []), ...((i.data.sources as Ref[] | undefined) ?? [])].map((r) => r.id));
-      // near-duplicate documents: the pair shows only when the caller may read both
+      // near-duplicates, duplicates and conflicts: only when the caller may read what they show
       const hidden = await hiddenPairs(a, items);
       const readable = new Set(
         refIds.length
@@ -100,10 +135,10 @@ export function hiveRoutes(app: FastifyInstance, sql: Sql, auth: AuthService, d:
   app.get("/api/curator/counts", async (req) => {
     const { a, ids } = curated(req);
     const counts = await d.curator.counts(ids);
-    // the open near-duplicate pairs the caller cannot read are not counted (the list hides them)
-    const near = await d.curator.list(ids, { status: "open", kind: "near_duplicate", limit: 1000 });
-    const hidden = await hiddenPairs(a, near);
-    for (const i of near) if (hidden.has(i.id) && counts[i.spaceId]) counts[i.spaceId]!--;
+    // the open items the caller cannot read are not counted (the list hides them)
+    const pairs = (await Promise.all(PAIR_KINDS.map((kind) => d.curator.list(ids, { status: "open", kind, limit: 1000 })))).flat();
+    const hidden = await hiddenPairs(a, pairs);
+    for (const i of pairs) if (hidden.has(i.id) && counts[i.spaceId]) counts[i.spaceId]!--;
     return { total: Object.values(counts).reduce((a, b) => a + b, 0), byVault: counts, curates: ids.length > 0 };
   });
 
@@ -251,7 +286,7 @@ export function hiveRoutes(app: FastifyInstance, sql: Sql, auth: AuthService, d:
   // Reports and indexes (readers of the vault)
   // ---------------------------------------------------------------------------
   app.get<{ Querystring: { limit?: number } }>("/api/dream", { schema: { querystring: { type: "object", properties: { limit: { type: "integer", minimum: 1, maximum: 200 } } } } }, async (req) => {
-    const a = requireAuth(req);
+    const a = apiMayRead(req);
     return withReader(sql, Access.toReader(a.ctx), (tx) => tx`
       select r.vault_id as "vaultId", v.name as "vaultName", v.kind, to_char(r.night, 'YYYY-MM-DD') as night, r.status, r.step, r.report, r.tokens,
              r.started_at as "startedAt", r.finished_at as "finishedAt"
@@ -262,7 +297,7 @@ export function hiveRoutes(app: FastifyInstance, sql: Sql, auth: AuthService, d:
   app.get<{ Params: { vaultId: string; name: string } }>("/api/vaults/:vaultId/index/:name", async (req, reply) => {
     requireAction(req, "vault.read", req.params.vaultId);
     if (!["index", "llms"].includes(req.params.name)) throw new AuthError("not_found", "Indice non trovato.");
-    const a = requireAuth(req);
+    const a = apiMayRead(req);
     // built under the caller's clearance: titles and summaries above it never appear
     const r = await withReader(sql, Access.toReader(a.ctx, [req.params.vaultId]), (tx) => renderIndexes(tx, req.params.vaultId));
     if (!r) throw new AuthError("not_found", "Vault non trovato.");

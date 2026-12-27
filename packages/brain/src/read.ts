@@ -8,7 +8,7 @@
 import type { Sql, TransactionSql } from "@cb/db";
 import { estimateTokens } from "@cb/shared";
 import { withReader, type Principal } from "./access.ts";
-import { sections } from "./markdown.ts";
+import { explicitBlocks, sections } from "./markdown.ts";
 import { PageStore, type Page } from "./pages.ts";
 import { queryTerms } from "./search.ts";
 
@@ -95,7 +95,15 @@ export function cut(page: Page, opts: ReadOptions, backlinks = 0): ReadResult {
 
   if (opts.sections?.length) {
     const want = new Set(opts.sections.map((x) => x.toLowerCase()));
-    pieces.forEach((pc, i) => (want.has(pc.s.id) || want.has(pc.s.title.toLowerCase())) && take(i));
+    // an anchor "^id" asks for the section that holds the block
+    const blocks = explicitBlocks(body).filter((b) => want.has(b.id.toLowerCase()));
+    let under = 0; // level of the wanted section the loop is in: its subsections belong to it
+    pieces.forEach((pc, i) => {
+      if (under && pc.s.level > under) return void take(i);
+      const named = want.has(pc.s.id) || want.has(pc.s.title.toLowerCase());
+      under = named ? pc.s.level : 0;
+      if (named || blocks.some((b) => b.end > pc.s.start && b.end <= pc.s.end)) take(i);
+    });
   } else {
     // 1. compiled truth (or, if the page has none, the intro)
     const current = pieces.findIndex((pc) => CURRENT.test(pc.s.title));

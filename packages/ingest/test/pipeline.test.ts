@@ -295,3 +295,43 @@ describe("links", () => {
     await new Promise((r) => server.close(r));
   });
 });
+
+describe("sources after a failure or a change", () => {
+  db()("the same file uploaded again after a failure is processed again", async () => {
+    const v = await vault("ing-again");
+    const data = Buffer.from(`# Ripresa ${run}\n\nTesto da leggere.`);
+    const first = await service!.upload(v.id, data, "ripresa.md", null, "system");
+    await settle(v.id);
+    await sql!`update tasks set status = 'failed' where id = ${first.taskId}`;
+    await sql!`update sources set status = 'failed', level = 0 where id = ${first.source.id}`;
+    await sql!`delete from chunks where vault_id = ${v.id}`;
+    const again = await service!.upload(v.id, data, "ripresa.md", null, "system");
+    expect(again.source.id).toBe(first.source.id);
+    await settle(v.id);
+    expect(await store!.get(first.source.id)).toMatchObject({ status: "embedded", level: 2 });
+    expect((await sql!`select 1 from chunks where vault_id = ${v.id}`).length).toBeGreaterThan(0);
+  });
+
+  db()("chunks take the classification of the source now, not the one read when the phase began", async () => {
+    const v = await vault("ing-race");
+    const { source } = await service!.upload(v.id, Buffer.from(`# Gara ${run}\n\nTesto.`), "gara.md", null, "system");
+    await settle(v.id);
+    const stale = (await store!.get(source.id))!;
+    await sql!`update sources set classification = 3 where id = ${source.id}`;
+    await store!.writeChunks(stale, "# Gara\n\nTesto riscritto.", "italian", { minTokens: 1 });
+    const levels = await sql!<{ c: number }[]>`select distinct classification as c from chunks where vault_id = ${v.id} and source_id = ${source.id}`;
+    expect(levels.map((l) => l.c)).toEqual([3]);
+  });
+
+  db()("the refusal to delete a cited source does not name pages the caller may not read", async () => {
+    const v = await vault("ing-cited");
+    const { source } = await service!.upload(v.id, Buffer.from(`# Citata ${run}\n\nTesto.`), "citata.md", null, "system");
+    await settle(v.id);
+    await pages!.upsert({ vaultId: v.id, markdown: `---\ntitle: Operazione Segreta ${run}\ntype: note\nclassification: segreto\n---\nFatto ^[${source.id}#c0].` });
+    const msg = (reader: Parameters<IngestService["remove"]>[1]) => service!.remove(source.id, reader).then(() => "", (e: Error) => e.message);
+    expect(await msg("system")).toContain("Operazione Segreta");
+    const seen = await msg({ id: "u", vaults: [v.id], clearance: 1 });
+    expect(seen).toContain("citato");
+    expect(seen).not.toContain("Operazione Segreta");
+  });
+});

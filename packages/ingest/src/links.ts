@@ -56,6 +56,7 @@ export async function fetchLink(rawUrl: string, guard: EgressGuard | undefined, 
     if (!res.ok) throw new LinkError(`Il sito ha risposto ${res.status}.`);
     const declared = Number(res.headers.get("content-length") ?? 0);
     if (declared > MAX_BYTES) throw new LinkError("Il contenuto supera 20 MB.");
+    if (!res.body) throw new LinkError("Il sito non ha restituito alcun contenuto.");
     const parts: Buffer[] = [];
     let size = 0;
     for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
@@ -64,7 +65,13 @@ export async function fetchLink(rawUrl: string, guard: EgressGuard | undefined, 
       parts.push(Buffer.from(chunk));
     }
     const contentType = res.headers.get("content-type") ?? "application/octet-stream";
-    const last = decodeURIComponent(url.pathname.split("/").filter(Boolean).pop() ?? "") || url.hostname;
+    let last = url.pathname.split("/").filter(Boolean).pop() ?? "";
+    try {
+      last = decodeURIComponent(last);
+    } catch {
+      // "sconto-50%": a valid address with a "%" that is not an escape
+    }
+    last ||= url.hostname;
     const name = /\.[a-z0-9]{2,5}$/i.test(last) ? last : `${last}.${contentType.includes("pdf") ? "pdf" : "html"}`;
     return { url: url.toString(), data: Buffer.concat(parts), contentType, name };
   }

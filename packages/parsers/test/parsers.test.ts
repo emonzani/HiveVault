@@ -294,6 +294,21 @@ describe("ParserPool", () => {
     }
   }, 120_000);
 
+  it("gives attachments as Buffers and keeps the class of an unsupported format", async () => {
+    const pool = new ParserPool({ threads: 1 });
+    try {
+      for (const format of ["eml", "zip"]) {
+        const f = files.find((x) => x.format === format && x.children > 0)!;
+        const r = await pool.parse(await readFile(path.join(dir, f.file)), path.basename(f.file));
+        expect(r.attachments).toHaveLength(f.children);
+        for (const a of r.attachments) expect(Buffer.isBuffer(a.data), `${format} ${a.name}`).toBe(true);
+      }
+      await expect(pool.parse(Buffer.from([0, 1, 2, 3, 0xff, 0xfe, 0, 9]), "dati.bin")).rejects.toBeInstanceOf(UnsupportedFormatError);
+    } finally {
+      await pool.close();
+    }
+  }, 60_000);
+
   it("renders PDF pages as PNG images in a worker (OCR of scans)", async () => {
     const pool = new ParserPool({ threads: 1 });
     try {

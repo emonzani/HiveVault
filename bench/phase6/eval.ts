@@ -86,7 +86,7 @@ log("modelli:", eps.map((e) => `${e.id}=${e.status}`).join(" "));
 const run = Date.now().toString(36);
 // vaults left by an interrupted run
 for (const v of await sql<{ id: string }[]>`select id from vaults where slug like 'eval-%'`) await s.vaults.delete(v.id);
-await sql`update tasks set status = 'cancelled', finished_at = now() where name = 'ingest' and status in ('queued', 'sleeping') and input->>'sourceId' not in (select id from sources)`;
+await sql`update tasks set status = 'cancelled', finished_at = now() where name = 'ingest-source' and status in ('queued', 'sleeping') and input->>'sourceId' not in (select id from sources)`;
 const vault = await s.vaults.create({ kind: "space", slug: `eval-${run}`, name: `Eval ${run}`, defaultClassification: 1 });
 const files: string[] = [];
 async function walk(dir: string) {

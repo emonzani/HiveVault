@@ -28,6 +28,7 @@ describe("registry", () => {
     // next window: counters start again, the gauge is still there
     const w2 = r.drain();
     expect(w2.map((s) => s.name)).toEqual(["queue"]);
+    expect(w2[0]).toMatchObject({ last: 7, min: 7, max: 7 }); // not the minimum of the window before
     const text = r.prometheus();
     expect(text).toContain('cb_req_total{route="/a"} 3');
     expect(text).toContain("cb_queue 7");

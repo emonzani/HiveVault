@@ -22,6 +22,7 @@ export function detectLang(text: string): Lang {
 export function decodeText(data: Buffer): string {
   if (data[0] === 0xef && data[1] === 0xbb && data[2] === 0xbf) return data.subarray(3).toString("utf8");
   if (data[0] === 0xff && data[1] === 0xfe) return data.subarray(2).toString("utf16le");
+  if (data[0] === 0xfe && data[1] === 0xff) return new TextDecoder("utf-16be").decode(data);
   try {
     return new TextDecoder("utf-8", { fatal: true }).decode(data);
   } catch {
@@ -47,22 +48,52 @@ export function markdownTable(header: string[], rows: unknown[][]): string {
   return [`| ${h.join(" | ")} |`, `|${h.map(() => "---").join("|")}|`, ...rows.map((r) => `| ${h.map((_, i) => escapeCell(r[i])).join(" | ")} |`)].join("\n");
 }
 
+/** A number as people write it here: "1.234,5", "30,15"; also "30.15" and "1,234.5". NaN for other text. */
+export function parseNumber(v: unknown): number {
+  if (typeof v === "number") return v;
+  const s = String(v).trim();
+  if (!s) return NaN;
+  if (/^[-+]?\d{1,3}(\.\d{3})+(,\d+)?$/.test(s)) return Number(s.replace(/\./g, "").replace(",", "."));
+  if (/^[-+]?\d{1,3}(,\d{3})+\.\d+$/.test(s)) return Number(s.replace(/,/g, ""));
+  return Number(s.replace(",", "."));
+}
+
+/**
+ * The columns that hold something, in the header or in a row: the first row can be a title, or
+ * have empty cells, and the values under them must not go. Columns empty everywhere are dropped.
+ */
+function usedColumns(header: string[], rows: unknown[][]): { header: string[]; rows: unknown[][] } {
+  const used = new Set<number>();
+  for (const r of [header, ...rows]) r.forEach((v, i) => v !== null && v !== undefined && v !== "" && used.add(i));
+  const cols = [...used].sort((a, b) => a - b);
+  if (cols.length === header.length && cols.every((c, i) => c === i)) return { header, rows };
+  return { header: cols.map((c) => header[c] ?? ""), rows: rows.map((r) => cols.map((c) => r[c])) };
+}
+
 /**
  * A table becomes Markdown when it is small. A large table (thousands of rows) becomes a
  * description: columns with type, distinct values, range and examples, plus the first rows.
  * The full data stays in the original file; the text is what search and the model need.
  */
-export function describeTable(header: string[], rows: unknown[][], o: { maxRows?: number; sample?: number } = {}): { markdown: string; meta: Record<string, unknown> } {
+export function describeTable(head: string[], body: unknown[][], o: { maxRows?: number; sample?: number } = {}): { markdown: string; meta: Record<string, unknown> } {
+  const { header, rows } = usedColumns(head, body);
   const maxRows = o.maxRows ?? 200;
   const meta = { rows: rows.length, columns: header.length };
   if (rows.length <= maxRows) return { markdown: markdownTable(header, rows), meta };
   const cols = header.map((name, i) => {
     const values = rows.map((r) => r[i]).filter((v) => v !== null && v !== undefined && v !== "");
-    const nums = values.map((v) => (typeof v === "number" ? v : Number(String(v).replace(/\./g, "").replace(",", ".")))).filter((n) => Number.isFinite(n));
+    const nums = values.map(parseNumber).filter((n) => Number.isFinite(n));
     const isNum = values.length > 0 && nums.length / values.length > 0.9;
     const distinct = new Set(values.map((v) => String(v)));
     const examples = [...distinct].slice(0, 3).map((x) => x.slice(0, 40));
-    const range = isNum ? `${Math.min(...nums).toLocaleString("it-IT")} – ${Math.max(...nums).toLocaleString("it-IT")}` : "";
+    // a loop: spreading a million values as arguments overflows the stack
+    let min = Infinity;
+    let max = -Infinity;
+    for (const n of nums) {
+      if (n < min) min = n;
+      if (n > max) max = n;
+    }
+    const range = isNum ? `${min.toLocaleString("it-IT")} – ${max.toLocaleString("it-IT")}` : "";
     return [name || `Colonna ${i + 1}`, isNum ? "numero" : "testo", values.length, distinct.size, range, examples.join("; ")];
   });
   const sample = o.sample ?? 20;

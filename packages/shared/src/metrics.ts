@@ -105,6 +105,11 @@ export class MetricsRegistry {
     s.total = { sum: value, count: 1, min: value, max: value, last: value };
   }
 
+  /** Forgets a series: a gauge whose subject no longer exists must not keep its last value. */
+  remove(name: string, labels: Labels = {}): void {
+    this.series.delete(keyOf(name, labels));
+  }
+
   observe(name: string, value: number, labels: Labels = {}, bounds: number[] = MS_BUCKETS): void {
     if (!Number.isFinite(value)) return;
     this.get(name, labels, "histogram", bounds)?.add(value);
@@ -132,7 +137,8 @@ export class MetricsRegistry {
         s.wBuckets!.fill(0);
       }
       out.push(sample);
-      s.window = s.kind === "gauge" ? { ...w } : { sum: 0, count: 0, min: Infinity, max: -Infinity, last: w.last };
+      // a gauge keeps its last value; the min and max belong to the window that ended
+      s.window = s.kind === "gauge" ? { ...w, min: w.last, max: w.last } : { sum: 0, count: 0, min: Infinity, max: -Infinity, last: w.last };
     }
     return out;
   }

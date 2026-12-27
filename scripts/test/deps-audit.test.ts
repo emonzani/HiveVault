@@ -45,3 +45,9 @@ describe("dependency check", () => {
     expect(r2.ok).toBe(false);
   });
 });
+
+describe("npm audit without the registry", () => {
+  it("is an error, not a report with nothing in it", () => {
+    expect(() => advisories({ message: "request to registry failed" } as never)).toThrow(/no report/);
+  });
+});

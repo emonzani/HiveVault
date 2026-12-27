@@ -3,6 +3,7 @@
   import type { PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/browser";
   import Button from "../components/Button.svelte";
   import ThemePicker from "../components/ThemePicker.svelte";
+  import { copy } from "../lib/admin.ts";
   import { api, ApiError } from "../lib/api.ts";
   import { session } from "../lib/session.svelte.ts";
   import { t } from "../lib/i18n.ts";
@@ -97,8 +98,9 @@
     }
   }
 
-  function copyCodes() {
-    void navigator.clipboard?.writeText(recoveryCodes!.join("\n"));
+  let copied = $state("");
+  async function copyCodes() {
+    copied = (await copy(recoveryCodes!.join("\n"))) ? t("Copiato.") : t("Copia non riuscita: seleziona il testo.");
   }
 </script>
 
@@ -116,6 +118,7 @@
         </ol>
         <div class="row">
           <Button onclick={copyCodes}>{t("Copia i codici")}</Button>
+          <span aria-live="polite">{copied}</span>
           <Button variant="primary" onclick={done}>{t("Ho salvato i codici, entra")}</Button>
         </div>
       {:else if enroll}

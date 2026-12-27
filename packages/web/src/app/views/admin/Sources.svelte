@@ -59,6 +59,7 @@
       if (!append) void loadQueue();
       offset = (append ? offset : 0) + r.length;
       more = r.length === PAGE;
+      error = "";
     } catch (e) {
       error = (e as Error).message;
     }

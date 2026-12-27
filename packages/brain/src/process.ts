@@ -47,6 +47,20 @@ const DONE = field("fatto quando|done when|terminé quand|fertig wenn|terminado 
 
 export const isProcess = (type: string) => type.split("/")[0] === PROCESS_TYPE;
 
+/** Value of the "Input:" line; when nothing follows the key, the indented list under it. */
+function inputsOf(text: string): string | null {
+  const m = INPUT.exec(text);
+  if (!m) return null;
+  if (m[1]!.trim()) return m[1]!;
+  const indent = /^[ \t]*/.exec(m[0])![0].length;
+  const nested: string[] = [];
+  for (const line of text.slice(m.index + m[0].length + 1).split("\n")) {
+    if (!line.trim() || /^[ \t]*/.exec(line)![0].length <= indent) break;
+    nested.push(line);
+  }
+  return nested.join("\n");
+}
+
 export function parseProcess(body: string): ProcessStep[] {
   const secs = sections(body);
   const steps: ProcessStep[] = [];
@@ -56,7 +70,7 @@ export function parseProcess(body: string): ProcessStep[] {
     if (!m) return;
     const next = secs.slice(i + 1).find((x) => x.level >= 1 && x.level <= 2);
     const text = body.slice(s.headingStart, next ? next.headingStart : body.length).trimEnd();
-    const inputLine = INPUT.exec(text)?.[1] ?? null;
+    const inputLine = inputsOf(text);
     const value = (re: RegExp) => re.exec(text)?.[1]?.trim() || null;
     steps.push({
       n: Number(m[1]),

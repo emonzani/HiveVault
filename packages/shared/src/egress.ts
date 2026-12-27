@@ -63,8 +63,9 @@ export class EgressGuard {
     for (const u of urls) {
       try {
         const url = new URL(u);
-        if (!o.privateOnly) this.allow(url.hostname);
-        else if (url.hostname) this.allowedPrivate.add(url.hostname.toLowerCase());
+        const h = url.hostname.toLowerCase().replace(/^\[|\]$/g, ""); // "[::1]" connects as "::1"
+        if (!o.privateOnly) this.allow(h);
+        else if (h) this.allowedPrivate.add(h);
       } catch {
         /* not a URL: ignore */
       }

@@ -93,7 +93,16 @@ case "$MODE" in
 
   rollback)
     cur=$(current_id)
-    prev=$(ls -1t "$REL" | grep -v "^${cur}$" | grep -v '\.tmp$' | head -1)
+    # the version that ran before this one; without the record (older installations) the newest
+    # other release that did not fail its update
+    prev=$(cat "$BASE/PREVIOUS" 2>/dev/null || true)
+    if [ -z "$prev" ] || [ "$prev" = "$cur" ] || [ ! -d "$REL/$prev" ]; then
+      prev=""
+      for r in $(ls -1t "$REL"); do
+        case "$r" in "$cur" | *.tmp) continue ;; esac
+        [ -e "$REL/$r/FAILED" ] || { prev="$r"; break; }
+      done
+    fi
     [ -n "$prev" ] || fail "nessuna versione precedente sul server"
     say "Ritorno da $cur a $prev"
     echo "Attenzione: le migrazioni del database applicate da $cur restano. Se servono, ripristina un backup (guida dell'operatore §3)."
@@ -101,6 +110,7 @@ case "$MODE" in
     switch_to "$prev"
     svc start hivevault
     health || fail "la versione $prev non risponde: controlla journalctl ${SC[*]/systemctl/} -u hivevault"
+    echo "$cur" > "$BASE/PREVIOUS"
     echo "In esecuzione: $prev"
     exit 0 ;;
 
@@ -121,6 +131,8 @@ case "$MODE" in
     prev=$(current_id)
     link_shared "$ID"
     new="$REL/$ID"
+    # removed once it is in service: --rollback never chooses a release that failed its update
+    touch "$new/FAILED"
     # database managed elsewhere (cluster): no container to update, backups done by its owner
     EXT=0; [ "$(env_get EXTERNAL_DB)" = true ] && EXT=1
 
@@ -166,6 +178,9 @@ case "$MODE" in
       health && echo "Versione $prev di nuovo in servizio" || echo "ATTENZIONE: anche $prev non risponde"
       fail "aggiornamento annullato; log: journalctl ${SC[*]/systemctl/} -u hivevault -n 50"
     fi
+
+    rm -f "$new/FAILED"
+    [ "$prev" = "$ID" ] || echo "$prev" > "$BASE/PREVIOUS"
 
     # 6. keep the last releases (never the running one or the previous one)
     keep_list=$(ls -1t "$REL" | grep -v '\.tmp$' | head -n "$KEEP")

@@ -134,6 +134,8 @@ export class Access {
     if (principal.userId) {
       const [owner] = await this.sql<PrincipalRow[]>`select ${this.sql.unsafe(PRINCIPAL_COLS)} from principals where id = ${principal.userId}`;
       if (!owner || owner.kind !== "user" || !isUsable(owner)) return { ...empty, isAdmin: false };
+      // the key never reaches more than its user: the administration API neither
+      if (owner.role !== "admin") empty.isAdmin = false;
       const o = await this.context(owner);
       for (const [id, p] of o.vaults) if (!own.has(id)) inherited.add(id), raise(id, p);
       clearance = Math.min(clearance, owner.clearance);

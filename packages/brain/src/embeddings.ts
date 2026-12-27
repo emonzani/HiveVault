@@ -110,11 +110,13 @@ export class EmbeddingIndexer {
       result.reused += rows.length - unique.length;
 
       const ids = rows.map((r) => r.id);
+      const hashes = rows.map((r) => r.hash);
       const vecs = rows.map((r) => byHash.get(r.hash)!);
       await this.sql`
         update chunks c set embedding = u.e::halfvec, embedding_model = ${this.model}
-        from unnest(${ids}::text[], ${vecs}::text[]) as u(id, e)
-        where c.vault_id = ${vaultId} and c.id = u.id
+        from unnest(${ids}::text[], ${hashes}::text[], ${vecs}::text[]) as u(id, h, e)
+        -- same text: a page saved during the model call reuses the ids of its chunks
+        where c.vault_id = ${vaultId} and c.id = u.id and c.hash = u.h
           and (c.embedding is null or (${this.stale} and c.embedding_model is distinct from ${this.model}))`;
     }
     result.remaining = await this.pending(vaultId, sourceId);
@@ -237,6 +239,12 @@ export async function startReembed(sql: Sql, task: ReembedVaultTask, vault: stri
   const [v] = await sql<{ id: string }[]>`select id from vaults where id = ${vault} or slug = ${vault}`;
   if (!v) throw new Error(`Vault sconosciuto: ${vault}.`);
   const m = normalizeModelName(model);
-  const t = await submitTask(sql, task, { vaultId: v.id, model: m }, { requestId: `reembed:${v.id}:${m}`, priority: 3 });
-  return { taskId: t.id, vaultId: v.id, created: t.created, status: await embeddingStatus(sql, v.id, m) };
+  const status = await embeddingStatus(sql, v.id, m);
+  // an ended migration runs again when there is work left (it failed, or the vault moved to another model since)
+  const t = await submitTask(sql, task, { vaultId: v.id, model: m }, {
+    requestId: `reembed:${v.id}:${m}`,
+    priority: 3,
+    ...(status.stale || status.missing ? { restart: ["done", "failed", "cancelled"] } : {}),
+  });
+  return { taskId: t.id, vaultId: v.id, created: t.created, status };
 }

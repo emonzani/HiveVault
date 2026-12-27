@@ -48,9 +48,9 @@ export function sourceRoutes(app: FastifyInstance, sql: Sql, auth: AuthService, 
       const r = await ingest.upload(req.params.vaultId, part.file, name, a.principal.id, Access.toReader(a.ctx, [req.params.vaultId]), {
         ...(compile !== undefined ? { compile } : {}),
         ...(classification !== undefined ? { classification } : {}),
+        truncated: () => part.file.truncated,
       });
       if (part.file.truncated) {
-        if (r.source) await sql`update sources set status = 'failed', error = 'file oltre il limite di dimensione' where id = ${r.source.id}`;
         throw new AuthError("invalid_request", `"${part.filename}" supera il limite di ${Math.round(o.uploadMaxBytes / 1024 ** 2)} MB.`);
       }
       if (!r.source) {
@@ -237,7 +237,7 @@ export function sourceRoutes(app: FastifyInstance, sql: Sql, auth: AuthService, 
   app.delete<{ Params: { id: string } }>("/api/sources/:id", async (req, reply) => {
     const { a, vaultId } = await owned(req, req.params.id);
     let refused: unknown = null;
-    const r = await ingest.remove(req.params.id).catch((e) => {
+    const r = await ingest.remove(req.params.id, Access.toReader(a.ctx, [vaultId])).catch((e) => {
       refused = e;
       return null;
     });

@@ -31,7 +31,10 @@ export const EXTRACT_POOL = "extract";
  * of its model server shared by all the nodes.
  */
 export function createModelsRuntime(cfg: ModelsConfig, o: { gate?: ConcurrencyGate } = {}): ModelsRuntime {
+  const supervisors: LocalModelSupervisor[] = [];
   const dispatcher = new ModelDispatcher({
+    // read at every call: the console replaces the supervisors in this list
+    onLocalUse: (kind) => supervisors.find((s) => s.spec.kind === kind)?.touch(),
     expected: {
       embed: { model: cfg.embed.modelId, dimensions: cfg.embed.dimensions },
       rerank: { model: cfg.rerank.modelId },
@@ -79,7 +82,6 @@ export function createModelsRuntime(cfg: ModelsConfig, o: { gate?: ConcurrencyGa
     ),
   );
 
-  const supervisors: LocalModelSupervisor[] = [];
   if (cfg.local.enabled) {
     for (const kind of ["embed", "rerank"] as const) {
       const sup = new LocalModelSupervisor({

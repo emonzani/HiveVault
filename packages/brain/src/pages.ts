@@ -98,6 +98,9 @@ export function pageFolder(type: string): string {
   return TYPE_FOLDER[type.split("/")[0]!] ?? "notes";
 }
 
+/** Path of a page nobody chose a path for. */
+const defaultPath = (type: string, title: string) => `${pageFolder(type)}/${slugify(title)}.md`;
+
 function asStringArray(v: unknown): string[] {
   if (Array.isArray(v)) return v.map(String).map((s) => s.trim()).filter(Boolean);
   if (typeof v === "string" && v.trim()) return [v.trim()];
@@ -132,7 +135,7 @@ export class PageStore {
       const confidence = typeof fm.confidence === "number" ? fm.confidence : null;
 
       // Identity: explicit id > frontmatter id > existing page at the path > new id
-      const path = input.path ?? (typeof fm.path === "string" ? fm.path : `${pageFolder(type)}/${slugify(title)}.md`);
+      let path = input.path ?? (typeof fm.path === "string" ? fm.path : defaultPath(type, title));
       // An explicit id must belong to this vault. A frontmatter id identifies the page only in
       // its own vault: in another vault (an export imported elsewhere) the page is a copy.
       let wantedId = input.id ?? (typeof fm.id === "string" ? fm.id : undefined);
@@ -145,6 +148,9 @@ export class PageStore {
       if (!existing && !input.id) {
         [existing] = await tx<Page[]>`select ${tx.unsafe(PAGE_COLS)} from pages where vault_id = ${input.vaultId} and path = ${path}`;
       }
+      // a path somebody chose ("AGENTS.md", "progetto/…") is not in the stored frontmatter: a write
+      // that does not name it keeps it; only a default path follows the title and the type
+      if (existing && input.path === undefined && typeof fm.path !== "string" && existing.path !== defaultPath(existing.type, existing.title)) path = existing.path;
       if (input.ifVersion !== undefined && existing?.version !== input.ifVersion) {
         throw new PageVersionError(`page ${input.id ?? path} is not at version ${input.ifVersion}`);
       }

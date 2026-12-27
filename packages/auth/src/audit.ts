@@ -79,6 +79,14 @@ export async function verifyAuditChain(sql: Sql, batch = 5000): Promise<ChainChe
   return res;
 }
 
+/** Postgres refuses NUL and half surrogate pairs, in text and in jsonb: they come from file names, queries, user agents. */
+function clean<T>(v: T): T {
+  if (typeof v === "string") return (v.replaceAll("\0", "") as string & { toWellFormed(): string }).toWellFormed() as T;
+  if (Array.isArray(v)) return v.map(clean) as T;
+  if (v && typeof v === "object" && Object.getPrototypeOf(v) === Object.prototype) return Object.fromEntries(Object.entries(v).map(([k, x]) => [clean(k), clean(x)])) as T;
+  return v;
+}
+
 export class AuditLog {
   private buffer: AuditEvent[] = [];
   private timer: NodeJS.Timeout | undefined;
@@ -107,8 +115,12 @@ export class AuditLog {
     await this.flushing;
     const batch = this.buffer.splice(0);
     if (!batch.length) return;
-    this.flushing = this.insert(batch).catch((err) => {
-      log.error("audit write failed", { error: String(err), events: batch.length });
+    this.flushing = this.insert(batch).catch(async (err) => {
+      if (batch.length === 1) return log.error("audit write failed", { error: String(err), events: 1 });
+      // one bad event must not take the others with it
+      let lost = 0;
+      for (const e of batch) await this.insert([e]).catch(() => lost++);
+      log.error("audit batch written one by one", { error: String(err), events: batch.length, lost });
     });
     await this.flushing;
   }
@@ -121,11 +133,11 @@ export class AuditLog {
     const rows = events.map((e) => ({
       principal_id: e.principalId ?? null,
       action: e.action,
-      resource: e.resource ?? null,
+      resource: clean(e.resource ?? null),
       outcome: e.outcome ?? "ok",
       ip: e.ip ?? null,
-      user_agent: e.userAgent?.slice(0, 300) ?? null,
-      data: e.data ? this.sql.json(e.data as never) : null,
+      user_agent: clean(e.userAgent?.slice(0, 300) ?? null),
+      data: e.data ? this.sql.json(clean(e.data) as never) : null,
     }));
     await this.sql`insert into audit_log ${this.sql(rows as never)}`;
   }

@@ -287,7 +287,9 @@ export function defineImportTask(d: ImportDeps): ImportTask {
       scan: async (c) => {
         const j = await job(c.task.input.jobId);
         if (!j || j.status === "cancelled") return c.done({ stored: 0 });
-        await sql`update import_jobs set status = 'running', started_at = coalesce(started_at, now()), error = null, updated_at = now() where id = ${j.id}`;
+        if (j.status === "paused") return c.sleepUntil(new Date(Date.now() + 15_000), "scan", c.task.state);
+        const run = await sql`update import_jobs set status = 'running', started_at = coalesce(started_at, now()), error = null, updated_at = now() where id = ${j.id} and status not in ('paused', 'cancelled')`;
+        if (!run.count) return c.next("scan", c.task.state); // paused or cancelled just now
         const t0 = Date.now();
         // files seen by this scan get seen_at >= scanStart; the others are no longer in the folder
         const [{ scanStart }] = (await sql`select clock_timestamp() as "scanStart"`) as unknown as [{ scanStart: Date }];
@@ -305,7 +307,8 @@ export function defineImportTask(d: ImportDeps): ImportTask {
             on conflict (job_id, rel_path) do update set
               status = case
                 when import_files.size <> excluded.size or import_files.mtime_ms <> excluded.mtime_ms then excluded.status
-                when import_files.status in ('error', 'gone') then 'pending'   -- a rescan retries errors; a file is back
+                -- a rescan retries errors; a file is back; the size limit may have changed
+                when import_files.status in ('error', 'gone', 'skipped') then excluded.status
                 else import_files.status end,
               size = excluded.size, mtime_ms = excluded.mtime_ms, reason = excluded.reason, seen_at = now()`;
           await setStats(j.id, { scanned });
@@ -333,7 +336,12 @@ export function defineImportTask(d: ImportDeps): ImportTask {
             let st;
             try {
               st = await stat(path.join(j.root, p));
-            } catch {
+            } catch (e) {
+              // gone since the listing, or present but not readable now: only the first is a deletion
+              if ((e as NodeJS.ErrnoException).code !== "ENOENT") {
+                log.warn("cannot read file", { job: j.id, path: p, error: String(e) });
+                unreadable++;
+              }
               continue;
             }
             scanned++;
@@ -378,7 +386,8 @@ export function defineImportTask(d: ImportDeps): ImportTask {
             pending: 0, stored: by.stored ?? 0, skipped: by.skipped ?? 0, errors: by.error ?? 0, gone: by.gone ?? 0, etaSeconds: 0,
             removed: (j.stats.removed ?? 0) + removal.removed, goneHeld: removal.held, nextSyncAt: nextSync?.toISOString() ?? null,
           });
-          await sql`update import_jobs set status = 'done', finished_at = now(), updated_at = now() where id = ${j.id}`;
+          const end = await sql`update import_jobs set status = 'done', finished_at = now(), updated_at = now() where id = ${j.id} and status not in ('paused', 'cancelled')`;
+          if (!end.count) return c.next("store", c.task.state); // paused or cancelled just now
           await d.store.log(j.vaultId, "import", `Import completato: ${j.root}`, j.id, { ...by, ...removal });
           if (removal.held) await d.store.log(j.vaultId, "import", `${removal.held} file non più presenti in ${j.root}: la rimozione aspetta la conferma di un amministratore`, j.id, { held: removal.held });
           // sync: the same task scans again later (cancel ends it: the scan finds the job cancelled)
@@ -412,10 +421,11 @@ export function defineImportTask(d: ImportDeps): ImportTask {
               createdBy: j.createdBy,
               meta: { importJob: j.id },
             }, "system");
-            if (created) {
+            if (created || (source.level === 0 && !source.taskId)) { // no task: a crash came right after the creation
               const t = await submitTask(sql, d.ingestTask, { sourceId: source.id }, { requestId: `ingest:${source.id}:${source.sha256}`, priority: 2 });
               await sql`update sources set task_id = ${t.id} where id = ${source.id} and task_id is null`;
-            } else duplicates++;
+            }
+            if (!created) duplicates++;
             // a changed file: its earlier version goes once the new one is ready (dropReplaced), unless another file still has it
             if (f.prev && f.prev !== source.id) {
               await sql`update sources set meta = meta || ${sql.json({ replacedBy: source.id } as never)}

@@ -78,6 +78,11 @@ export interface DispatcherOptions {
    * priorities and aging stay in this process. Absent: only the local slots count.
    */
   gate?: ConcurrencyGate;
+  /**
+   * Called when a job of `kind` needs the local process: it runs there, or no remote endpoint is
+   * up for it. The supervisor starts an on-demand process and counts it as used.
+   */
+  onLocalUse?: (kind: ModelKind) => void;
 }
 
 /** Slots of a model server shared by many processes (e.g. a Redis semaphore). */
@@ -139,7 +144,7 @@ export class NoEndpointError extends Error {
 export class ModelDispatcher {
   private readonly slots = new Map<string, Slot>();
   private readonly queues: Record<ModelKind, Job[]> = { chat: [], embed: [], rerank: [], ocr: [] };
-  private readonly opts: Required<Omit<DispatcherOptions, "expected" | "reserveInteractive" | "gate">> & Pick<DispatcherOptions, "expected" | "gate">;
+  private readonly opts: Required<Omit<DispatcherOptions, "expected" | "reserveInteractive" | "gate" | "onLocalUse">> & Pick<DispatcherOptions, "expected" | "gate" | "onLocalUse">;
   private readonly reserve: Record<ModelKind, number>;
   private timer: NodeJS.Timeout | undefined;
   private seq = 0;
@@ -154,6 +159,7 @@ export class ModelDispatcher {
       maxAttempts: opts.maxAttempts ?? 3,
       backgroundItemsPerRequest: opts.backgroundItemsPerRequest ?? 2,
       gate: opts.gate,
+      onLocalUse: opts.onLocalUse,
     };
     this.reserve = { chat: 0, embed: 1, rerank: 1, ocr: 0, ...opts.reserveInteractive };
   }
@@ -344,6 +350,7 @@ export class ModelDispatcher {
         );
       }
       this.queues[kind].push(job);
+      if (!this.usable(kind, job.pool).some((s) => !s.fallback)) this.opts.onLocalUse?.(kind);
       if (!this.usable(kind, job.pool).length && this.opts.offlineMode === "queue" && !this.hasAnyEndpoint(kind)) {
         // Nothing will ever serve this kind: fail fast instead of waiting forever.
         this.queues[kind].pop();
@@ -472,6 +479,7 @@ export class ModelDispatcher {
   private async execute(slot: Slot, job: Job): Promise<void> {
     slot.inflight++;
     slot.requests++;
+    if (slot.ep.origin === "local") this.opts.onLocalUse?.(job.kind);
     job.attempts++;
     let release: (() => void) | undefined;
     try {
@@ -502,8 +510,15 @@ export class ModelDispatcher {
         job.reject(job.signal.reason);
       } else {
         slot.errors++;
-        slot.consecutiveFailures++;
         metrics.inc("model_errors", { endpoint: slot.ep.id, kind: job.kind });
+        if (refused(err)) {
+          // the server works and refuses this request (e.g. longer than its context): the same
+          // request fails everywhere, and must not take the endpoint away from the other callers
+          slot.consecutiveFailures = 0;
+          job.reject(err);
+          return;
+        }
+        slot.consecutiveFailures++;
         if (slot.consecutiveFailures >= 2 || err instanceof IdentityMismatchError) {
           this.markDown(slot, err instanceof IdentityMismatchError ? "mismatch" : "down", String((err as Error).message ?? err));
         }
@@ -557,6 +572,8 @@ export class ModelDispatcher {
         return slot.status;
       }
       if (slot.status === "up") return slot.status;
+      // it was down or had the wrong model: the server can have another model now
+      (slot.ep as { resetIdentity?: () => void }).resetIdentity?.();
       const problem = await this.identityProblem(slot);
       if (problem) {
         this.markDown(slot, "mismatch", problem);
@@ -594,6 +611,9 @@ export class ModelDispatcher {
     return undefined;
   }
 }
+
+/** HTTP answers about the request itself; 401, 403, 404 and 429 are about the endpoint. */
+const refused = (err: unknown) => [400, 413, 415, 422].includes((err as { status?: number } | null)?.status ?? 0);
 
 export class IdentityMismatchError extends Error {
   constructor(message: string) {

@@ -21,7 +21,7 @@
   import { ws } from "../../lib/workspace.svelte.ts";
   import { t } from "../../lib/i18n.ts";
 
-  let { page, onclose }: { page: FullPage; onclose: () => void } = $props();
+  let { page, tabId, onclose }: { page: FullPage; tabId: string; onclose: () => void } = $props();
 
   let host: HTMLDivElement | undefined = $state();
   let view: EditorView | null = null;
@@ -32,6 +32,8 @@
   let preview = $state(true);
   let conflict = $state<string | null>(null);
   let baseVersion = $state(0);
+  /** False once the editor is gone: an answer that arrives later changes no view. */
+  let alive = true;
   const dirty = $derived(!loading && text !== original);
 
   const env = $derived({
@@ -127,17 +129,19 @@
     if (saving || !view) return;
     saving = true;
     conflict = null;
+    const sent = text;
     try {
       if (overwrite) baseVersion = (await pageCache.get(page.id, true)).version;
-      const r = await api.put<{ version: number; changed: boolean; rectification?: { itemId: string; pages: unknown[]; sources: unknown[] } }>(`/api/pages/${encodeURIComponent(page.id)}`, { markdown: text, baseVersion });
-      original = text;
+      const r = await api.put<{ version: number; changed: boolean; rectification?: { itemId: string; pages: unknown[]; sources: unknown[] } }>(`/api/pages/${encodeURIComponent(page.id)}`, { markdown: sent, baseVersion });
+      original = sent;
       baseVersion = r.version;
       pageEvents.notify(page.id);
       if (r.rectification) {
         const n = r.rectification.pages.length + r.rectification.sources.length;
         ui.toast(t("Rettifica salvata. Correggi anche le {n} fonti elencate nella coda dei curatori.", { n }), "ok", { label: t("Apri la coda"), run: () => ws.open({ kind: "curator" }, "here") });
       } else ui.toast(r.changed ? t("Salvato (versione {version}).", { version: r.version }) : t("Nessuna modifica da salvare."), "ok");
-      onclose();
+      // text typed while the save was on its way stays in the editor
+      if (alive && text === sent) onclose();
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) conflict = e.message;
       else ui.toast((e as Error).message, "error");
@@ -156,8 +160,7 @@
   }
 
   function close() {
-    if (dirty && !confirm(t("Ci sono modifiche non salvate. Chiudere l'editor senza salvarle?"))) return;
-    onclose();
+    if (ws.mayLeave(tabId)) onclose();
   }
 
   const beforeUnload = (e: BeforeUnloadEvent) => {
@@ -166,14 +169,16 @@
 
   onMount(async () => {
     addEventListener("beforeunload", beforeUnload);
+    ws.guard(tabId, () => !dirty || confirm(t("Ci sono modifiche non salvate. Chiudere l'editor senza salvarle?")));
     baseVersion = page.version;
     try {
       original = await api.get<string>(`/api/pages/${encodeURIComponent(page.id)}/markdown`);
     } catch (e) {
       ui.toast((e as Error).message, "error");
-      onclose();
+      if (alive) onclose();
       return;
     }
+    if (!alive) return;
     text = original;
     loading = false;
     view = new EditorView({
@@ -211,6 +216,8 @@
   });
 
   onDestroy(() => {
+    alive = false;
+    ws.guard(tabId, null);
     removeEventListener("beforeunload", beforeUnload);
     clearTimeout(previewTimer);
     view?.destroy();

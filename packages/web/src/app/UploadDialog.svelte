@@ -144,7 +144,7 @@
     <div class="modal-body">
       {#if sent}
         <ul class="sent">
-          {#each sent as s, i (s.id ?? i)}
+          {#each sent as s, i (i)}
             {@const st = SOURCE_STATUS[statusOf(s)] ?? { label: statusOf(s), tone: "dim" }}
             <li>
               <span class="dot {['stored', 'parsed'].includes(statusOf(s)) ? 'busy' : st.tone}"></span>

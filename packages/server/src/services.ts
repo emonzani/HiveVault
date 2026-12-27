@@ -188,14 +188,17 @@ export async function createServices(cfg: ServerConfig, o: { models?: boolean; w
     ready: () => compiler.modelAvailable() && !models.dispatcher.busy("chat", cfg.compileMode === "extract" ? EXTRACT_POOL : undefined),
     intervalMs: 60_000,
   });
-  // with IDLE_COMPILE=false the task is not registered: a row left by an earlier run stays asleep
+  // a periodic task turned off in the configuration is not registered: a row left by an earlier run stays asleep
   let mailer: Mailer | null = null;
   if (cfg.smtp.url) {
     if (!cfg.smtp.from) throw new Error("SMTP_FROM is required with SMTP_URL.");
     mailer = await smtpMailer({ url: cfg.smtp.url, from: cfg.smtp.from, ...(cfg.smtp.user ? { user: cfg.smtp.user, password: cfg.smtp.password } : {}) });
   }
   const digestTask = defineDigestTask({ sql: workerSql, readerOf: (id) => auth!.access.readerOf(id), mailer: () => mailer, publicUrl: cfg.publicUrl, day: cfg.digest.day, hour: cfg.digest.hour });
-  const engine = new TaskEngine(workerSql, { concurrency: cfg.ingestWorkers }).register(ingestTask, importTask, dreamTask, dreamScheduler, linkTask, reembedTask, connectorTask, digestTask, ...(cfg.idleCompile ? [idleTask] : []));
+  const engine = new TaskEngine(workerSql, { concurrency: cfg.ingestWorkers }).register(
+    ingestTask, importTask, dreamTask, reembedTask, connectorTask, digestTask,
+    ...(cfg.dream.enabled ? [dreamScheduler] : []), ...(cfg.linkIntervalMinutes > 0 ? [linkTask] : []), ...(cfg.idleCompile ? [idleTask] : []),
+  );
   const imports = new ImportService(workerSql, engine, importTask, cfg.importRoots, (id) => ingest.remove(id));
   // a connector host: only while it resolves to a private address, unless the operator listed it (invariant 12);
   // one revocable entry per connector, closed when the connector is deleted

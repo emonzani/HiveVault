@@ -152,8 +152,10 @@ export class LocalModelSupervisor extends EventEmitter {
     throw new Error(`${this.spec.name} did not become healthy within ${timeoutMs} ms`);
   }
 
+  /** A job needs the process: an on-demand one that is stopped starts now, without waiting for it. */
   touch(): void {
     this.lastUse = Date.now();
+    if (this.wanted && this.spec.schedule === "on-demand" && !this.child) void this.tick();
   }
 
   private shouldRun(): boolean {

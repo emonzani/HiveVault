@@ -98,7 +98,7 @@ export function installHttp(app: FastifyInstance, auth: AuthService, o: HttpOpti
     reply.header("cross-origin-resource-policy", "same-origin");
     reply.header("permissions-policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()");
     // answers of the API carry personal data: never kept by the browser or a proxy (ASVS 8.2.1)
-    if (!reply.hasHeader("cache-control") && (_req.url.startsWith("/api/") || _req.url.startsWith("/mcp") || _req.url.startsWith("/metrics"))) reply.header("cache-control", "no-store");
+    if (!reply.hasHeader("cache-control") && /^\/(api\/|mcp|metrics)/.test(_req.routeOptions.url ?? _req.url)) reply.header("cache-control", "no-store");
     if (!reply.hasHeader("content-security-policy")) reply.header("content-security-policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     if (o.hsts) reply.header("strict-transport-security", "max-age=31536000; includeSubDomains");
     return payload;
@@ -108,7 +108,8 @@ export function installHttp(app: FastifyInstance, auth: AuthService, o: HttpOpti
     // Login routes share a strict per-IP bucket against brute force. /api/auth/me and
     // /api/auth/logout act on an existing session: they count per principal like the rest,
     // or many users behind one NAT exhaust the login bucket by loading the app.
-    const path = req.url.split("?")[0]!;
+    // the route found, not the raw URL: "/api/%61uth/login" reaches the same handler
+    const path = req.routeOptions.url ?? "";
     const isLogin = path.startsWith("/api/auth/") && path !== "/api/auth/me" && path !== "/api/auth/logout";
     // 1. who is calling
     const header = req.headers.authorization;

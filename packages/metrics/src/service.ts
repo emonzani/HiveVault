@@ -28,7 +28,7 @@ export interface MetricsServiceOptions {
 export class MetricsService {
   readonly store: MetricsStore;
   private readonly registry: MetricsRegistry;
-  private collectors = new Map<string, { fn: Collector; everyMs: number; lastAt: number }>();
+  private collectors = new Map<string, { fn: Collector; everyMs: number; lastAt: number; gauges: Map<string, [name: string, labels: Record<string, string>]> }>();
   private timer: NodeJS.Timeout | undefined;
   private leaderConn: Awaited<ReturnType<Sql["reserve"]>> | null = null;
   private leader = false;
@@ -45,7 +45,7 @@ export class MetricsService {
 
   /** Registers a collector; `everyMs` lets expensive ones run less often (default every tick). */
   addCollector(name: string, fn: Collector, everyMs = 0): this {
-    this.collectors.set(name, { fn, everyMs, lastAt: 0 });
+    this.collectors.set(name, { fn, everyMs, lastAt: 0, gauges: new Map() });
     return this;
   }
 
@@ -112,10 +112,24 @@ export class MetricsService {
             if (c.everyMs && now.getTime() - c.lastAt < c.everyMs) continue;
             c.lastAt = now.getTime();
             try {
-              await c.fn((n, v, l) => this.registry.set(n, v, l ?? {}));
+              const now = new Map<string, [string, Record<string, string>]>();
+              await c.fn((n, v, l = {}) => {
+                now.set(JSON.stringify([n, l]), [n, l]);
+                this.registry.set(n, v, l);
+              });
+              // groups the query no longer returns (e.g. no failed task any more)
+              for (const [k, g] of c.gauges) if (!now.has(k)) this.registry.remove(...g);
+              c.gauges = now;
             } catch (e) {
               log.warn("collector failed", { collector: name, error: String((e as Error).message ?? e) });
             }
+          }
+        } else {
+          // the new leader writes these gauges: the old values of this process would cover them
+          for (const c of this.collectors.values()) {
+            for (const g of c.gauges.values()) this.registry.remove(...g);
+            c.gauges = new Map();
+            c.lastAt = 0;
           }
         }
         // the samples belong to the minute that just ended

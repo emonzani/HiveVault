@@ -86,7 +86,13 @@ function splitLarge(u: Unit, maxTokens: number): Unit[] {
     if (t.trim()) out.push({ text: header + t + footer, start: bufStart, end: bufStart + buf.length, tokens: estimateTokens(header + t + footer) });
     buf = "";
   };
-  const budget = maxTokens - estimateTokens(header + footer);
+  const budget = Math.max(1, maxTokens - estimateTokens(header + footer));
+  // lists and logs have no sentences: a part still too large is split by lines, then by words
+  if (!isBlock) {
+    const finer = (p: string, seps: RegExp[]): string[] =>
+      seps.length && estimateTokens(p) > budget ? p.split(seps[0]!).flatMap((x) => finer(x, seps.slice(1))) : [p];
+    parts = parts.flatMap((p) => finer(p, [/(?<=\n)/, /(?<=\s)(?=\S)/]));
+  }
   for (const p of parts) {
     const pos = u.text.indexOf(p, cursor - u.start) + u.start;
     if (buf && estimateTokens(buf + p) > budget) {
@@ -94,7 +100,7 @@ function splitLarge(u: Unit, maxTokens: number): Unit[] {
       bufStart = pos;
     }
     if (!buf) bufStart = pos;
-    buf += (buf && !isBlock ? " " : "") + p;
+    buf += (buf && !isBlock && !/\s$/.test(buf) ? " " : "") + p;
     cursor = pos + p.length;
   }
   flush();

@@ -270,3 +270,26 @@ describe("TaskEngine", () => {
     expect(rows.every((r) => r.n === 1)).toBe(true);
   });
 });
+
+describe("submit with restart", () => {
+  db()("runs an ended task again from its first phase, with its effects; without restart nothing runs", async () => {
+    let effects = 0;
+    const T = defineTask<{}, {}, null>({
+      name: `t-restart-${run}`,
+      version: 1,
+      firstPhase: "x",
+      initial: () => ({}),
+      phases: { x: async (c) => (await c.effect("once", async () => ++effects, { replaySafe: true }), c.done(null)) },
+    });
+    const e = engine().register(T);
+    await e.start();
+    const o = { requestId: `restart-${run}` };
+    const a = await e.submit(T, {}, o);
+    await e.waitFor(a.id, 10_000);
+    expect(await e.submit(T, {}, o)).toEqual({ id: a.id, created: false });
+    expect(effects).toBe(1);
+    expect(await e.submit(T, {}, { ...o, restart: ["done"] })).toEqual({ id: a.id, created: true });
+    expect((await e.waitFor(a.id, 10_000)).status).toBe("done");
+    expect(effects).toBe(2);
+  });
+});

@@ -5,7 +5,7 @@
   import { onMount } from "svelte";
   import { current } from "../lib/current.svelte.ts";
   import { classificationName, typeLabel } from "../lib/format.ts";
-  import { renderMarkdown, stripHead } from "../lib/markdown.ts";
+  import { PAGE_REF, renderMarkdown, stripHead } from "../lib/markdown.ts";
   import { previewCache } from "../lib/pages.svelte.ts";
   import type { CitationRef, ReadResult } from "../lib/types.ts";
   import ClassTag from "../components/ClassTag.svelte";
@@ -66,6 +66,7 @@
       }
       const el = t.closest?.<HTMLElement>(".md a.wl[data-page], .md button.cite");
       if (!el) {
+        clearTimeout(showTimer); // the mouse left the link before its card opened
         if (card) scheduleHide();
         return;
       }
@@ -124,7 +125,7 @@
       {#if card.c.excerpt}<p class="ex prov-human">«{card.c.excerpt}»</p>{/if}
       <p class="more">{t("Clic per aprire la fonte")}</p>
     {:else}
-      {#if /^(ent|cpt|dec|syn|pag|spg)_/.test(card.ref)}
+      {#if PAGE_REF.test(card.ref)}
         <p class="dim">{t("Pagina di una cella a cui non hai accesso: l'informazione viene da lì.")}</p>
       {:else}
         <p class="missing">{t("Fonte non trovata o non accessibile:")} <span class="mono">{card.ref}</span></p>

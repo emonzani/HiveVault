@@ -7,7 +7,7 @@ import { pdfParser } from "./formats/pdf.ts";
 import { csvParser, xlsxParser } from "./formats/tabular.ts";
 import { codeParser, textParser } from "./formats/text.ts";
 import { htmlParser } from "./formats/web.ts";
-import type { OcrProvider, Parser, ParseResult } from "./types.ts";
+import { UnsupportedFormatError, type OcrProvider, type Parser, type ParseResult } from "./types.ts";
 import { detectLang, truncate } from "./util.ts";
 
 export * from "./types.ts";
@@ -42,13 +42,6 @@ export const PARSER_VERSIONS: Record<string, string> = Object.fromEntries(
     .filter((p): p is Parser => !!p)
     .map((p) => [p.id, p.version]),
 );
-
-export class UnsupportedFormatError extends Error {
-  constructor(readonly mime: string) {
-    super(`Formato non supportato (${mime}).`);
-    this.name = "UnsupportedFormatError";
-  }
-}
 
 export interface ParseOptions {
   /** Upper bound of extracted Markdown (characters). Default 20 million (~5M tokens). */

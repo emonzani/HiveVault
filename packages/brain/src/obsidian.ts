@@ -39,7 +39,9 @@ const FOLDER_TITLES: Record<string, string> = {
 
 /** File name for a title: Obsidian-safe and unique in its folder. */
 export function obsidianFileName(title: string): string {
-  return title.replace(/[\\/:*?"<>|#^[\]]/g, "-").replace(/\s+/g, " ").replace(/^\.+/, "").trim().slice(0, 120) || "Pagina";
+  const clean = title.replace(/[\\/:*?"<>|#^[\]]/g, "-").replace(/\s+/g, " ").replace(/^\.+/, "").trim();
+  // by code points: half an emoji is not a valid file name nor a valid URI
+  return [...clean].slice(0, 120).join("") || "Pagina";
 }
 
 /** Frontmatter mark of the files an export writes for agents; an import skips them. */
@@ -203,14 +205,14 @@ export async function importVault(sql: Sql, store: PageStore, vaultId: string, d
     const markdown = await readFile(f, "utf8");
     const titleFromFile = path.basename(rel, ".md");
     // Obsidian notes often have no frontmatter title: the file name is the title.
-    const withTitle = /^---[\s\S]*?\ntitle:/m.test(markdown.split(/\n---\n/)[0] ?? "") ? markdown : injectTitle(markdown, titleFromFile);
-    const fm = parseDocument(withTitle).frontmatter;
+    const doc = parseDocument(markdown);
+    const fm: Record<string, unknown> = { ...doc.frontmatter, title: doc.frontmatter.title ?? titleFromFile };
     if (fm.generated === GENERATED_MARK) continue; // maps written by the export for agents
     if (classificationLevel(fm.classification, -1) === PERSONAL || personalPaths.has(rel) || (typeof fm.id === "string" && personalIds.has(fm.id))) {
       res.skipped++;
       continue;
     }
-    const r = await store.upsert({ vaultId, markdown: withTitle, path: rel, author });
+    const r = await store.upsert({ vaultId, frontmatter: fm, body: doc.body, path: rel, author });
     res.pages++;
     if (r.created) res.created++;
     else if (r.changed) res.updated++;
@@ -220,11 +222,6 @@ export async function importVault(sql: Sql, store: PageStore, vaultId: string, d
     select count(*)::int as n from links where vault_id = ${vaultId} and dst_page is null and kind = 'wikilink'`) as unknown as [{ n: number }];
   res.unresolvedLinks = n;
   return res;
-}
-
-function injectTitle(markdown: string, title: string): string {
-  if (markdown.startsWith("---\n")) return markdown.replace(/^---\n/, `---\ntitle: ${JSON.stringify(title)}\n`);
-  return `---\ntitle: ${JSON.stringify(title)}\n---\n${markdown}`;
 }
 
 export { PageStore };

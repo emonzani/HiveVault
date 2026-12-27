@@ -184,6 +184,15 @@ La consegna segue ${code}.
     await expect(startDream(sql!, dream, { vaultId: cell.id, window: "22:00-06:00", now: new Date(2020, 0, 1, 23, 0) })).rejects.toBeInstanceOf(DreamBusyError);
     await sql!`update dream_runs set status = 'done' where vault_id = ${cell.id} and night = ${first.night}`;
 
+    // a run left open by a task that failed does not keep the vault out for ever
+    const [t] = await sql!<{ id: string }[]>`select task_id as id from dream_runs where vault_id = ${cell.id} and night = ${first.night}`;
+    await sql!`update dream_runs set status = 'running' where vault_id = ${cell.id} and night = ${first.night}`;
+    await sql!`update tasks set status = 'failed' where id = ${t!.id}`;
+    const nights: string[] = [];
+    await scheduleNight(sql!, async (input) => void nights.push(input.vaultId), "2020-01-02");
+    expect(nights).toContain(cell.id);
+    expect((await sql!`select status from dream_runs where vault_id = ${cell.id} and night = ${first.night}`)[0]!.status).toBe("failed");
+
     // the target page comes after the first cycle: the note is older, but it writes a name
     // new since then, so a normal cycle reads it again
     await pages!.upsert({ vaultId: cell.id, markdown: `---

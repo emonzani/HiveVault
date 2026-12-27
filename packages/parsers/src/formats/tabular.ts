@@ -5,7 +5,7 @@ import { decodeText, describeTable } from "../util.ts";
 
 export const csvParser: Parser = {
   id: "csv",
-  version: "1",
+  version: "2",
   async parse(data) {
     const text = decodeText(data);
     const r = Papa.parse<string[]>(text.trim(), { delimiter: "", skipEmptyLines: true }); // "" = auto-detect ; , \t |
@@ -21,6 +21,8 @@ function cellValue(v: ExcelJS.CellValue): unknown {
   if (v instanceof Date) return v.toISOString().slice(0, 10);
   if (typeof v === "object") {
     if ("result" in v) return cellValue(v.result as ExcelJS.CellValue); // formula: its value
+    if ("formula" in v) return `=${v.formula}`; // never calculated: the file has no value
+    if ("sharedFormula" in v) return "";
     if ("richText" in v) return v.richText.map((t) => t.text).join("");
     if ("text" in v) return v.text; // hyperlink
     if ("error" in v) return v.error;
@@ -30,7 +32,7 @@ function cellValue(v: ExcelJS.CellValue): unknown {
 
 export const xlsxParser: Parser = {
   id: "xlsx",
-  version: "1",
+  version: "2",
   async parse(data) {
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(data as unknown as ArrayBuffer);
@@ -39,13 +41,13 @@ export const xlsxParser: Parser = {
     wb.eachSheet((ws) => {
       const rows: unknown[][] = [];
       ws.eachRow({ includeEmpty: false }, (row) => {
-        const values = (row.values as ExcelJS.CellValue[]).slice(1).map(cellValue);
+        const values = Array.from((row.values as ExcelJS.CellValue[]).slice(1), cellValue); // empty cells are holes: map skips them
         rows.push(values);
       });
       if (rows.length === 0) return;
       const [header, ...body] = rows;
       const t = describeTable(header!.map(String), body);
-      sheets.push({ name: ws.name, rows: body.length, columns: header!.length });
+      sheets.push({ name: ws.name, rows: body.length, columns: t.meta.columns as number });
       sections.push(`## Foglio: ${ws.name}\n\n${t.markdown}`);
     });
     const props = wb.creator || wb.title ? { author: wb.creator || undefined, created: wb.created?.toISOString() } : {};

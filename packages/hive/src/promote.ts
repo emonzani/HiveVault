@@ -372,8 +372,10 @@ async function upsertItem(
     values (${newId("cur")}, ${spaceId}, ${kind}, ${fingerprint}, ${subject}, ${predicate}, ${sql.json(data as never)})
     on conflict (space_id, fingerprint) do update
       set data = excluded.data,
-          -- an item superseded earlier comes back when the same values return
-          status = case when curator_items.status = 'superseded' then 'open' else curator_items.status end
+          -- an item superseded earlier comes back when the same values return; so does a removal
+          -- confirmed before, when the same pages have to go again (it runs only when confirmed)
+          status = case when curator_items.status = 'superseded' or (curator_items.kind = 'mass_change' and curator_items.status = 'resolved')
+                        then 'open' else curator_items.status end
     returning id, status, resolution, (xmax = 0) as created`;
   return row!;
 }

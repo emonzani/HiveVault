@@ -383,7 +383,7 @@ export function defineConnectorTask(d: ConnectorDeps): ConnectorTask {
       { vaultId: c.vaultId, name: item.name, origin: "connector", path: item.path, classification: c.classification, priority: 2, compile: false, createdBy: c.createdBy, meta: { connector: c.id } },
       "system",
     );
-    if (created) {
+    if (created || (source.level === 0 && !source.taskId)) { // no task: a crash came right after the creation
       const t = await submitTask(sql, d.ingestTask, { sourceId: source.id }, { requestId: `ingest:${source.id}:${source.sha256}`, priority: 2 });
       await sql`update sources set task_id = ${t.id} where id = ${source.id} and task_id is null`;
     }
@@ -476,14 +476,22 @@ export function defineConnectorTask(d: ConnectorDeps): ConnectorTask {
   async function filePass(c: Connector, list: { files: ShareFile[]; complete: boolean }, get: (path: string) => Promise<Buffer>, where: (path: string) => string, signal: AbortSignal): Promise<Pass> {
     const p: Pass = { stored: 0, duplicates: 0, skipped: 0, errors: 0, replaced: 0, more: false };
     const known = new Map(
-      (await sql<{ key: string; version: string | null; source_id: string | null; status: string }[]>`select key, version, source_id, status from connector_items where connector_id = ${c.id}`).map((r) => [r.key, r]),
+      (await sql<{ key: string; version: string | null; source_id: string | null; status: string; reason: string | null; seen_at: Date }[]>`select key, version, source_id, status, reason, seen_at from connector_items where connector_id = ${c.id}`).map((r) => [r.key, r]),
     );
-    // new files, and files with another version; an error is tried again at the next pass
-    const todo = list.files.filter((f) => {
+    // new files, and files with another version
+    const fresh = list.files.filter((f) => {
       const k = known.get(f.path);
-      return !k || k.status === "gone" || k.version !== f.version || k.status === "error";
+      return !k || k.status === "gone" || (k.status !== "error" && k.version !== f.version);
     });
-    for (const f of todo.slice(0, batch)) {
+    // then, in the room left, the errors (oldest first) and the files a higher limit lets in now:
+    // files that always fail never keep the new ones waiting
+    const again = list.files
+      .filter((f) => {
+        const k = known.get(f.path);
+        return k?.status === "error" || (k?.status === "skipped" && k.reason === "too_large" && k.version === f.version && f.size > 0 && f.size <= c.maxFileBytes);
+      })
+      .sort((a, b) => known.get(a.path)!.seen_at.getTime() - known.get(b.path)!.seen_at.getTime());
+    for (const f of [...fresh, ...again].slice(0, batch)) {
       signal.throwIfAborted();
       if (f.size > c.maxFileBytes) {
         await failItem(c, f.path, f.version, "skipped", "too_large");
@@ -504,7 +512,7 @@ export function defineConnectorTask(d: ConnectorDeps): ConnectorTask {
         else p.errors++;
       }
     }
-    if (todo.length > batch) {
+    if (fresh.length > batch) {
       p.more = true;
       return p;
     }

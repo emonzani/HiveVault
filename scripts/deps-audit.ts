@@ -59,7 +59,9 @@ const ghsa = (url: string) => /GHSA-[\w-]+/i.exec(url)?.[0]?.toUpperCase() ?? ur
 /** The advisories of an `npm audit --json` report, one per id and package. */
 export function advisories(report: NpmAudit): Advisory[] {
   const out = new Map<string, Advisory>();
-  const vulns = report.vulnerabilities ?? {};
+  // without the registry npm prints {"message", "error"}: no report is not "nothing found"
+  if (!report.vulnerabilities) throw new Error(`npm audit gave no report: ${(report as { message?: string }).message ?? "unknown error"}`);
+  const vulns = report.vulnerabilities;
   for (const v of Object.values(vulns)) {
     for (const x of v.via) {
       if (typeof x === "string") continue;

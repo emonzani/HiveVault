@@ -132,7 +132,9 @@ export class Curator {
       await this.sql`update curator_items set status = 'superseded' where id = ${id}`;
       throw new CuratorError(`La pagina è cambiata dopo la proposta (versione ${page.version}, la proposta era sulla ${d.baseVersion}).`);
     }
-    const r = await this.pages.upsert({ vaultId: page.vaultId, id: page.id, path: page.path, frontmatter: page.frontmatter, body: d.body, author: by });
+    const r = await this.pages
+      .upsert({ vaultId: page.vaultId, id: page.id, path: page.path, frontmatter: page.frontmatter, body: d.body, author: by, ifVersion: page.version })
+      .catch((e) => Promise.reject(e instanceof PageVersionError ? new CuratorError("La pagina è cambiata in questo momento: rileggi la proposta e riprova.") : e));
     await this.sql`
       update curator_items set status = 'resolved', resolution = ${this.sql.json({ applied: true, version: r.page.version } as never)}, resolved_by = ${by}, resolved_at = now()
       where id = ${id}`;

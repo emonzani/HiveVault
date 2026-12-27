@@ -104,7 +104,11 @@ export function defineLinkTask(d: LinkDeps): LinkTask {
         if (r.report["pagine modificate"] || written) {
           ctx.log.info("links updated", { vaultId, links: r.report["link aggiunti"], pages: r.report["pagine modificate"], hive: written });
         }
-        return ctx.next("tick", { ...s, since: { ...s.since, [vaultId]: until }, queue: s.queue.slice(1), cursor: null });
+        const next = { ...s, since: { ...s.since, [vaultId]: until }, queue: s.queue.slice(1), cursor: null };
+        if (next.queue.length) return ctx.next("tick", next);
+        // end of the pass: always a pause. While a long transaction is open `until` stays before
+        // the last write, the vault is dirty again at once, and the passes would never stop
+        return ctx.sleepUntil(new Date(Date.now() + d.intervalMs), "tick", next);
       },
     },
   });

@@ -310,7 +310,7 @@
           {#each vaults as v (v.id)}
             <tr class:sel={v.id === selected}>
               <td><button class="link" onclick={() => select(v.id === selected ? undefined : v.id)}>{v.name}</button> <span class="dim mono">{v.slug}</span></td>
-              <td><span class="badge {v.kind === 'space' ? 'busy' : ''}">{v.kind === "space" ? t("alveare") : t("cella")}</span>{#if v.owner}<span class="dim"> {v.ownerLabel ? t("utente {ownerLabel}", { ownerLabel: v.ownerLabel }) : v.owner}</span>{/if}</td>
+              <td><span class="badge {v.kind === 'space' ? 'busy' : ''}">{v.kind === "space" ? t("alveare") : t("cella")}</span>{#if v.owner}<span class="dim"> {!v.ownerLabel ? v.owner : v.owner.startsWith("team:") ? t("team {ownerLabel}", { ownerLabel: v.ownerLabel }) : t("utente {ownerLabel}", { ownerLabel: v.ownerLabel })}</span>{/if}</td>
               <td class="num">{nf.format(v.pages)}</td>
               <td class="num">{nf.format(v.sources)}</td>
               <td class="num">{v.grants}</td>

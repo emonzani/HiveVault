@@ -50,3 +50,10 @@ export interface ParseResult extends ParsedDocument {
   parserVersion: string;
   mime: string;
 }
+
+export class UnsupportedFormatError extends Error {
+  constructor(readonly mime: string) {
+    super(`Formato non supportato (${mime}).`);
+    this.name = "UnsupportedFormatError";
+  }
+}

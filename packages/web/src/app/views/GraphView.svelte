@@ -15,6 +15,7 @@
   import { target } from "../../lib/ui.svelte.ts";
   import { ws } from "../../lib/workspace.svelte.ts";
   import { t } from "../../lib/i18n.ts";
+  import { latest } from "../../lib/latest.ts";
 
   const STEP = 300;
   const LEGEND = 5;
@@ -32,12 +33,15 @@
   let allLabels = $state(false);
   let canvasRef = $state<{ fit: (vaultId?: string) => void } | undefined>();
 
+  const turn = latest();
   async function load(reset: boolean) {
+    const current = turn();
     loading = true;
     error = "";
     try {
       const offset = reset ? 0 : nodes.length;
       const r = await api.get<{ nodes: GraphNode[]; edges: GraphEdge[]; more: boolean }>(`/api/graph${qs({ vaults: vaults.join(","), limit: STEP, offset })}`);
+      if (!current()) return; // other vaults were chosen meanwhile
       const known = new Set(reset ? [] : nodes.map((n) => n.id));
       nodes = reset ? r.nodes : [...nodes, ...r.nodes.filter((n) => !known.has(n.id))];
       const ek = new Set(reset ? [] : edges.map((e) => `${e.from}>${e.to}`));
@@ -45,9 +49,9 @@
       more = r.more;
       if (selected && !nodes.some((n) => n.id === selected)) selected = null;
     } catch (e) {
-      error = (e as Error).message;
+      if (current()) error = (e as Error).message;
     } finally {
-      loading = false;
+      if (current()) loading = false;
     }
   }
 

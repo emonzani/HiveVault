@@ -12,6 +12,7 @@
   import { ui } from "../../../lib/ui.svelte.ts";
   import { ws } from "../../../lib/workspace.svelte.ts";
   import { t } from "../../../lib/i18n.ts";
+  import { latest } from "../../../lib/latest.ts";
 
   let { kind, selected }: { kind: "user" | "api"; selected?: string } = $props();
   const section = $derived(kind === "user" ? "utenti" : "api");
@@ -25,20 +26,27 @@
   let detail = $state<PrincipalDetail | null>(null);
   let busy = $state("");
 
+  const turn = latest();
   async function load() {
+    const current = turn();
     try {
       const r = await api.get<{ items: PrincipalView[]; total: number }>(`/api/admin/principals${qs({ kind, q, limit: 300 })}`);
+      if (!current()) return;
       items = r.items;
       total = r.total;
+      error = "";
     } catch (e) {
-      error = (e as Error).message;
+      if (current()) error = (e as Error).message;
     }
   }
   async function loadDetail(id: string) {
     try {
-      detail = await api.get<PrincipalDetail>(`/api/admin/principals/${id}`);
+      const d = await api.get<PrincipalDetail>(`/api/admin/principals/${id}`);
+      if (id !== selected) return; // another account was chosen meanwhile
+      detail = d;
       form = { ...detail.principal, expires: detail.principal.expiresAt?.slice(0, 10) ?? "", ips: detail.principal.allowedIps?.join(", ") ?? "" };
     } catch (e) {
+      if (id !== selected) return;
       ui.toast((e as Error).message, "error");
       detail = null;
     }

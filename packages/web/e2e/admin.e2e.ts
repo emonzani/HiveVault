@@ -233,3 +233,52 @@ test("accessibilità WCAG 2.1 AA di console e dashboard (axe)", async ({ page })
   }
   expect(problems).toEqual([]);
 });
+
+test("console: i punti di ripristino di un vault non compaiono in un altro vault aperto nel frattempo", async ({ page }) => {
+  const other = page.getByRole("button", { name: /^Cella di Nome CognomeEEE/ });
+  await page.route(`**/api/admin/vaults/${seed.vaultId}/checkpoints`, async (r) => {
+    await new Promise((done) => setTimeout(done, 1200)); // the answer comes after the change of vault
+    await r.fulfill({ json: [{ id: "cp_a", vaultId: seed.vaultId, name: "Punto del primo vault", kind: "manual", pages: 1, createdBy: null, createdAt: new Date().toISOString() }] });
+  });
+  await page.goto("/#/admin/vault");
+  await ready(page);
+  await expect(other.first()).toBeVisible();
+  const late = page.waitForResponse((r) => r.url().includes(`/${seed.vaultId}/checkpoints`));
+  await page.getByRole("button", { name: `Progetti E2E ${seed.run}` }).click();
+  await other.first().click();
+  await expect(page.getByRole("heading", { level: 2, name: /^Cella di Nome CognomeEEE/ })).toBeVisible();
+  await late;
+  await page.waitForTimeout(300);
+  await expect(page.getByText("Punto del primo vault")).toHaveCount(0);
+});
+
+test("console: un doppio clic su «Mostra altre» non ripete le sorgenti", async ({ page }) => {
+  await page.route("**/api/admin/sources?**", async (r) => {
+    const offset = Number(new URL(r.request().url()).searchParams.get("offset") ?? 0);
+    if (offset) await new Promise((done) => setTimeout(done, 300)); // both clicks come before the first answer
+    await r.fulfill({
+      json: Array.from({ length: offset ? 20 : 100 }, (_, i) => ({
+        id: `src_${offset + i}`, vault: "prova", name: `documento-${offset + i}.txt`, title: null, mime: "text/plain", size: 1, status: "embedded", level: 2, origin: "upload",
+        classification: 1, error: null, parentId: null, compiledPage: null, createdAt: new Date().toISOString(), children: 0,
+      })),
+    });
+  });
+  await page.goto("/#/admin/sorgenti");
+  await ready(page);
+  const docs = page.getByRole("link", { name: /^documento-/ });
+  await expect(docs).toHaveCount(100);
+  await page.getByRole("button", { name: "Mostra altre" }).dblclick();
+  await expect(page.getByRole("link", { name: "documento-119.txt" })).toBeAttached();
+  await page.waitForTimeout(500);
+  await expect(docs).toHaveCount(120);
+});
+
+test("console: un numero vuoto nelle impostazioni del ciclo notturno non si salva come zero", async ({ page }) => {
+  await page.goto("/#/admin/impostazioni");
+  await ready(page);
+  for (const name of ["Minuti per vault", "Token del modello per vault", "Compilazioni per notte"]) {
+    const field = page.getByLabel(name);
+    await field.fill("");
+    expect(await field.evaluate((el: HTMLInputElement) => el.checkValidity()), name).toBe(false);
+  }
+});

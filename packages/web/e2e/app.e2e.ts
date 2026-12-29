@@ -394,3 +394,29 @@ test("sorgente lunga: un doppio clic su «Mostra altre parti» non ripete le par
   await page.waitForTimeout(500);
   await expect(page.locator("section.chunk")).toHaveCount(300);
 });
+
+test("inbox: il ritiro colpisce il documento confermato, anche se ne viene scelto un altro nel frattempo", async ({ page }) => {
+  const doc = (id: string) => ({
+    id, vaultId: seed.vaultId, name: `${id}.txt`, title: `Documento ${id}`, mime: "text/plain", size: 10, status: "embedded", level: 2, origin: "upload", classification: 1, textTokens: 3, warnings: [],
+    createdBy: seed.main.id, createdAt: new Date().toISOString(), path: null, parentId: null, parserVersion: null, meta: {}, chunks: 1, children: null, task: null, compile: false, compiledPage: null, error: null,
+  });
+  await page.route("**/api/review**", (r) => r.fulfill({ json: [] }));
+  await page.route("**/api/inbox**", (r) => r.fulfill({ json: [doc("primo"), doc("secondo")] }));
+  const retracted: string[] = [];
+  for (const id of ["primo", "secondo"]) {
+    await page.route(`**/api/sources/${id}`, async (r) => {
+      if (r.request().method() !== "DELETE") return r.fulfill({ json: doc(id) });
+      await new Promise((done) => setTimeout(done, 800));
+      return r.fulfill({ status: 409, json: { error: { code: "cited", message: "Una pagina cita il documento." } } });
+    });
+    await page.route(`**/api/sources/${id}/retract`, (r) => (retracted.push(id), r.fulfill({ json: { rewritten: 1, deleted: 0 } })));
+  }
+  page.on("dialog", (d) => void d.accept());
+  await page.goto("/#/inbox");
+  const panel = page.locator(".si");
+  await expect(panel.getByRole("heading", { name: "Documento primo" })).toBeVisible();
+  await panel.getByRole("button", { name: "Elimina" }).click();
+  await page.getByRole("button", { name: "Dettagli di Documento secondo" }).click();
+  await expect(panel.getByRole("heading", { name: "Documento secondo" })).toBeVisible();
+  await expect.poll(() => retracted).toEqual(["primo"]);
+});

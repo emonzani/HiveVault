@@ -169,7 +169,7 @@
           <input bind:this={fileInput} type="file" multiple hidden onchange={(e) => addFiles((e.currentTarget as HTMLInputElement).files)} />
           {#if files.length}
             <ul class="files">
-              {#each files as f, i (f.name + f.size)}
+              {#each files as f, i (f)}
                 <li><span class="n">{f.name}</span><span class="dim tabular">{bytes(f.size)}</span><button class="icon-btn" aria-label={t("Togli {name}", { name: f.name })} onclick={() => (files = files.filter((_, j) => j !== i))}>×</button></li>
               {/each}
             </ul>

@@ -12,6 +12,7 @@
   import { target, ui } from "../../../lib/ui.svelte.ts";
   import { ws } from "../../../lib/workspace.svelte.ts";
   import { inSentence, t } from "../../../lib/i18n.ts";
+  import { latest } from "../../../lib/latest.ts";
 
   let { vault: initialVault }: { vault?: string } = $props();
 
@@ -39,7 +40,6 @@
   let status = $state("");
   let q = $state("");
   let rows = $state<Row[] | null>(null);
-  let offset = $state(0);
   let more = $state(false);
   let error = $state("");
   let busy = $state("");
@@ -52,16 +52,20 @@
   const loadQueue = () => api.get<CompileQueue>("/api/sources/queue").then((x) => (queue = x), () => {});
   $effect(() => void loadQueue());
 
+  const turn = latest();
   async function load(append = false) {
+    const current = turn();
     try {
-      const r = await api.get<Row[]>(`/api/admin/sources${qs({ vault, status, q: q.trim(), limit: PAGE, offset: append ? offset : 0 })}`);
-      rows = append && rows ? [...rows, ...r] : r;
+      const r = await api.get<Row[]>(`/api/admin/sources${qs({ vault, status, q: q.trim(), limit: PAGE, offset: append ? (rows?.length ?? 0) : 0 })}`);
+      if (!current()) return; // other filters, or a second click
+      // a document added meanwhile moves the pages: a row already shown does not come twice
+      const known = new Set(append ? rows?.map((x) => x.id) : []);
+      rows = append && rows ? [...rows, ...r.filter((x) => !known.has(x.id))] : r;
       if (!append) void loadQueue();
-      offset = (append ? offset : 0) + r.length;
       more = r.length === PAGE;
       error = "";
     } catch (e) {
-      error = (e as Error).message;
+      if (current()) error = (e as Error).message;
     }
   }
   let timer: ReturnType<typeof setTimeout>;
@@ -122,7 +126,7 @@
     try {
       const x = await api.del<{ deleted: number; blobs: number }>(`/api/admin/sources/${r.id}`);
       ui.toast(t("{deleted} sorgenti eliminate, {blobs} file cancellati dal disco.", { deleted: x.deleted, blobs: x.blobs }), "ok");
-      rows = rows?.filter((y) => y.id !== r.id) ?? null;
+      rows = rows?.filter((y) => y.id !== r.id && y.parentId !== r.id) ?? null;
     } catch (e) {
       ui.toast((e as Error).message, "error");
     } finally {

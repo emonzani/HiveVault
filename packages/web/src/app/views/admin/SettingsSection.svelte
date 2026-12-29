@@ -57,9 +57,9 @@
       <p class="dim">{t("Il server riordina la memoria nella finestra notturna, vault dopo vault, entro un budget di tempo e di token per vault e per notte. Se il budget finisce, riprende la notte dopo.")}</p>
       <div class="adm-form">
         <label class="field"><span class="label">{t("Finestra (HH:MM-HH:MM)")}</span><input class="input" required pattern={HHMM_RANGE} bind:value={s.dream.window} /></label>
-        <label class="field"><span class="label">{t("Minuti per vault")}</span><input class="input" type="number" min="1" max="1440" bind:value={s.dream.minutes} /></label>
-        <label class="field"><span class="label">{t("Token del modello per vault")}</span><input class="input" type="number" min="0" step="1000" bind:value={s.dream.tokens} /></label>
-        <label class="field"><span class="label">{t("Compilazioni per notte")}</span><input class="input" type="number" min="0" bind:value={s.dream.compilePerNight} /></label>
+        <label class="field"><span class="label">{t("Minuti per vault")}</span><input class="input" type="number" min="1" max="1440" required bind:value={s.dream.minutes} /></label>
+        <label class="field"><span class="label">{t("Token del modello per vault")}</span><input class="input" type="number" min="0" step="1000" required bind:value={s.dream.tokens} /></label>
+        <label class="field"><span class="label">{t("Compilazioni per notte")}</span><input class="input" type="number" min="0" required bind:value={s.dream.compilePerNight} /></label>
       </div>
       <label class="check"><input type="checkbox" bind:checked={s.dream.useModel} /> {t("Usa il modello di chat (sintesi, compilazione, deduplica). Senza modello restano i passi deterministici.")}</label>
       <p class="dim small">{t("Budget totale per notte: circa {tokens} token per ogni vault con modifiche.", { tokens: nf.format(s.dream.tokens) })}</p>

@@ -11,6 +11,7 @@
   import { target, ui } from "../../lib/ui.svelte.ts";
   import { ws } from "../../lib/workspace.svelte.ts";
   import { t } from "../../lib/i18n.ts";
+  import { latest } from "../../lib/latest.ts";
   import { tablist } from "../../lib/tablist.ts";
 
   interface Ref {
@@ -46,12 +47,16 @@
   let busy = $state("");
   let custom = $state<Record<string, string>>({});
 
+  const turn = latest();
   async function load() {
+    const current = turn();
     try {
-      items = await api.get<Item[]>(`/api/curator${qs({ status, kind })}`);
+      const list = await api.get<Item[]>(`/api/curator${qs({ status, kind })}`);
+      if (!current()) return;
+      items = list;
       error = "";
     } catch (e) {
-      error = (e as Error).message;
+      if (current()) error = (e as Error).message;
     }
   }
   $effect(() => {

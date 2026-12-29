@@ -332,7 +332,7 @@ export function opsRoutes(app: FastifyInstance, d: OpsDeps): void {
           and (${vault ?? null}::text is null or v.id = ${vault ?? null} or v.slug = ${vault ?? null})
           and (${status ?? null}::text is null or s.status = ${status ?? null})
           and (${q ?? null}::text is null or s.name ilike ${`%${q ?? ""}%`} or s.title ilike ${`%${q ?? ""}%`} or s.id = ${q ?? null})
-        order by s.created_at desc limit ${req.query.limit ?? 100} offset ${req.query.offset ?? 0}`;
+        order by s.created_at desc, s.id desc limit ${req.query.limit ?? 100} offset ${req.query.offset ?? 0}`;
       return items;
     },
   );

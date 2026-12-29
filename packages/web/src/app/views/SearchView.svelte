@@ -50,21 +50,21 @@
       result = null;
       return;
     }
-    ctl = new AbortController();
+    const mine = (ctl = new AbortController());
     loading = true;
     error = "";
     try {
       result = await api.post<SearchResult>(
         "/api/search",
         { query: text, limit: 50, ...(vaults.length ? { vaults } : {}), ...(folders.length ? { types: folders } : {}) },
-        { signal: ctl.signal },
+        { signal: mine.signal },
       );
       sel = 0;
       ws.setTitle(tabId, t("Cerca: {text}", { text }));
     } catch (e) {
       if ((e as Error).name !== "AbortError") error = (e as Error).message;
     } finally {
-      loading = false;
+      if (ctl === mine) loading = false; // not the newer search that aborted this one
     }
   }
 

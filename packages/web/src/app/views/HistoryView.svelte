@@ -19,37 +19,44 @@
   let diff = $state<Change[] | null>(null);
   let error = $state("");
   // page_versions keeps the body of each replaced version; its time is when it was replaced
-  const cache = new Map<number, string>();
+  const cache = new Map<string, string>();
 
   async function body(v: number): Promise<string> {
-    if (!cache.has(v)) {
+    const key = `${id}@${v}`; // the same tab can show the history of another page
+    if (!cache.has(key)) {
       const r = await api.get<{ title: string; body: string }>(`/api/pages/${encodeURIComponent(id)}/versions/${v}`);
-      cache.set(v, r.body);
+      cache.set(key, r.body);
     }
-    return cache.get(v)!;
+    return cache.get(key)!;
   }
 
   $effect(() => {
     const pid = id;
     untrack(async () => {
       try {
-        list = await api.get<VersionItem[]>(`/api/pages/${encodeURIComponent(pid)}/versions`);
+        list = null;
+        selected = null;
+        error = "";
+        const r = await api.get<VersionItem[]>(`/api/pages/${encodeURIComponent(pid)}/versions`);
+        if (id !== pid) return;
+        list = r;
         ws.setTitle(tabId, t("Storico: {x}", { x: list[0]?.title ?? "" }));
         selected = list[0]?.version ?? null;
       } catch (e) {
-        error = (e as Error).message;
+        if (id === pid) error = (e as Error).message;
       }
     });
   });
 
   $effect(() => {
     const v = selected;
+    const pid = untrack(() => id);
     if (v === null || !list) return;
     const prev = untrack(() => list!.find((x) => x.version < v)?.version);
     diff = null;
     void (async () => {
       const [a, b] = await Promise.all([prev !== undefined ? body(prev) : Promise.resolve(""), body(v)]);
-      if (selected === v) diff = diffLines(a, b);
+      if (selected === v && id === pid) diff = diffLines(a, b);
     })().catch((e: Error) => (error = e.message));
   });
 

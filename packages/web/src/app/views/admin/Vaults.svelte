@@ -1,6 +1,7 @@
 <script lang="ts">
   // Cells and hive spaces: creation, settings, the cells that feed a space, a dream cycle now,
   // export and restore (zip of Markdown pages), deletion with the slug as confirmation.
+  import { untrack } from "svelte";
   import Explain from "../../../components/Explain.svelte";
   import { EXPLAIN_ADMIN } from "../../../lib/explain.ts";
   import Button from "../../../components/Button.svelte";
@@ -26,6 +27,7 @@
   async function load() {
     try {
       vaults = await api.get<AdminVault[]>("/api/admin/vaults");
+      error = "";
     } catch (e) {
       error = (e as Error).message;
     }
@@ -33,6 +35,8 @@
   $effect(() => void load());
 
   const current = $derived(vaults?.find((v) => v.id === selected) ?? null);
+  // the panels follow the id: a new list (same vault, new object) keeps the unsaved changes
+  const currentId = $derived(current?.id);
   const cells = $derived(vaults?.filter((v) => v.kind === "cell") ?? []);
   const select = (id?: string) => ws.open({ kind: "admin", section: "vault", ...(id ? { id } : {}) });
 
@@ -92,7 +96,8 @@
   });
   let feeds = $state<{ cellId: string; types: string[] }[]>([]);
   $effect(() => {
-    const v = current;
+    void currentId;
+    const v = untrack(() => current);
     edit = v ? { name: v.name, owner: v.owner ?? "", schemaMd: null, defaultClassification: v.defaultClassification, vectorIndex: v.vectorIndex, review: null } : null;
     // SCHEMA.md is not in the list (up to 100 KB per vault): read it with the vault
     if (v)
@@ -107,7 +112,7 @@
         () => {},
       );
     feeds = [];
-    if (v?.kind === "space") api.get<{ cellId: string; types: string[] }[]>(`/api/admin/vaults/${v.id}/feeds`).then((f) => (feeds = f), () => {});
+    if (v?.kind === "space") api.get<{ cellId: string; types: string[] }[]>(`/api/admin/vaults/${v.id}/feeds`).then((f) => currentId === v.id && (feeds = f), () => {});
   });
 
   async function save() {
@@ -200,7 +205,7 @@
     }
   }
   $effect(() => {
-    const id = current?.id;
+    const id = currentId;
     emb = null;
     embError = "";
     if (id) void loadEmbeddings(id);
@@ -223,13 +228,14 @@
   let cpName = $state("");
   async function loadCheckpoints(id: string) {
     try {
-      checkpoints = await api.get<Checkpoint[]>(`/api/admin/vaults/${id}/checkpoints`);
+      const list = await api.get<Checkpoint[]>(`/api/admin/vaults/${id}/checkpoints`);
+      if (currentId === id) checkpoints = list;
     } catch {
-      checkpoints = [];
+      if (currentId === id) checkpoints = [];
     }
   }
   $effect(() => {
-    const id = current?.id;
+    const id = currentId;
     checkpoints = null;
     if (id) void loadCheckpoints(id);
   });
@@ -251,7 +257,7 @@
   }
   async function deleteCheckpoint(c: Checkpoint) {
     if (!confirm(t("Eliminare il punto di ripristino «{name}»?", { name: c.name }))) return;
-    if (await act("cp-" + c.id, () => request("DELETE", `/api/admin/checkpoints/${c.id}`), t("Punto di ripristino eliminato."))) await loadCheckpoints(current!.id);
+    if (await act("cp-" + c.id, () => request("DELETE", `/api/admin/checkpoints/${c.id}`), t("Punto di ripristino eliminato."))) await loadCheckpoints(c.vaultId);
   }
 
   async function remove() {

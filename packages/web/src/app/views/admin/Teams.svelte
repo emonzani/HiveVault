@@ -38,16 +38,18 @@
   }
   async function loadMembers(id: string) {
     try {
-      members = await api.get<Member[]>(`/api/admin/teams/${id}/members`);
+      const list = await api.get<Member[]>(`/api/admin/teams/${id}/members`);
+      if (id === selected) members = list;
     } catch (e) {
+      if (id !== selected) return;
       ui.toast((e as Error).message, "error");
       members = null;
     }
   }
   $effect(() => void load());
   $effect(() => {
+    members = null; // never the members of the team chosen before
     if (selected) void loadMembers(selected);
-    else members = null;
   });
   const select = (id: string | undefined) => ws.open({ kind: "admin", section: "team", ...(id ? { id } : {}) });
   const team = $derived(teams?.find((x) => x.id === selected) ?? null);
@@ -61,7 +63,12 @@
       return;
     }
     timer = setTimeout(async () => {
-      found = (await api.get<{ items: PrincipalView[] }>(`/api/admin/principals${qs({ kind: "user", q, limit: 8 })}`)).items.filter((u) => !members?.some((m) => m.id === u.id));
+      try {
+        const r = await api.get<{ items: PrincipalView[] }>(`/api/admin/principals${qs({ kind: "user", q, limit: 8 })}`);
+        if (q === who.trim()) found = r.items.filter((u) => !members?.some((m) => m.id === u.id));
+      } catch (e) {
+        ui.toast((e as Error).message, "error");
+      }
     }, 200);
   });
 

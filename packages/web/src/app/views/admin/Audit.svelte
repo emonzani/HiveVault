@@ -11,6 +11,7 @@
   import { target } from "../../../lib/ui.svelte.ts";
   import { ws } from "../../../lib/workspace.svelte.ts";
   import { t } from "../../../lib/i18n.ts";
+  import { latest } from "../../../lib/latest.ts";
 
   let { principal }: { principal?: string } = $props();
 
@@ -62,14 +63,17 @@
       limit: LIMIT,
       beforeId,
     });
+  const turn = latest();
   async function load(append = false) {
+    const current = turn();
     try {
       const r = await api.get<Row[]>(`/api/admin/audit${query(append ? rows?.at(-1)?.id : undefined)}`);
+      if (!current()) return; // other filters, or a second click
       rows = append && rows ? [...rows, ...r] : r;
       more = r.length === LIMIT;
       error = "";
     } catch (e) {
-      error = (e as Error).message;
+      if (current()) error = (e as Error).message;
     }
   }
   let timer: ReturnType<typeof setTimeout>;

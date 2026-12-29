@@ -16,6 +16,7 @@
   import { target, ui } from "../../lib/ui.svelte.ts";
   import { ws } from "../../lib/workspace.svelte.ts";
   import { t } from "../../lib/i18n.ts";
+  import { latest } from "../../lib/latest.ts";
   import { tablist } from "../../lib/tablist.ts";
 
   let { tabId, tab }: { tabId: string; tab: "inbox" | "review" } = $props();
@@ -29,18 +30,21 @@
   let vaultFilter = $state<string | null>(null);
   let selected = $state<string | null>(null);
 
+  const turn = latest();
   async function load() {
+    const current = turn();
     try {
       const [list, review] = await Promise.all([
         api.get<SourceRow[]>(tab === "review" ? "/api/review?limit=200" : `/api/inbox${qs({ limit: 200, mine: mine || undefined })}`),
         tab === "review" ? Promise.resolve(null) : api.get<SourceRow[]>("/api/review?limit=200").catch(() => null),
       ]);
+      if (!current()) return;
       rows = list;
       reviewCount = tab === "review" ? list.length : (review?.length ?? null);
       error = "";
       if (!selected || !list.some((r) => r.id === selected)) selected = list[0]?.id ?? null;
     } catch (e) {
-      error = (e as Error).message;
+      if (current()) error = (e as Error).message;
     }
   }
 

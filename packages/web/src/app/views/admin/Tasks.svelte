@@ -10,6 +10,7 @@
   import { ui } from "../../../lib/ui.svelte.ts";
   import { ws } from "../../../lib/workspace.svelte.ts";
   import { intlLocale, t } from "../../../lib/i18n.ts";
+  import { latest } from "../../../lib/latest.ts";
 
   let { selected }: { selected?: string } = $props();
 
@@ -52,12 +53,16 @@
   let error = $state("");
   let busy = $state("");
 
+  const turn = latest();
   async function load() {
+    const current = turn();
     try {
-      data = await api.get(`/api/admin/tasks${qs({ status, name, q: q.trim(), limit: 200 })}`);
+      const r = await api.get<NonNullable<typeof data>>(`/api/admin/tasks${qs({ status, name, q: q.trim(), limit: 200 })}`);
+      if (!current()) return;
+      data = r;
       error = "";
     } catch (e) {
-      error = (e as Error).message;
+      if (current()) error = (e as Error).message;
     }
   }
   let timer: ReturnType<typeof setTimeout>;
@@ -71,8 +76,9 @@
     return () => clearInterval(t);
   });
   $effect(() => {
-    if (!selected) return void (detail = null);
-    api.get<Detail>(`/api/admin/tasks/${selected}`).then((d) => (detail = d), (e: Error) => ui.toast(e.message, "error"));
+    const id = selected;
+    if (!id) return void (detail = null);
+    api.get<Detail>(`/api/admin/tasks/${id}`).then((d) => id === selected && (detail = d), (e: Error) => id === selected && ui.toast(e.message, "error"));
   });
   const select = (id?: string) => ws.open({ kind: "admin", section: "task", ...(id ? { id } : {}) });
 

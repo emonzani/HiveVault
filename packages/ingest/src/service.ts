@@ -191,10 +191,10 @@ export class IngestService {
       "system",
     );
     if (source.id === src.id) return "same";
-    if (created || toStart(source)) await this.start(source, 2);
     // an older download with the same bytes is current again: without this, the two sources
     // would replace each other and the cleanup would delete both
-    else await this.sql`update sources set meta = (meta - 'replacedBy' - 'keep' - 'refreshError') || ${this.sql.json({ checkedAt } as never)} where id = ${source.id}`;
+    if (!created) await this.sql`update sources set meta = (meta - 'replacedBy' - 'keep' - 'refreshError') || ${this.sql.json({ checkedAt } as never)} where id = ${source.id}`;
+    if (created || toStart(source)) await this.start(source, 2);
     await this.sql`update sources set meta = (meta - 'refreshError') || ${this.sql.json({ checkedAt, replacedBy: source.id } as never)} where id = ${src.id}`;
     await this.store.log(src.vaultId, "refresh", `Nuova versione: ${src.title ?? src.name}`, source.id, { previous: src.id }, src.classification);
     log.info("link changed", { source: src.id, next: source.id });

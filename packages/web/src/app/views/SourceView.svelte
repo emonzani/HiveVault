@@ -79,14 +79,27 @@
     }
   }
 
+  /** Parts from `offset`, or null when the list changed meanwhile (second click, reload, another document). */
+  async function readParts(offset: number, limit: number): Promise<SourceChunk[] | null> {
+    const before = chunks;
+    try {
+      const r = await api.get<SourceChunk[]>(`/api/sources/${encodeURIComponent(id)}/chunks${qs({ offset, limit })}`);
+      return chunks === before ? r : null;
+    } catch (e) {
+      ui.toast((e as Error).message, "error");
+      return null;
+    }
+  }
   async function loadMore() {
-    const r = await api.get<SourceChunk[]>(`/api/sources/${encodeURIComponent(id)}/chunks${qs({ offset: start + chunks.length, limit: PAGE })}`);
+    const r = await readParts(start + chunks.length, PAGE);
+    if (!r) return;
     chunks = [...chunks, ...r];
     more = r.length >= PAGE;
   }
   async function loadPrevious() {
     const from = Math.max(0, start - PAGE);
-    const r = await api.get<SourceChunk[]>(`/api/sources/${encodeURIComponent(id)}/chunks${qs({ offset: from, limit: start - from })}`);
+    const r = await readParts(from, start - from);
+    if (!r) return;
     chunks = [...r, ...chunks];
     start = from;
   }

@@ -103,7 +103,12 @@ export function viewToHash(v: View): string {
 export function hashToView(hash: string): View | null {
   const h = hash.replace(/^#/, "");
   const [path = "", query = ""] = h.split("?");
-  const parts = path.split("/").filter(Boolean).map(decodeURIComponent);
+  let parts: string[];
+  try {
+    parts = path.split("/").filter(Boolean).map(decodeURIComponent);
+  } catch {
+    return null; // a stray "%" in a typed or cut link
+  }
   const q = new URLSearchParams(query);
   switch (parts[0]) {
     case undefined:

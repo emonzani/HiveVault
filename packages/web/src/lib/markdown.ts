@@ -192,7 +192,8 @@ md.renderer.rules.citation = (tokens, idx, _o, e) => {
   const n = order.get(ref)!;
   // provenance of hive pages: a page of a cell the reader cannot open is not a broken source
   const cls = c && c.kind !== "unknown" ? "cite" : PAGE_REF.test(ref) ? "cite private" : "cite missing";
-  return `<button type="button" class="${cls}" data-cite="${esc(ref)}" aria-label="Fonte ${n}${c?.name ? `: ${esc(c.name)}` : ""}">${n}</button>`;
+  const label = c?.name ? t("Fonte {n}: {name}", { n, name: c.name }) : t("Fonte {n}", { n });
+  return `<button type="button" class="${cls}" data-cite="${esc(ref)}" aria-label="${esc(label)}">${n}</button>`;
 };
 
 md.renderer.rules.block_id = (tokens, idx) => `<span class="block-id" id="^${esc((tokens[idx]!.meta as { id: string }).id)}"></span>`;

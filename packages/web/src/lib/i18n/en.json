@@ -421,6 +421,8 @@
   "Firefox": "Firefox",
   "Firma": "Signature",
   "Fonte non disponibile": "Source not available",
+  "Fonte {n}": "Source {n}",
+  "Fonte {n}: {name}": "Source {n}: {name}",
   "Fonte non trovata o non accessibile:": "Source not found or not accessible:",
   "Fonti": "Sources",
   "Fonti corrette": "Sources corrected",

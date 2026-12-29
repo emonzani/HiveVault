@@ -368,3 +368,29 @@ test.describe("lingua del browser", () => {
     });
   });
 });
+
+test("sorgente lunga: un doppio clic su «Mostra altre parti» non ripete le parti", async ({ page }) => {
+  const id = "src_lunga";
+  const part = (ord: number) => ({ id: `${id}:${ord}`, ord, heading: null, text: `Parte numero ${ord}`, tokens: 3 });
+  await page.route(`**/api/sources/${id}`, (r) =>
+    r.fulfill({
+      json: {
+        id, vaultId: "v_x", name: "lunga.bin", title: "Sorgente lunga", mime: "application/octet-stream", size: 10, status: "embedded", level: 2, origin: "upload",
+        classification: 1, textTokens: 900, createdAt: new Date().toISOString(), path: null, parentId: null, parserVersion: null, meta: {}, chunks: 300, children: null, task: null, compile: false, compiledPage: null, error: null,
+      },
+    }),
+  );
+  await page.route(`**/api/sources/${id}/chunks**`, async (r) => {
+    const q = new URL(r.request().url()).searchParams;
+    const offset = Number(q.get("offset") ?? 0);
+    const n = Math.min(Number(q.get("limit")), 300 - offset);
+    if (offset) await new Promise((done) => setTimeout(done, 300)); // both clicks come before the first answer
+    await r.fulfill({ json: Array.from({ length: n }, (_, i) => part(offset + i)) });
+  });
+  await page.goto(`/#/sorgente/${id}`);
+  await expect(page.locator("section.chunk")).toHaveCount(200);
+  await page.getByRole("button", { name: "Mostra altre parti" }).dblclick();
+  await expect(page.locator("#chunk-299")).toBeAttached();
+  await page.waitForTimeout(500);
+  await expect(page.locator("section.chunk")).toHaveCount(300);
+});

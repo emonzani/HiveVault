@@ -421,6 +421,8 @@
   "Firefox": "Firefox",
   "Firma": "Firma",
   "Fonte non disponibile": "Fuente no disponible",
+  "Fonte {n}": "Fuente {n}",
+  "Fonte {n}: {name}": "Fuente {n}: {name}",
   "Fonte non trovata o non accessibile:": "Fuente no encontrada o no accesible:",
   "Fonti": "Fuentes",
   "Fonti corrette": "Fuentes corregidas",

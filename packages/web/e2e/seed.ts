@@ -34,6 +34,8 @@ if (args[0] === "--clean") {
 }
 
 const run = Date.now().toString(36);
+// the server writes its metrics once a minute: the charts of the dashboards need a point before that
+await s.metrics.store.write(new Date(Date.now() - 60_000), [{ name: "http_requests", labels: { route: "/api/health", method: "GET", status: "2xx" }, kind: "counter", sum: 1, count: 1, min: 1, max: 1, last: 1 }]);
 const main = await user(`e2e-${run}`, "Nome CognomeEEE");
 const login: Record<string, { username: string; secret: string }> = {};
 for (const t of THEMES) login[t] = await user(`e2e-${run}-${t}`, `Prova ${t}`);

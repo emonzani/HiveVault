@@ -338,10 +338,6 @@ export function opsRoutes(app: FastifyInstance, d: OpsDeps): void {
   );
 
   /**
-   * Deletes a source with its children, chunks and tasks. Encrypted blobs no other source of
-   * the vault uses are deleted too. Compiled pages stay (their citations become unknown).
-   */
-  /**
    * Title and classification of a source. The classification goes to the files inside it and
    * to their chunks (search and RLS read the chunks); a compiled page is raised when the source
    * becomes more restricted, never lowered (its text stays as it was written).
@@ -401,6 +397,10 @@ export function opsRoutes(app: FastifyInstance, d: OpsDeps): void {
     },
   );
 
+  /**
+   * Deletes a source with its children, chunks and tasks. Encrypted blobs no other source of
+   * the vault uses are deleted too. Compiled pages stay (their citations become unknown).
+   */
   app.delete<{ Params: { id: string } }>("/api/admin/sources/:id", async (req) => {
     admin(req);
     const tree = await sql<{ id: string; vaultId: string; name: string }[]>`

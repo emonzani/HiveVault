@@ -27,20 +27,26 @@ class Cache<T> {
     const e = this.map.get(id);
     if (e?.pending) return e.pending;
     if (e?.value !== undefined && !force && Date.now() - e.at < FRESH_MS) return Promise.resolve(e.value);
+    const entry: Entry<T> = { at: e?.at ?? 0, ...(e?.value !== undefined ? { value: e.value } : {}) };
+    // dropped by a save or cleared by a logout meanwhile: the answer is old, or of another user
+    const current = () => this.map.get(id) === entry;
     const pending = this.fetcher(id).then(
       (value) => {
+        if (!current()) return value;
         this.map.delete(id);
         this.map.set(id, { at: Date.now(), value });
         if (this.map.size > MAX) this.map.delete(this.map.keys().next().value!);
         return value;
       },
       (err: unknown) => {
+        if (!current()) throw err;
         if (e?.value !== undefined) this.map.set(id, { at: e.at, value: e.value });
         else this.map.delete(id);
         throw err;
       },
     );
-    this.map.set(id, { at: e?.at ?? 0, ...(e?.value !== undefined ? { value: e.value } : {}), pending });
+    entry.pending = pending;
+    this.map.set(id, entry);
     return pending;
   }
 

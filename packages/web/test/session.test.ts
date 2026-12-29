@@ -6,7 +6,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 interface Lib {
-  session: { me: unknown; apply(me: unknown): void; logout(): Promise<void> };
+  session: { me: unknown; noticeAckAt: string | null | undefined; apply(me: unknown): void; load(): Promise<void>; logout(): Promise<void> };
   ui: { toasts: { text: string; tone: string }[] };
 }
 
@@ -77,5 +77,24 @@ describe("logout", () => {
     await lib.session.logout();
     expect(sentCsrf(1)).toBeUndefined();
     expect(lib.ui.toasts).toEqual([]);
+  });
+});
+
+describe("load", () => {
+  it("keeps the user signed in when only the notice cannot be read", async () => {
+    fetchMock = vi.fn(async (url: string) => (url === "/api/auth/me" ? json(200, me) : json(500, { error: { code: "internal", message: "Errore interno." } })));
+    vi.stubGlobal("fetch", fetchMock);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    lib.session.me = null;
+    await lib.session.load();
+    expect(lib.session.me).toEqual(me);
+    // unknown, not "never acknowledged": the dialog does not open
+    expect(lib.session.noticeAckAt).toBeUndefined();
+  });
+
+  it("shows the login when the session is not valid", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => json(401, { error: { code: "unauthenticated", message: "Accesso richiesto." } })));
+    await lib.session.load();
+    expect(lib.session.me).toBeNull();
   });
 });

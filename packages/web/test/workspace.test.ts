@@ -28,6 +28,7 @@ interface Workspace {
   back(): void;
   replace(view: View, id?: string): void;
   guard(id: string, mayLeave: (() => boolean) | null): void;
+  fromHash(): void;
 }
 
 const MODULE = "../src/lib/workspace.svelte.ts";
@@ -144,6 +145,16 @@ describe("workspace of the logged-in principal", () => {
     expect(store.has("cb-workspace")).toBe(false);
     ws.setOwner("usr_b");
     expect(titles()).toEqual(["Nuova scheda"]);
+  });
+});
+
+describe("address of the page", () => {
+  it.each(["#/p/%", "#/sorgente/100%zz"])("a malformed address (%s) leaves the open view", (hash) => {
+    ws.setOwner("usr_a");
+    ws.open({ kind: "page", id: "pagina-a" });
+    loc.hash = hash;
+    ws.fromHash();
+    expect(ws.tab.view).toEqual({ kind: "page", id: "pagina-a" });
   });
 });
 

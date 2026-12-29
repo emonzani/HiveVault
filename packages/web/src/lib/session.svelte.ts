@@ -36,12 +36,19 @@ class Session {
     try {
       const me = await api.get<Me>("/api/auth/me", { quiet401: true });
       this.apply(me);
-      const n = await api.get<{ acknowledgedAt: string | null }>("/api/me/notice");
-      this.noticeAckAt = n.acknowledgedAt;
     } catch (e) {
       if (!(e instanceof ApiError) || e.status !== 401) console.error(e);
       this.me = null;
       ws.setOwner(null);
+      this.ready = true;
+      return;
+    }
+    // the session is valid whatever happens here: a failure must not show the login screen
+    try {
+      const n = await api.get<{ acknowledgedAt: string | null }>("/api/me/notice");
+      this.noticeAckAt = n.acknowledgedAt;
+    } catch (e) {
+      console.error(e);
     } finally {
       this.ready = true;
     }

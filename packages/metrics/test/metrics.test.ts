@@ -47,7 +47,9 @@ describe("store", () => {
   db()("writes minutes, adds samples of several processes, rolls up, queries by group and percentile", async () => {
     const store = new MetricsStore(sql!);
     const name = `t_${run}`;
-    const base = new Date(Date.UTC(2026, 9, 28, 10, 0));
+    // yesterday: the servers of other test files drop the partitions beyond the retention
+    const today = new Date();
+    const base = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() - 1, 10, 0));
     const r1 = new MetricsRegistry();
     const r2 = new MetricsRegistry();
     for (let m = 0; m < 120; m++) {

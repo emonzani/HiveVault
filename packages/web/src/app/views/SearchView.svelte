@@ -133,6 +133,7 @@
       .replace(/\*\*|__/g, "")
       .replace(/(^|\s)>\s?(\[![a-z-]+\][+-]?\s*)?/gi, "$1")
       .replace(/(^|\s)#{1,6}\s/g, "$1")
+      .replace(/(^|\n)\s*[-*]\s+/g, (_m, nl: string) => (nl ? " · " : ""))
       .replace(/\s+/g, " ")
       .trim();
     return esc(clean).replace(/«([^«»]*)»/g, "<mark class=\"hl\">$1</mark>");
@@ -143,6 +144,7 @@
 
 <div class="sv">
   <header class="top">
+    <h1 class="visually-hidden">{t("Cerca nella memoria")}</h1>
     <label class="box">
       <span class="visually-hidden">{t("Cerca nella memoria")}</span>
       <input
@@ -199,7 +201,7 @@
               <span class="ht">{h.title}</span>
               <span class="lvl {h.level}" title={LEVEL_HINT[h.level]}>{h.level}</span>
             </span>
-            {#if h.chunks[0]}<span class="snip">{@html marked(h.chunks[0].snippet)}</span>{:else if h.tldr}<span class="snip">{h.tldr}</span>{/if}
+            {#if h.chunks[0]}<span class="snip">{@html marked((h.chunks.find((c) => /«[^»]+»/.test(c.snippet)) ?? h.chunks[0]).snippet)}</span>{:else if h.tldr}<span class="snip">{h.tldr}</span>{/if}
             <span class="hm">
               <span>{h.kind === "page" ? typeLabel(h.type) : t("Documento")}</span>
               <span>{session.vaultName(h.vaultId)}</span>
@@ -315,6 +317,7 @@
   }
   .hit.sel {
     border-color: var(--line-strong);
+    box-shadow: inset 2px 0 0 var(--you);
   }
   .hh {
     display: flex;

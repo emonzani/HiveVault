@@ -238,7 +238,7 @@
     gap: 0.75rem;
     padding: 0.5rem 0.7rem;
     border: 0;
-    border-radius: 7px;
+    border-radius: var(--r-control);
     background: none;
     text-align: left;
     cursor: pointer;

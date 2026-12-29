@@ -88,7 +88,9 @@
       .trim();
     const i = clean.toLowerCase().indexOf(title.toLowerCase());
     if (i < 0) return esc(clean);
-    return `${esc(clean.slice(0, i))}<mark class="hl">${esc(clean.slice(i, i + title.length))}</mark>${esc(clean.slice(i + title.length))}`;
+    // a passage cut in the middle of a word starts at the next one
+    const before = clean.slice(0, i).replace(/^\p{Ll}\S*\s+/u, "… ");
+    return `${esc(before)}<mark class="hl">${esc(clean.slice(i, i + title.length))}</mark>${esc(clean.slice(i + title.length))}`;
   }
 
   // readable names of frontmatter fields; any other field: "some_field" reads "Some field"
@@ -315,7 +317,7 @@
     background: none;
     text-align: left;
     padding: 0.2rem 0.35rem;
-    border-radius: 5px;
+    border-radius: var(--r-xs);
     font-size: var(--fs-sm);
     color: var(--text-muted);
     cursor: pointer;
@@ -353,8 +355,16 @@
   }
   .sub {
     font-size: var(--fs-xs);
+    font-weight: 600;
     color: var(--text-muted);
-    margin-top: 0.4rem;
+    margin-top: 0.75rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--line);
+  }
+  .depth .chip {
+    min-width: 1.75rem;
+    min-height: 1.5rem;
+    justify-content: center;
   }
   .depth {
     display: flex;
@@ -411,9 +421,11 @@
     flex-shrink: 0;
     display: inline-grid;
     place-items: center;
+    min-width: 1.5rem;
+    min-height: 1.5rem;
     padding: 0.2rem;
     border: 0;
-    border-radius: 5px;
+    border-radius: var(--r-xs);
     background: none;
     color: var(--text-dim);
     cursor: pointer;

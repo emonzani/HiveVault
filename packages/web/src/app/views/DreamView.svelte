@@ -191,6 +191,9 @@
     color: var(--text-muted);
   }
   @media (max-width: 800px) {
+    .dv {
+      padding: 1.25rem 1rem 4rem;
+    }
     .row {
       grid-template-columns: auto 1fr;
     }

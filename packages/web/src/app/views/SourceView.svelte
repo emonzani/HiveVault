@@ -228,7 +228,7 @@
   }
   .pipeline li {
     padding: 0.15rem 0.6rem;
-    border-radius: var(--radius-full);
+    border-radius: var(--r-pill);
     background: var(--ink-2);
     color: var(--text-muted);
   }

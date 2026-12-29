@@ -71,7 +71,6 @@ body {
   margin-left: -1.3em;
 }
 .md .task-box {
-  accent-color: var(--busy);
   margin-right: 0.35em;
   vertical-align: -0.1em;
 }
@@ -82,10 +81,9 @@ body {
 }
 .md code {
   font-family: var(--font-mono);
-  font-family: var(--font-mono);
   font-size: 0.88em;
   padding: 0.08em 0.35em;
-  border-radius: 5px;
+  border-radius: var(--r-xs);
   background: var(--ink-2);
 }
 .md pre {
@@ -133,7 +131,7 @@ mark.hl {
   color: inherit;
   font-weight: 650;
   padding: 0 0.1em;
-  border-radius: 3px;
+  border-radius: var(--r-xs);
 }
 
 /* Wikilinks: internal pages are slate blue with a soft underline, missing pages are dashed */
@@ -160,7 +158,7 @@ mark.hl {
 .md a.wl.embed {
   display: inline-flex;
   padding: 0.1em 0.5em;
-  border-radius: 6px;
+  border-radius: var(--r-control);
   background: var(--link-glow);
 }
 .md a.ext::after {
@@ -178,10 +176,9 @@ mark.hl {
   height: 1.05rem;
   padding: 0 0.28rem;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   background: var(--idle-soft);
   color: var(--idle-ink);
-  font-family: var(--font-mono);
   font-family: var(--font-mono);
   font-size: var(--fs-2xs);
   font-weight: 600;
@@ -241,7 +238,7 @@ mark.hl {
 /* Section flash when a link jumps to a heading or block */
 .md .flash {
   animation: flash 1.4s ease-out;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
 }
 @keyframes flash {
   0% {
@@ -259,7 +256,7 @@ mark.hl {
   width: 100%;
   padding: 0.5rem 0.75rem;
   border-radius: var(--r-control);
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--line-field);
   background: var(--ink-1);
   color: var(--text-main);
   transition:
@@ -327,7 +324,7 @@ mark.hl {
   color: var(--you-ink);
 }
 .chip .n {
-  font-size: 0.92em;
+  font-size: var(--fs-2xs);
   font-variant-numeric: tabular-nums;
   color: var(--text-dim);
 }
@@ -443,7 +440,6 @@ mark.hl {
 .kpi {
   display: grid;
   grid-template-columns: 1fr auto;
-  /* the value sits on the bottom row: a label on three lines does not lower one number */
   grid-template-rows: 1fr auto;
   gap: 0.35rem 0.75rem;
   align-items: start;
@@ -467,32 +463,30 @@ button.kpi[aria-pressed="true"] {
   border-color: var(--you-line);
   box-shadow: inset 0 0 0 1px var(--you-line);
 }
+/* a plain icon beside the label; the number and its note take the whole width under them */
 .kpi .kpi-icon {
   grid-column: 2;
   grid-row: 1;
   display: grid;
   place-items: center;
-  width: 2.25rem;
-  height: 2.25rem;
-  border-radius: var(--r-control);
-  background: var(--ink-2);
-  color: var(--text-muted);
+  height: 1.125rem;
+  color: var(--text-dim);
 }
-/* the number and its note take the whole width under the label and the icon, not a narrow column */
 .kpi .kpi-value {
   grid-column: 1 / -1;
+  grid-row: 2;
   align-self: end;
   display: flex;
   align-items: baseline;
   gap: 0.5rem;
-  font-size: 1.75rem;
+  font-size: var(--fs-2xl);
   font-weight: 700;
   letter-spacing: -0.02em;
   line-height: 1.1;
   font-variant-numeric: tabular-nums;
 }
 .kpi .kpi-note {
-  font-size: 0.8125rem;
+  font-size: var(--fs-xs);
   font-weight: 500;
   letter-spacing: 0;
   color: var(--text-muted);
@@ -502,21 +496,18 @@ button.kpi[aria-pressed="true"] {
   color: var(--you-ink);
 }
 .kpi.you .kpi-icon {
-  background: var(--you-soft);
   color: var(--you-ink);
 }
 .kpi.busy .eyebrow {
   color: var(--busy-ink);
 }
 .kpi.busy .kpi-icon {
-  background: var(--busy-soft);
   color: var(--busy-ink);
 }
 .kpi.idle .eyebrow {
   color: var(--idle-ink);
 }
 .kpi.idle .kpi-icon {
-  background: var(--idle-soft);
   color: var(--idle-ink);
 }
 .kpi.alert .eyebrow,
@@ -524,8 +515,25 @@ button.kpi[aria-pressed="true"] {
   color: var(--alert-ink);
 }
 .kpi.alert .kpi-icon {
-  background: var(--alert-soft);
   color: var(--alert-ink);
+}
+@media (max-width: 760px) {
+  .kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .kpi {
+    padding: 0.7rem 0.8rem;
+  }
+  .kpi .kpi-icon {
+    display: none;
+  }
+  .kpi .eyebrow {
+    grid-column: 1 / -1;
+  }
+  .kpi .kpi-value {
+    flex-wrap: wrap;
+    gap: 0 0.5rem;
+  }
 }
 .skeleton {
   display: block;
@@ -553,14 +561,14 @@ button.kpi[aria-pressed="true"] {
 }
 kbd {
   font: inherit;
-  font-family: var(--font-mono);
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: var(--fs-2xs);
+  font-weight: 500;
   color: var(--text-dim);
-  border: 1px solid var(--line-strong);
-  border-bottom-width: 2px;
-  border-radius: var(--r-control);
+  border: 1px solid var(--line);
+  border-radius: var(--r-xs);
   padding: 0 0.32rem;
+  white-space: nowrap;
 }
 /* shortcut inside a button: it takes the ink of the button, also when disabled */
 .btn kbd {
@@ -572,8 +580,12 @@ kbd {
 /* Touch screens and phones: shortcut hints are noise, targets get at least 32px */
 @media (max-width: 760px), (pointer: coarse) {
   .btn kbd,
-  .sidebar kbd {
+  .sidebar kbd,
+  .act kbd {
     display: none;
+  }
+  .seg button {
+    min-height: 2rem;
   }
   .icon-btn {
     width: 2.5rem;
@@ -727,6 +739,9 @@ dialog.modal[open] {
   gap: 0.75rem;
   align-content: start;
 }
+.adm-card {
+  --scroll-cover: var(--ink-1);
+}
 .adm-card > h2 {
   font-size: var(--fs-md);
 }
@@ -743,6 +758,12 @@ dialog.modal[open] {
 }
 .adm-scroll {
   overflow-x: auto;
+  /* a soft shade at the side where the table goes on; the covers move with the content */
+  background:
+    linear-gradient(to right, var(--scroll-cover) 30%, transparent) left / 2rem 100% no-repeat local,
+    linear-gradient(to left, var(--scroll-cover) 30%, transparent) right / 2rem 100% no-repeat local,
+    linear-gradient(to right, var(--line-strong), transparent) left / 0.75rem 100% no-repeat scroll,
+    linear-gradient(to left, var(--line-strong), transparent) right / 0.75rem 100% no-repeat scroll;
   border: 1px solid var(--line);
   border-radius: var(--r-panel, 10px);
 }
@@ -794,10 +815,32 @@ table.adm-table {
   text-align: right;
   white-space: nowrap;
 }
+/* the actions stay in view when the table is wider than the page */
+@media (min-width: 761px) {
+  .adm-table td.acts {
+    position: sticky;
+    right: 0;
+    background: var(--scroll-cover);
+  }
+  .adm-table:has(td.acts) th:last-child {
+    right: 0;
+    z-index: 1;
+  }
+  .adm-table .acts :is(button, a) {
+    padding-inline: 0.45rem;
+  }
+  .adm-table tbody tr:hover td.acts {
+    background: var(--ink-2);
+  }
+  .adm-table tr.sel td.acts {
+    background: linear-gradient(var(--you-soft), var(--you-soft)), var(--ink-0);
+  }
+}
 .adm-table button.link {
   border: 0;
   background: none;
   padding: 0;
+  min-height: 1.5rem;
   color: var(--text-main);
   font-weight: 600;
   cursor: pointer;
@@ -805,6 +848,44 @@ table.adm-table {
 }
 .adm-table button.link:hover {
   text-decoration: underline;
+}
+/* Segmented control (tabs inside a view): one look for Inbox, curators, grants and upload */
+.seg {
+  display: inline-flex;
+  justify-self: start;
+  gap: 0.2rem;
+  padding: 0.2rem;
+  border-radius: var(--r-control);
+  background: var(--ink-2);
+}
+.seg button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  min-height: 1.75rem;
+  padding: 0.2rem 0.8rem;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: none;
+  cursor: pointer;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-muted);
+  transition: color var(--transition-fast);
+}
+.seg button:hover {
+  color: var(--text-main);
+}
+.seg button[aria-selected="true"] {
+  background: var(--seg-on);
+  color: var(--text-main);
+  box-shadow: var(--shadow-subtle);
+}
+.seg .n {
+  font-size: var(--fs-2xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--you-ink);
 }
 /* Status badges: pill shape, a hairline border, a 6px dot; the text in the ink of the state
    on its tint (each pair at 4.5:1 or more in both themes) */

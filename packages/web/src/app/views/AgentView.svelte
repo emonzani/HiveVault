@@ -80,6 +80,7 @@
       </section>
       <section>
         <h2>{t("Tutte le letture")}</h2>
+        <div class="adm-scroll">
         <table>
           <thead><tr><th>{t("Quando")}</th><th>{t("Pagina")}</th><th>{t("Account")}</th><th>{t("Classificazione")}</th><th class="r">{t("Token")}</th></tr></thead>
           <tbody>
@@ -94,6 +95,7 @@
             {/each}
           </tbody>
         </table>
+        </div>
       </section>
     {/if}
   </div>
@@ -109,10 +111,12 @@
     max-width: 58rem;
     margin: 0 auto;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 1.75rem;
   }
   header {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 0.6rem;
   }
   h1 {
@@ -128,6 +132,7 @@
   }
   .range {
     display: flex;
+    flex-wrap: wrap;
     gap: 0.35rem;
     margin-top: 0.4rem;
   }
@@ -158,8 +163,9 @@
   }
   .top li {
     display: flex;
+    flex-wrap: wrap;
     justify-content: space-between;
-    gap: 1rem;
+    gap: 0 1rem;
     font-size: var(--fs-sm);
   }
   a {
@@ -188,5 +194,10 @@
   }
   .r {
     text-align: right;
+  }
+  @media (max-width: 760px) {
+    .cv {
+      padding: 1.25rem 1rem 4rem;
+    }
   }
 </style>

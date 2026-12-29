@@ -22,6 +22,11 @@
   let { tabId, section, id }: { tabId: string; section: AdminSection; id?: string } = $props();
 
   $effect(() => ws.setTitle(tabId, t("Console · {x}", { x: ADMIN_SECTIONS.find((s) => s.id === section)?.label ?? "" })));
+  // on a phone the sections are one scrolling row: the open one is brought into view
+  let navEl: HTMLElement | undefined = $state();
+  $effect(() => {
+    if (section) navEl?.querySelector(".on")?.scrollIntoView({ block: "nearest", inline: "center" });
+  });
   const go = (e: MouseEvent, s: AdminSection) => (e.preventDefault(), ws.open({ kind: "admin", section: s }, target(e)));
 </script>
 
@@ -29,7 +34,7 @@
   <div class="empty"><h2>{t("Riservato agli amministratori")}</h2><p>{t("La console gestisce utenti, permessi e server.")}</p></div>
 {:else}
   <div class="av">
-    <nav class="sections" aria-label={t("Sezioni della console")}>
+    <nav class="sections" bind:this={navEl} aria-label={t("Sezioni della console")}>
       <p class="cap eyebrow">{t("Console")}</p>
       {#each ADMIN_SECTIONS as s (s.id)}
         <a href="#/admin/{s.id}" class:on={s.id === section} aria-current={s.id === section ? "page" : undefined} onclick={(e) => go(e, s.id)}>

@@ -290,8 +290,10 @@
   }
   function spark(vals: number[]): string {
     if (vals.length < 2) return "";
-    const m = Math.max(...vals) || 1;
-    return vals.map((v, i) => `${i ? "L" : "M"}${((i / (vals.length - 1)) * 100).toFixed(2)} ${(28 - (v / m) * 26).toFixed(2)}`).join(" ");
+    // the shape of the change: scaled between the lowest and the highest value of the period
+    const lo = Math.min(...vals);
+    const span = Math.max(...vals) - lo || 1;
+    return vals.map((v, i) => `${i ? "L" : "M"}${((i / (vals.length - 1)) * 100).toFixed(2)} ${(28 - ((v - lo) / span) * 26).toFixed(2)}`).join(" ");
   }
 
   let tableView = $state(new Set<string>());
@@ -302,6 +304,11 @@
     tableView = n;
   };
   const open = (e: MouseEvent, v: Panel["drill"]) => v && ws.open(v, target(e));
+  // on a phone the dashboards are one scrolling row: the open one is brought into view
+  let navEl: HTMLElement | undefined = $state();
+  $effect(() => {
+    if (dash.id) navEl?.querySelector(".on")?.scrollIntoView({ block: "nearest", inline: "center" });
+  });
   const rangeLabel = $derived(inSentence(RANGES.find((r) => r.id === range)!.label));
   const resolution = $derived([...results.values()][0]?.table);
 </script>
@@ -310,7 +317,7 @@
   <div class="empty"><h2>{t("Riservato agli amministratori")}</h2></div>
 {:else}
   <div class="dv">
-    <nav class="list" aria-label={t("Dashboard")}>
+    <nav class="list" bind:this={navEl} aria-label={t("Dashboard")}>
       <p class="cap eyebrow">{t("Dashboard")}</p>
       {#each DASHBOARDS as d (d.id)}
         <a href="#/dashboard/{d.id}" class:on={d.id === dash.id} aria-current={d.id === dash.id ? "page" : undefined} onclick={(e) => (e.preventDefault(), ws.open({ kind: "dashboard", id: d.id }, target(e)))}>
@@ -392,10 +399,11 @@
               {:else if p.kind === "stat"}
                 {@const s = statOf(p)}
                 {@const lv = level(p, s.value)}
+                {@const [num, ...unit] = fmt(s.value, p.unit).split(" ")}
                 <div class="stat {lv}">
-                  <p class="big tabular">{fmt(s.value, p.unit)}</p>
+                  <p class="big tabular">{num}{#if unit.length}<span class="unit">{unit.join(" ")}</span>{/if}</p>
                   {#if lv !== "ok"}{@const st = lv === "warn" ? t("Da controllare") : t("Critico")}<p class="state" title={st}><Icon name="alert" size={13} /><span>{st}</span></p>{/if}
-                  {#if s.spark.length > 1}
+                  {#if s.spark.some((v) => v !== s.spark[0])}
                     <svg class="spark" viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true"><path d={spark(s.spark)} /></svg>
                   {/if}
                 </div>
@@ -596,7 +604,7 @@
     border: 0;
     background: var(--ink-2);
     color: var(--text-muted);
-    border-radius: 5px;
+    border-radius: var(--r-xs);
     width: 22px;
     height: 20px;
     display: grid;
@@ -656,12 +664,14 @@
     color: var(--text-dim);
     font-size: var(--fs-xs);
     cursor: pointer;
+    min-height: 1.5rem;
     padding: 0.1rem 0.3rem;
-    border-radius: 5px;
+    border-radius: var(--r-xs);
   }
   .mini.icon {
     display: inline-grid;
     place-items: center;
+    min-width: 1.5rem;
     padding: 0.15rem;
   }
   .mini:hover,
@@ -690,6 +700,13 @@
     font-weight: 650;
     line-height: 1.1;
     color: var(--text-main);
+    white-space: nowrap;
+  }
+  .unit {
+    margin-left: 0.25rem;
+    font-size: var(--fs-sm);
+    font-weight: 500;
+    color: var(--text-muted);
   }
   /* one line in the narrowest tile: the full text stays in the title */
   .state {
@@ -723,7 +740,8 @@
   .spark {
     width: 100%;
     height: 100%;
-    max-height: 2.4rem;
+    max-height: 2.2rem;
+    margin-top: 0.4rem;
     align-self: end;
   }
   .spark path {
@@ -760,7 +778,7 @@
     display: inline-block;
     width: 10px;
     height: 3px;
-    border-radius: 2px;
+    border-radius: var(--r-xs);
     margin-right: 0.4rem;
     vertical-align: middle;
   }

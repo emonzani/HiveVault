@@ -89,7 +89,7 @@
     height: 28px;
     line-height: 28px;
     padding: 0 0.6rem 0 1.85rem;
-    border-radius: 6px;
+    border-radius: var(--r-control);
     color: var(--text-muted);
     text-decoration: none;
     font-size: var(--fs-sm);

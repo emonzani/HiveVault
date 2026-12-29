@@ -199,7 +199,7 @@
     gap: 0.45rem;
     height: 100%;
     padding: 0 0.4rem;
-    border-radius: 6px;
+    border-radius: var(--r-control);
     font-size: var(--fs-sm);
     cursor: pointer;
   }

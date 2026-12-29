@@ -260,6 +260,7 @@
     max-width: 52rem;
     margin: 0 auto;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 1.25rem;
   }
   header {
@@ -279,26 +280,6 @@
     gap: 0.6rem 1.25rem;
     align-items: center;
   }
-  .seg {
-    display: flex;
-    gap: 0.25rem;
-    padding: 0.2rem;
-    border-radius: var(--r-control);
-    background: var(--ink-1);
-  }
-  .seg button {
-    padding: 0.3rem 0.8rem;
-    border: 0;
-    border-radius: 6px;
-    background: none;
-    cursor: pointer;
-    font-size: var(--fs-sm);
-    color: var(--text-muted);
-  }
-  .seg button[aria-selected="true"] {
-    background: var(--ink-3);
-    color: var(--text-main);
-  }
   .grp {
     display: flex;
     flex-wrap: wrap;
@@ -307,21 +288,18 @@
   .items {
     list-style: none;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 0.9rem;
   }
   .card {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 0.6rem;
     padding: 1rem 1.1rem;
     border-radius: var(--r-panel);
     background: var(--ink-1);
     border: 1px solid var(--line);
     box-shadow: var(--shadow-card);
-  }
-  .card.conflict {
-    box-shadow:
-      inset 3px 0 0 var(--you),
-      var(--shadow-card);
   }
   .ch {
     display: flex;
@@ -351,6 +329,9 @@
   .side a:hover,
   .values a:hover {
     text-decoration: underline;
+  }
+  .side a {
+    min-height: 1.5rem;
   }
   .pred {
     color: var(--text-muted);
@@ -431,9 +412,15 @@
     color: var(--text-dim);
     padding-left: 0.4rem;
   }
-  .card.proposal {
-    box-shadow:
-      inset 3px 0 0 var(--accent-blue),
-      var(--shadow-card);
+  .proposal .kind {
+    color: var(--accent-blue);
+  }
+  @media (max-width: 760px) {
+    .cv {
+      padding: 1.25rem 1rem 4rem;
+    }
+    .pair {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
 </style>

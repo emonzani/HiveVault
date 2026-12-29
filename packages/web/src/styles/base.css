@@ -26,18 +26,25 @@
   --rail-w: 15rem;
   --inspector-w: 22rem;
 
-  /* Shapes: 6px controls, 10px cards and dialogs, full pills for badges, chips and counters */
+  /* Surface under a scrolling table (a card sets its own) */
+  --scroll-cover: var(--ink-0);
+
+  /* Shapes: 4px marks and parts inside a control, 6px controls, 10px cards and dialogs, full pills for badges, chips and counters */
+  --r-xs: 4px;
   --r-control: 6px;
   --r-panel: 10px;
   --r-pill: 999px;
+
+  /* The selected part of a segmented control stands above its track in both themes */
+  --seg-on: var(--line-strong);
 
   /* Classification colors map to the state pairs of the theme */
   --cls-pubblico-bg: var(--busy-soft);
   --cls-pubblico-fg: var(--busy-ink);
   --cls-interno-bg: var(--idle-soft);
   --cls-interno-fg: var(--idle-ink);
-  --cls-riservato-bg: var(--you-soft);
-  --cls-riservato-fg: var(--you-ink);
+  --cls-riservato-bg: var(--warn-soft);
+  --cls-riservato-fg: var(--warn-ink);
   --cls-segreto-bg: var(--alert-soft);
   --cls-segreto-fg: var(--alert-ink);
 
@@ -94,6 +101,24 @@ textarea {
   color: inherit;
 }
 
+/* native controls take the colors of the theme */
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: var(--you);
+  width: 1rem;
+  height: 1rem;
+  flex: none;
+}
+input[type="search"]::-webkit-search-cancel-button {
+  appearance: none;
+  width: 1.25rem;
+  height: 1.25rem;
+  margin-left: 0.4rem;
+  cursor: pointer;
+  background: var(--text-dim);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round'%3E%3Cpath d='M6 6l8 8M14 6l-8 8'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
 :focus-visible {
   outline: 2px solid var(--you);
   outline-offset: 2px;
@@ -132,14 +157,11 @@ textarea {
   }
 }
 
-/* Light theme: classification inks a little darker than the state inks */
+/* Light theme: a white selected segment; classification inks a little darker than the state inks */
 html[data-theme="chiaro"] {
+  --seg-on: var(--ink-1);
   --cls-pubblico-fg: var(--busy-ink);
   --cls-interno-fg: var(--idle-ink);
   --cls-riservato-fg: var(--warn-ink);
   --cls-segreto-fg: var(--alert-ink);
-}
-:root {
-  --cls-riservato-bg: var(--warn-soft);
-  --cls-riservato-fg: var(--warn-ink);
 }

@@ -87,6 +87,7 @@
   {:else}
     <nav class="versions" aria-label={t("Versioni")}>
       <a class="back" href="#/p/{id}" onclick={(e) => (e.preventDefault(), ws.open({ kind: "page", id }, target(e)))}>{t("← Torna alla pagina")}</a>
+      <h1>{t("Storico: {x}", { x: list[0]?.title ?? "" })}</h1>
       <ol>
         {#each list as v (v.version)}
           <li>
@@ -141,6 +142,11 @@
     text-decoration: none;
     padding: 0.25rem 0.4rem;
   }
+  h1 {
+    font-size: var(--fs-lg);
+    padding: 0 0.4rem 0.4rem;
+    overflow-wrap: anywhere;
+  }
   ol {
     list-style: none;
     display: grid;
@@ -152,7 +158,7 @@
     gap: 0.1rem;
     padding: 0.45rem 0.6rem;
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--r-control);
     background: none;
     text-align: left;
     cursor: pointer;
@@ -220,5 +226,19 @@
     display: block;
     color: var(--text-dim);
     padding-left: 0.5rem;
+  }
+  @media (max-width: 760px) {
+    .hv {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto minmax(0, 1fr);
+    }
+    .versions {
+      max-height: 14rem;
+      border-right: 0;
+      border-bottom: 1px solid var(--line);
+    }
+    pre {
+      overflow-wrap: anywhere;
+    }
   }
 </style>

@@ -2,7 +2,7 @@
   // Empty tab: recent pages, favorites, quick actions and the keyboard shortcuts.
   import Icon from "../../components/Icon.svelte";
   import { api } from "../../lib/api.ts";
-  import { typeLabel, when } from "../../lib/format.ts";
+  import { folderLabel, folderOf, when } from "../../lib/format.ts";
   import { prefetch } from "../../lib/pages.svelte.ts";
   import { session } from "../../lib/session.svelte.ts";
   import type { PageListItem } from "../../lib/types.ts";
@@ -56,7 +56,7 @@
           {#each recent as p (p.id)}
             <li>
               <a href="#/p/{p.id}" onclick={(e) => (e.preventDefault(), ws.open({ kind: "page", id: p.id }, target(e)))} onmouseenter={() => prefetch(p.id)}>{p.title}</a>
-              <span class="dim">{typeLabel(p.type)} · {session.vaultName(p.vaultId ?? "")} · {when(p.updatedAt)}</span>
+              <span class="dim">{folderLabel(folderOf(p.type))} · {session.vaultName(p.vaultId ?? "")} · {when(p.updatedAt)}</span>
             </li>
           {/each}
         </ul>
@@ -88,25 +88,22 @@
     font-size: var(--fs-2xl);
   }
   h2 {
-    font-size: var(--fs-sm);
-    color: var(--text-muted);
-    margin-bottom: 0.6rem;
-    font-weight: 600;
+    font-size: var(--fs-lg);
+    margin-bottom: 0.5rem;
   }
   .actions {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+    grid-template-columns: repeat(6, minmax(0, 1fr));
     gap: 0.6rem;
   }
-  /* icon and label on one row, the shortcut under the label: every card has the same height */
+  /* icon, label and shortcut on one row; five actions fill two rows: two wide ones, then three */
   .act {
-    display: grid;
-    grid-template-columns: auto 1fr;
-    align-content: center;
+    display: flex;
     align-items: center;
-    gap: 0.3rem 0.6rem;
-    min-height: 4.5rem;
-    padding: 0.75rem 0.9rem;
+    gap: 0.6rem;
+    grid-column: span 2;
+    min-height: 3.25rem;
+    padding: 0.6rem 0.9rem;
     border-radius: var(--r-panel);
     border: 1px solid var(--line);
     background: var(--ink-1);
@@ -114,13 +111,24 @@
     text-align: left;
     color: var(--text-muted);
   }
+  .act:nth-child(-n + 2):not(:nth-last-child(-n + 3)) {
+    grid-column: span 3;
+  }
   .act span {
     color: var(--text-main);
     font-weight: 560;
   }
   .act kbd {
-    grid-column: 2;
-    justify-self: start;
+    margin-left: auto;
+  }
+  @media (max-width: 900px) {
+    .hv {
+      padding: 1.5rem 1rem 4rem;
+    }
+    .act,
+    .act:nth-child(n):nth-last-child(n) {
+      grid-column: 1 / -1;
+    }
   }
   .act:hover {
     border-color: var(--line-strong);
@@ -140,6 +148,7 @@
     font-size: var(--fs-sm);
   }
   .recent a {
+    min-height: 1.5rem;
     color: var(--link);
     font-weight: 560;
     text-decoration: none;

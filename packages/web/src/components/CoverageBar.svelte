@@ -79,7 +79,7 @@
     display: inline-block;
     width: 0.55rem;
     height: 0.55rem;
-    border-radius: 2px;
+    border-radius: var(--r-xs);
     margin-right: 0.35rem;
     vertical-align: 0.02em;
   }

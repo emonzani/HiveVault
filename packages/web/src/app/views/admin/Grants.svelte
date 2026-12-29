@@ -305,27 +305,6 @@
   .pick {
     gap: 0.6rem;
   }
-  .seg {
-    display: flex;
-    gap: 0.25rem;
-    padding: 0.2rem;
-    border-radius: var(--r-control);
-    background: var(--ink-2);
-  }
-  .seg button {
-    flex: 1;
-    padding: 0.3rem 0.8rem;
-    border: 0;
-    border-radius: 6px;
-    background: none;
-    cursor: pointer;
-    font-size: var(--fs-sm);
-    color: var(--text-muted);
-  }
-  .seg button[aria-selected="true"] {
-    background: var(--ink-1);
-    color: var(--text-main);
-  }
   .filters {
     display: grid;
     grid-template-columns: 1fr auto;
@@ -343,7 +322,7 @@
     height: 100%;
     padding: 0.3rem 0.55rem;
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--r-control);
     background: none;
     text-align: left;
     cursor: pointer;

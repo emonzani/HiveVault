@@ -180,7 +180,7 @@
     align-items: baseline;
     gap: 0.6rem;
     padding: 0.4rem 0.55rem;
-    border-radius: 6px;
+    border-radius: var(--r-control);
     cursor: pointer;
   }
   li.sel {

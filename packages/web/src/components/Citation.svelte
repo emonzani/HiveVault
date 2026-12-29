@@ -36,7 +36,7 @@
     height: 1.05rem;
     padding: 0 0.25rem;
     border: 0;
-    border-radius: 4px;
+    border-radius: var(--r-xs);
     background: var(--idle-soft);
     color: var(--idle-ink);
     font-size: var(--fs-2xs);

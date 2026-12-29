@@ -46,7 +46,7 @@
   .mark {
     width: 2rem;
     height: 2rem;
-    border-radius: 7px;
+    border-radius: var(--r-control);
     background:
       radial-gradient(circle at 30% 30%, var(--you) 0 28%, transparent 30%),
       radial-gradient(circle at 70% 35%, var(--busy) 0 24%, transparent 26%),

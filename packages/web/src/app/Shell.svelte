@@ -208,7 +208,7 @@
     text-align: center;
     padding: 2rem 2.5rem;
     border: 2px dashed var(--you);
-    border-radius: var(--radius-lg);
+    border-radius: var(--r-panel);
     background: var(--ink-1);
     color: var(--text-muted);
   }

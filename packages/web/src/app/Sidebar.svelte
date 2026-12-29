@@ -181,7 +181,7 @@
       {#if showRecent}
         {#each recent as p (p.id)}
           <a class="leaf" class:active={p.id === activeId} href="#/p/{p.id}" title="{p.title} · {session.vaultName(p.vaultId ?? '')}" onclick={(e) => (e.preventDefault(), ws.open({ kind: "page", id: p.id }, target(e)))} onmouseenter={() => prefetch(p.id)}>
-            {p.title}
+            {p.title}{#if recent.some((q) => q.id !== p.id && q.title === p.title)}<span class="lv">{session.vaultName(p.vaultId ?? "")}</span>{/if}
           </a>
         {/each}
       {/if}
@@ -357,10 +357,15 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  .lv {
+    margin-left: 0.5rem;
+    font-size: var(--fs-2xs);
+    color: var(--text-dim);
+  }
   .star {
     color: var(--you);
     margin-right: 0.4rem;
-    font-size: 0.75em;
+    font-size: var(--fs-2xs);
   }
   .badge {
     min-width: 1.3rem;
@@ -416,7 +421,7 @@
     color: var(--text-dim);
     width: 0.9rem;
     text-align: center;
-    font-size: 0.8em;
+    font-size: var(--fs-2xs);
   }
   .fl {
     flex: 1;

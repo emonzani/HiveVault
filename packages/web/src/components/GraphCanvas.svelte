@@ -220,7 +220,7 @@
     ctx.beginPath();
     if (h.length < 3) {
       ctx.arc(cx, cy, pad * 2, 0, Math.PI * 2);
-      return { minX: cx - pad * 2, minY: cy - pad * 2 };
+      return { minX: cx - pad * 2, maxX: cx + pad * 2, minY: cy - pad * 2, maxY: cy + pad * 2 };
     }
     const mid = (a: { x: number; y: number }, b: { x: number; y: number }) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
     const start = mid(h[h.length - 1]!, h[0]!);
@@ -230,7 +230,7 @@
       ctx.quadraticCurveTo(h[i]!.x, h[i]!.y, m.x, m.y);
     }
     ctx.closePath();
-    return { minX: Math.min(...h.map((q) => q.x)), minY: Math.min(...h.map((q) => q.y)) };
+    return { minX: Math.min(...h.map((q) => q.x)), maxX: Math.max(...h.map((q) => q.x)), minY: Math.min(...h.map((q) => q.y)), maxY: Math.max(...h.map((q) => q.y)) };
   }
 
   function pill(ctx: CanvasRenderingContext2D, x: number, y: number, text: string, fs: number, bg: string, fg: string, border?: string) {
@@ -273,13 +273,11 @@
     const hi = hover ?? sel ?? (focusId ? (simNodes.find((n) => n.id === focusId) ?? null) : null);
     const near = hi ? (neighbors.get(hi.id) ?? new Set<string>()) : null;
 
-    // vault areas
+    // vault areas; their names are drawn last, over the links
+    const areas: { text: string; color: string; count: number; minX: number; maxX: number; minY: number; maxY: number }[] = [];
     if (clusters && centers.size) {
       const byVault = new Map<string, N[]>();
       for (const n of simNodes) byVault.set(n.vaultId, [...(byVault.get(n.vaultId) ?? []), n]);
-      ctx.font = `650 ${10.5 / view.k}px "Plus Jakarta Sans Variable", system-ui, sans-serif`;
-      ctx.textAlign = "left";
-      ctx.textBaseline = "bottom";
       for (const [vid, ns] of byVault) {
         const c = clusterColor(vid);
         const box = clusterPath(ctx, ns);
@@ -293,12 +291,11 @@
         ctx.stroke();
         ctx.setLineDash([]);
         ctx.globalAlpha = 1;
-        ctx.fillStyle = c;
-        ctx.fillText(`✦ ${vaultName?.(vid) ?? "vault"} · ${ns.length}`, box.minX + 12, box.minY + 4);
+        areas.push({ text: `✦ ${vaultName?.(vid) ?? "vault"} · ${ns.length}`, color: c, count: ns.length, ...box });
       }
     }
 
-    // links: a light curve, an arrow at the target, dashed between vaults
+    // links: a light curve, an arrow at the target; between vaults a faint dashed line, full on hover
     for (const l of simLinks) {
       const s = l.source as N;
       const t = l.target as N;
@@ -310,7 +307,7 @@
       const mx = (s.x! + t.x!) / 2 - dy * bend;
       const my = (s.y! + t.y!) / 2 + dx * bend;
       ctx.strokeStyle = lit ? colors.focus! : l.cross ? colors.dim! : clusters ? clusterColor(s.vaultId) : colors.line!;
-      ctx.globalAlpha = hi && !lit ? 0.18 : lit ? 0.95 : clusters && !l.cross ? 0.55 : 0.75;
+      ctx.globalAlpha = hi && !lit ? 0.14 : lit ? 0.95 : l.cross ? 0.28 : clusters ? 0.55 : 0.75;
       ctx.lineWidth = (lit ? 1.6 : 1) / view.k;
       if (l.cross) ctx.setLineDash([4 / view.k, 3 / view.k]);
       ctx.beginPath();
@@ -318,7 +315,7 @@
       ctx.quadraticCurveTo(mx, my, t.x!, t.y!);
       ctx.stroke();
       ctx.setLineDash([]);
-      if (!compact && len > t.r * 2) {
+      if (!compact && len > t.r * 2 && (lit || !l.cross)) {
         // arrow head on the border of the target, along the tangent at the end of the curve
         const tx = t.x! - mx;
         const ty = t.y! - my;
@@ -400,14 +397,29 @@
     }
 
     // titles under the pages
-    const fs = 11 / view.k;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "top";
-    // the local graph is small: a label that would cover one already drawn is left out, and the
-    // open page and the hovered one are drawn first so they always keep theirs
+    const fs = 12 / view.k;
+    // a label that would cover one already drawn is left out: the hovered page, the open one and
+    // the vault names come first, then the most linked pages. "All titles" draws every page.
     const placed: { x0: number; x1: number; y0: number; y1: number }[] = [];
     const first = (n: N) => (hi && n.id === hi.id ? 2 : n.id === focusId ? 1 : 0);
-    const order = compact ? [...simNodes].sort((a, b) => first(b) - first(a)) : simNodes;
+    const covered = (box: (typeof placed)[number]) => placed.some((b) => b.x0 < box.x1 && box.x0 < b.x1 && b.y0 < box.y1 && box.y0 < b.y1);
+    ctx.font = `650 ${fs}px "Plus Jakarta Sans Variable", system-ui, sans-serif`;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    for (const a of areas.sort((p, q) => q.count - p.count)) {
+      const x = a.minX + 12;
+      const half = ctx.measureText(a.text).width;
+      // above the area, or below it when the place is taken by a name or by another area
+      const spots = [a.minY - fs, a.maxY + 2 / view.k].map((y) => ({ x0: x, x1: x + half, y0: y, y1: y + fs * 1.3 })).filter((b) => !covered(b));
+      const spot = spots.find((b) => !areas.some((o) => o !== a && o.minX < b.x1 && b.x0 < o.maxX && o.minY < b.y1 && b.y0 < o.maxY)) ?? spots[0];
+      if (!spot) continue;
+      placed.push(spot);
+      ctx.globalAlpha = hi ? 0.5 : 1;
+      ctx.fillStyle = a.color;
+      ctx.fillText(a.text, spot.x0, spot.y0);
+    }
+    ctx.textAlign = "center";
+    const order = [...simNodes].sort((a, b) => first(b) - first(a) || b.r - a.r);
     for (const n of order) {
       const show = allLabels || view.k > 1.6 || n.r > 12 || (hi && (n.id === hi.id || near!.has(n.id))) || simNodes.length <= 25;
       if (!show) continue;
@@ -419,7 +431,7 @@
         ctx.font = `500 ${fs}px "Plus Jakarta Sans Variable", system-ui, sans-serif`;
         const half = ctx.measureText(text).width / 2 + 3 / view.k;
         const box = { x0: n.x! - half, x1: n.x! + half, y0: y, y1: y + fs * 1.2 };
-        if (first(n) === 0 && placed.some((b) => b.x0 < box.x1 && box.x0 < b.x1 && b.y0 < box.y1 && box.y0 < b.y1)) continue;
+        if (first(n) === 0 && covered(box)) continue;
         placed.push(box);
         ctx.fillStyle = hi && n.id === hi.id ? colors.text! : colors.dim!;
         ctx.fillText(text, n.x!, y);
@@ -430,6 +442,10 @@
         pill(ctx, n.x!, n.y! - n.r - 22 / view.k, "● SELEZIONATO", 9 / view.k, colors.focus!, solidInk);
       } else {
         ctx.font = `500 ${fs}px "Plus Jakarta Sans Variable", system-ui, sans-serif`;
+        const half = ctx.measureText(text).width / 2 + 7 / view.k;
+        const box = { x0: n.x! - half, x1: n.x! + half, y0: y, y1: y + fs + 8 / view.k };
+        if (!allLabels && first(n) === 0 && covered(box)) continue;
+        placed.push(box);
         pill(ctx, n.x!, y, text, fs, colors.card!, hi && n.id === hi.id ? colors.text! : colors.muted!, colors.grid);
       }
     }
@@ -469,7 +485,10 @@
     ctx.strokeStyle = colors.focus!;
     ctx.setLineDash([3, 2]);
     ctx.lineWidth = 1.2;
-    ctx.strokeRect((tl.x - minX) * s, (tl.y - minY) * s, (br.x - tl.x) * s, (br.y - tl.y) * s);
+    // kept inside the minimap: a view wider than the graph shows a whole frame, not a stray edge
+    const x0 = Math.max(1, (tl.x - minX) * s);
+    const y0 = Math.max(1, (tl.y - minY) * s);
+    ctx.strokeRect(x0, y0, Math.min(MW - 1, (br.x - minX) * s) - x0, Math.min(MH - 1, (br.y - minY) * s) - y0);
     ctx.setLineDash([]);
   }
   function miniClick(e: MouseEvent) {

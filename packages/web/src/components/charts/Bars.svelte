@@ -57,7 +57,7 @@
   .bar {
     display: block;
     height: 100%;
-    border-radius: 0 4px 4px 0;
+    border-radius: 0 var(--r-xs) var(--r-xs) 0;
   }
   .val {
     color: var(--text-main);

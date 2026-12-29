@@ -246,6 +246,7 @@
     gap: 1rem;
   }
   .avatar {
+    flex: none;
     width: 3rem;
     height: 3rem;
     border-radius: 50%;
@@ -300,5 +301,10 @@
   }
   .warn {
     color: var(--you-ink);
+  }
+  @media (max-width: 760px) {
+    .av {
+      padding: 1.25rem 1rem 4rem;
+    }
   }
 </style>

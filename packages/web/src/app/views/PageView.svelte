@@ -6,7 +6,7 @@
   import { copy } from "../../lib/admin.ts";
   import { api, ApiError } from "../../lib/api.ts";
   import { current, scrollToAnchor } from "../../lib/current.svelte.ts";
-  import { classificationName, folderLabel, folderOf, nf, typeLabel, valueLabel, VISIBILITIES, when } from "../../lib/format.ts";
+  import { classificationName, folderLabel, folderOf, nf, valueLabel, VISIBILITIES, when } from "../../lib/format.ts";
   import { PAGE_REF, renderPage, type RenderedPage } from "../../lib/markdown.ts";
   import { pageCache, pageEvents, prefetch } from "../../lib/pages.svelte.ts";
   import { session } from "../../lib/session.svelte.ts";
@@ -242,7 +242,6 @@
               </span>
             {/if}
             <span class="dim">{valueLabel(VISIBILITIES[page.visibility] ?? "azienda")}</span>
-            <span class="dim">{typeLabel(page.type)}</span>
             <span class="dim tabular" title={t("Costo di lettura per l'agente cloud")}>{t("{tokens} token", { tokens: nf.format(page.tokens) })}</span>
             <span class="dim" title={t("Versione {version}", { version: page.version })}>{t("aggiornata {updatedAt} · v{version}", { updatedAt: when(page.updatedAt), version: page.version })}</span>
             {#if page.confidence !== null}<span class="dim" title={t("Fiducia della compilazione")}>{t("fiducia {round}%", { round: Math.round(page.confidence * 100) })}</span>{/if}
@@ -376,7 +375,7 @@
   .menu > * {
     padding: 0.45rem 0.6rem;
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--r-control);
     background: none;
     text-align: left;
     font-size: var(--fs-sm);
@@ -421,7 +420,7 @@
   }
   .rel {
     font-weight: 600;
-    color: var(--text-main);
+    color: var(--text-muted);
   }
   .rel.low {
     color: var(--alert-ink);
@@ -443,8 +442,10 @@
     display: inline-flex;
     align-items: center;
     gap: 0.3rem;
+    color: var(--text-muted);
+  }
+  .agent :global(svg) {
     color: var(--accent-blue);
-    font-weight: 600;
   }
   .tldr {
     margin-top: 1rem;
@@ -471,6 +472,9 @@
     display: grid;
     gap: 0.5rem;
     font-size: var(--fs-sm);
+  }
+  .sources li a {
+    min-height: 1.5rem;
   }
   .sources li {
     display: grid;
@@ -500,8 +504,10 @@
     display: inline-flex;
     align-items: center;
     gap: 0.3rem;
+    color: var(--text-muted);
+  }
+  .hive :global(svg) {
     color: var(--you-ink);
-    font-weight: 600;
   }
   @media (max-width: 900px) {
     .scroll {

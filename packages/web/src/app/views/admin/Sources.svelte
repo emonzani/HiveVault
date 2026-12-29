@@ -164,7 +164,7 @@
   {:else}
     <div class="adm-scroll">
       <table class="adm-table">
-        <thead><tr><th>{t("Documento")}</th><th>{t("Vault")}</th><th>{t("Stato")}</th><th>{t("Livello")}</th><th class="num">{t("Dimensione")}</th><th>{t("Caricato")}</th><th></th></tr></thead>
+        <thead><tr><th>{t("Documento")}</th><th>{t("Vault")}</th><th>{t("Stato")}</th><th>{t("Caricato")}</th><th></th></tr></thead>
         <tbody>
           {#each rows as r (r.id)}
             {@const st = SOURCE_STATUS[r.status] ?? { label: r.status, tone: "dim" }}
@@ -172,14 +172,12 @@
             <tr class:sel={edit?.id === r.id}>
               <td class="doc">
                 <a href="#/sorgente/{r.id}" onclick={(e) => (e.preventDefault(), ws.open({ kind: "source", id: r.id }, target(e)))}>{r.title ?? r.name}</a>
-                <div class="dim">{r.mime}{r.children ? t(" · {children} file contenuti", { children: r.children }) : ""}{r.parentId ? t(" · contenuto in un altro file") : ""} · {valueLabel(CLASSIFICATIONS[r.classification])}</div>
+                <div class="dim">{bytes(r.size)} · {r.mime}{r.children ? t(" · {children} file contenuti", { children: r.children }) : ""}{r.parentId ? t(" · contenuto in un altro file") : ""} · {valueLabel(CLASSIFICATIONS[r.classification])}{st.label.includes(`I${r.level}`) ? "" : ` · I${r.level}`}</div>
                 {#if r.error}<div class="err">{r.error}</div>{/if}
               </td>
-              <td class="mono dim">{r.vault}</td>
+              <td class="mono dim nb">{r.vault}</td>
               <td><span class="badge {st.tone}">{st.label}</span>{#if w}<div class="wip" title={phaseLabel(w)}>{t("in lavorazione: {toLowerCase}", { toLowerCase: inSentence(phaseLabel(w)) })}</div>{/if}</td>
-              <td><span class="lvl I{r.level}">I{r.level}</span></td>
-              <td class="num">{bytes(r.size)}</td>
-              <td class="dim">{ago(r.createdAt)}</td>
+              <td class="dim nb">{ago(r.createdAt)}</td>
               <td class="acts">
                 <Button size="sm" variant="quiet" busy={busy === r.id + "reingest"} title={t("Leggi di nuovo il documento")} onclick={() => run(r, "reingest")}>{t("Riprova")}</Button>
                 {#if r.level < 3 && r.status !== "unsupported"}
@@ -191,7 +189,7 @@
             </tr>
             {#if edit?.id === r.id}
               <tr class="editor">
-                <td colspan="7">
+                <td colspan="5">
                   <form class="adm-form" onsubmit={(e) => (e.preventDefault(), saveEdit(r))}>
                     <label class="field"><span class="label">{t("Titolo")}</span><input class="input" maxlength="300" placeholder={r.name} bind:value={edit.title} /></label>
                     <label class="field"><span class="label">{t("Classificazione")}</span>
@@ -207,7 +205,7 @@
               </tr>
             {/if}
           {:else}
-            <tr><td colspan="7" class="dim">{t("Nessuna sorgente.")}</td></tr>
+            <tr><td colspan="5" class="dim">{t("Nessuna sorgente.")}</td></tr>
           {/each}
         </tbody>
       </table>
@@ -218,6 +216,7 @@
 
 <style>
   .doc {
+    min-width: 13rem;
     max-width: 30rem;
   }
   .doc a {
@@ -231,6 +230,9 @@
   }
   .doc .dim {
     font-size: var(--fs-xs);
+  }
+  .nb {
+    white-space: nowrap;
   }
   .err {
     font-size: var(--fs-xs);

@@ -214,7 +214,7 @@
     display: grid;
     gap: 1rem;
     padding: 2rem;
-    border-radius: var(--radius-lg);
+    border-radius: var(--r-panel);
     background: var(--ink-1);
     border: 1px solid var(--line);
     box-shadow: var(--shadow-subtle);
@@ -231,7 +231,7 @@
   .mark {
     width: 1.2rem;
     height: 1.2rem;
-    border-radius: 4px;
+    border-radius: var(--r-xs);
     background:
       radial-gradient(circle at 30% 30%, var(--you) 0 28%, transparent 30%),
       radial-gradient(circle at 70% 35%, var(--busy) 0 24%, transparent 26%),
@@ -282,6 +282,7 @@
     color: var(--accent-blue);
     font-size: var(--fs-sm);
     cursor: pointer;
+    min-height: 1.5rem;
     padding: 0;
     text-align: left;
   }

@@ -176,7 +176,7 @@
     pointer-events: none;
     background: var(--ink-0);
     border: 1px solid var(--line-strong);
-    border-radius: 8px;
+    border-radius: var(--r-control);
     padding: 0.45rem 0.55rem;
     box-shadow: var(--shadow-subtle);
     font-size: var(--fs-xs);
@@ -207,7 +207,7 @@
   .sw {
     width: 10px;
     height: 3px;
-    border-radius: 2px;
+    border-radius: var(--r-xs);
     display: inline-block;
   }
   .legend {
@@ -230,6 +230,7 @@
     font-size: var(--fs-xs);
     cursor: pointer;
     white-space: nowrap;
+    min-height: 1.5rem;
     padding: 0.1rem 0;
   }
   .legend button.off {

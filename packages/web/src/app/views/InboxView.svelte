@@ -122,7 +122,7 @@
       <p class="eyebrow you">{t("Pipeline dei documenti")}</p>
       <h1>{tab === "review" ? t("Da rivedere") : t("Inbox")}</h1>
     </div>
-    <div class="tabs" role="tablist" use:tablist aria-label={t("Elenchi")}>
+    <div class="seg" role="tablist" use:tablist aria-label={t("Elenchi")}>
       <button role="tab" aria-selected={tab === "inbox"} onclick={() => ws.replace({ kind: "inbox", tab: "inbox" })}>{t("Inbox")}</button>
       <button role="tab" aria-selected={tab === "review"} onclick={() => ws.replace({ kind: "inbox", tab: "review" })}>
         {t("Da rivedere")}{#if reviewCount}<span class="n mono">{reviewCount}</span>{/if}
@@ -194,7 +194,7 @@
             <h2>{t("Coda di elaborazione")}</h2>
             <span class="dim tabular">{t("{n} di {n2} documenti", { n: shown.length, n2: rows.length })}</span>
           </div>
-          <div class="table-scroll">
+          <div class="table-scroll" class:review={tab === "review"}>
           <table>
             <thead>
               <tr><th class="num">#</th><th>{t("Documento")}</th><th>{t("Stato")}</th><th>{t("Vault")}</th><th class="r">{t("Token")}</th><th class="r">{t("Caricato")}</th><th colspan={tab === "review" ? 2 : 1}><span class="visually-hidden">{t("Azioni")}</span></th></tr>
@@ -208,7 +208,8 @@
                   <td class="num mono dim">{String(i + 1).padStart(2, "0")}</td>
                   <td class="name">
                     <a href="#/sorgente/{r.id}" onclick={(e) => (e.preventDefault(), ws.open({ kind: "source", id: r.id }, target(e)))}>{r.title ?? r.name}</a>
-                    <span class="file mono">{r.name}{#if tab === "review"} · <span class="why">{reason(r)}</span>{/if}</span>
+                    <span class="file mono" title={r.name}>{r.name}</span>
+                    {#if tab === "review"}<span class="why" title={reason(r)}>{reason(r)}</span>{/if}
                   </td>
                   <td>
                     <span class="badge {w ? 'warn' : st.tone === 'dim' ? '' : st.tone}" title={w ? phaseLabel(w) : ""}>{st.label}{#if w} {t("· in lavorazione")}{/if}</span>
@@ -256,35 +257,6 @@
     font-weight: 700;
     letter-spacing: -0.02em;
   }
-  .tabs {
-    display: flex;
-    gap: 0.25rem;
-    padding: 0.2rem;
-    border-radius: var(--r-control);
-    background: var(--ink-2);
-  }
-  .tabs button {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.4rem;
-    padding: 0.3rem 0.75rem;
-    border: 0;
-    border-radius: var(--r-control);
-    background: none;
-    cursor: pointer;
-    font-weight: 600;
-    font-size: var(--fs-sm);
-    color: var(--text-muted);
-  }
-  .tabs button[aria-selected="true"] {
-    background: var(--ink-1);
-    color: var(--text-main);
-    box-shadow: var(--shadow-subtle);
-  }
-  .tabs .n {
-    font-size: var(--fs-2xs);
-    color: var(--you-ink);
-  }
   .grow {
     flex: 1;
   }
@@ -331,6 +303,13 @@
   }
   .table-scroll {
     overflow-x: auto;
+  }
+  /* the review list has one more column */
+  .table-scroll.review :is(td, th) {
+    padding-inline: 0.4rem;
+  }
+  .table-scroll.review td.name {
+    min-width: 11rem;
   }
   .table-scroll table {
     min-width: 44rem;
@@ -438,10 +417,25 @@
     font-size: var(--fs-2xs);
     color: var(--text-dim);
     margin-top: 0.1rem;
-    overflow-wrap: anywhere;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
+  /* the document takes the room the other columns leave; the file name stays on one line */
+  td.name {
+    width: 46%;
+    max-width: 0;
+    min-width: 12rem;
+  }
+  /* two lines: the full message is in the title and in the document */
   .why {
-    font-family: var(--font-sans);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    font-size: var(--fs-xs);
+    overflow-wrap: anywhere;
     color: var(--warn-ink);
   }
   .vault {

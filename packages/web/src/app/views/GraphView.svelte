@@ -97,6 +97,7 @@
 
 <div class="gv">
   <header class="filters">
+    <h1 class="visually-hidden">{t("Grafo")}</h1>
     <VaultFilter bind:selected={vaults} vaults={session.vaults} {swatch} eyebrow />
     <div class="grp" role="group" aria-label={t("Tipi di pagina")}>
       <span class="eyebrow lbl">{t("Tipi")}</span>
@@ -220,7 +221,7 @@
     flex: none;
   }
   .ti {
-    font-size: 0.8em;
+    font-size: var(--fs-2xs);
   }
   .ti.entity {
     color: var(--tax-entity);
@@ -261,9 +262,9 @@
     position: relative;
     width: 2rem;
     height: 1.1rem;
-    border-radius: 9999px;
+    border-radius: var(--r-pill);
     background: var(--ink-3);
-    border: 1px solid var(--line-strong);
+    border: 1px solid var(--line-field);
     transition: background-color var(--transition-fast);
   }
   .track::after {

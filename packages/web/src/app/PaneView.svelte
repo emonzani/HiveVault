@@ -161,7 +161,7 @@
     align-items: center;
     max-width: 14rem;
     min-width: 6rem;
-    border-radius: 8px 8px 0 0;
+    border-radius: var(--r-control) var(--r-control) 0 0;
     color: var(--text-muted);
     flex: 0 1 auto;
   }
@@ -224,7 +224,7 @@
     height: 1.5rem;
     margin-right: 0.3rem;
     border: 0;
-    border-radius: 4px;
+    border-radius: var(--r-xs);
     background: none;
     color: var(--text-dim);
     cursor: pointer;

@@ -5,7 +5,7 @@
 import { api } from "./api.ts";
 import { sourceEvents } from "./events.svelte.ts";
 
-import { t } from "./i18n.ts";
+import { intlLocale, t } from "./i18n.ts";
 /** The compilation queue of the server and its estimated wait (GET /api/sources/queue, M14). */
 export interface CompileQueue {
   waiting: number;
@@ -25,11 +25,11 @@ export function waitLabel(q: CompileQueue): string {
 
 /** The queue in words, for the console. */
 export function queueLabel(q: CompileQueue): string {
-  if (q.secondsPerSource === null) return t("Da compilare: {waiting} in coda. Arretrato degli import: {backlog} documenti. Tempo per documento non ancora misurato.", { waiting: q.waiting, backlog: q.backlog });
+  if (q.secondsPerSource === null) return t("Da compilare: {waiting} in coda. Arretrato degli import: {backlog} documenti. Tempo per documento non ancora misurato.", { waiting: q.waiting, backlog: q.backlog.toLocaleString(intlLocale) });
   return t("Da compilare: {waiting} in coda, circa {m} minuti. Arretrato degli import: {backlog} documenti, circa {h} ore di modello ({s} s per documento).", {
     waiting: q.waiting,
     m: q.waitMinutes ?? 0,
-    backlog: q.backlog,
+    backlog: q.backlog.toLocaleString(intlLocale),
     h: q.backlogHours ?? 0,
     s: q.secondsPerSource,
   });

@@ -19,6 +19,8 @@
   --ink-3: #282a33;
   --line: #2f303a;
   --line-strong: #414352;
+  /* edge of fields and switches: 3:1 or more on every surface (WCAG 1.4.11) */
+  --line-field: #6f7285;
 
   /* Primary (terracotta): actions, selection, focus */
   --you: #e6764d;
@@ -119,6 +121,7 @@ html[data-theme="chiaro"] {
   --ink-3: #f1ede9;
   --line: #e9e3de;
   --line-strong: #dcd4cd;
+  --line-field: #91867d;
 
   /* Rust terracotta: white text on it is 6.3:1 */
   --you: #9e3c14;
@@ -198,8 +201,8 @@ html[data-theme="chiaro"] {
   margin-right: auto;
 }
 .theme-swatch {
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
   /* the ring is a box-shadow outside the circle, so the gradient fills the whole swatch */
   border: 0;

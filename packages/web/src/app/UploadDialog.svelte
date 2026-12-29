@@ -235,32 +235,11 @@
 </dialog>
 
 <style>
-  .seg {
-    display: flex;
-    gap: 0.25rem;
-    padding: 0.2rem;
-    border-radius: var(--r-control);
-    background: var(--ink-0);
-    width: fit-content;
-  }
-  .seg button {
-    padding: 0.3rem 0.75rem;
-    border: 0;
-    border-radius: 6px;
-    background: none;
-    cursor: pointer;
-    font-size: var(--fs-sm);
-    color: var(--text-muted);
-  }
-  .seg button[aria-selected="true"] {
-    background: var(--ink-3);
-    color: var(--text-main);
-  }
   .dropzone {
     display: grid;
     gap: 0.3rem;
     padding: 1.25rem;
-    border: 2px dashed var(--line-strong);
+    border: 2px dashed var(--line-field);
     border-radius: var(--r-panel);
     background: var(--ink-0);
     cursor: pointer;
@@ -315,7 +294,7 @@
   }
   .bar {
     height: 6px;
-    border-radius: 3px;
+    border-radius: var(--r-xs);
     background: var(--ink-3);
     overflow: hidden;
   }

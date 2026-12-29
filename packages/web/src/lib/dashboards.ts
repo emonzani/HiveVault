@@ -220,7 +220,7 @@ export const DASHBOARDS: Dashboard[] = [
   },
   {
     id: "notte",
-    title: t("Dream cycle"),
+    title: t("Ciclo notturno"),
     description: t("Il ciclo notturno: durata dei passi, token usati, esito per vault."),
     icon: "moon",
     panels: [

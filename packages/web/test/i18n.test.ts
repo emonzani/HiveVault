@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { inSentence, LOCALES, pickLocale, setCatalog, t, tHtml } from "../src/lib/i18n.ts";
+import { inSentence, LOCALES, pickLocale, plural, setCatalog, t, tHtml } from "../src/lib/i18n.ts";
 import { collectKeys, placeholders } from "./i18n-keys.ts";
 
 const SRC = join(import.meta.dirname, "..", "src");
@@ -60,6 +60,10 @@ describe("i18n runtime", () => {
 
   it("does not turn markers inside values into markup", () => {
     expect(tHtml("Vault **{x}**", { x: "[Ctrl] **a**" })).toBe("Vault <strong>[Ctrl] **a**</strong>");
+  });
+
+  it("picks the singular only for one", () => {
+    expect([0, 1, 2].map((n) => plural(n, t("{n} vettore", { n }), t("{n} vettori", { n })))).toEqual(["0 vettori", "1 vettore", "2 vettori"]);
   });
 
   it("lowercases only the first letter of a label inside a sentence", () => {

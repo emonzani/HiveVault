@@ -353,7 +353,7 @@
       {#if EXPLAIN_DASHBOARD[dash.id]}<div class="explain-box"><Explain id={`dash-${dash.id}`} text={EXPLAIN_DASHBOARD[dash.id]!} /></div>{/if}
       <p class="meta" aria-live="polite">
         {#if error}<span class="err">{error}</span>
-        {:else if updated}{t("Dati {rangeLabel}{x} · aggiornati alle {toLocaleTimeString} in {ms} ms", { rangeLabel, x: resolution ? `, risoluzione ${resolution === "1m" ? "1 minuto" : resolution === "1h" ? "1 ora" : "1 giorno"}` : "", toLocaleTimeString: updated.at.toLocaleTimeString(intlLocale), ms: nf.format(updated.ms) })}{/if}
+        {:else if updated}{t("Dati {rangeLabel}{x} · aggiornati alle {toLocaleTimeString} in {ms} ms", { rangeLabel, x: resolution ? t(", risoluzione {step}", { step: resolution === "1m" ? t("1 minuto") : resolution === "1h" ? t("1 ora") : t("1 giorno") }) : "", toLocaleTimeString: updated.at.toLocaleTimeString(intlLocale), ms: nf.format(updated.ms) })}{/if}
         {#if editing}
           <span class="editing">{t("Trascina la maniglia per spostare e l'angolo per ridimensionare, oppure usa frecce e Maiusc+frecce sulla maniglia.")} <button class="lnk" onclick={resetLayout}>{t("Ripristina il layout")}</button></span>
         {/if}

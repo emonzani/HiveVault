@@ -86,6 +86,22 @@ test("ricerca a faccette con anteprima", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
 });
 
+test("su telefono i filtri della ricerca stanno dietro un pulsante", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`/#/cerca?q=${encodeURIComponent(`postazioni ${seed.run}`)}`);
+  await expect(page.getByRole("list", { name: "Risultati" }).getByRole("button").first()).toBeVisible();
+  const types = page.getByRole("group", { name: "Tipo di pagina" });
+  const toggle = page.getByRole("button", { name: /^Filtri/ });
+  await expect(types).toBeHidden();
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await types.getByRole("button", { name: "Entità" }).click();
+  await toggle.click();
+  // closed again, the button still says that a filter is on
+  await expect(types).toBeHidden();
+  await expect(toggle).toHaveText(/1/);
+});
+
 test("modifica con autocompletamento dei link e salvataggio", async ({ page, theme }) => {
   await page.goto(`/#/p/${seed.pages.alfa}`);
   await expect(page.getByRole("heading", { level: 1, name: T("Alfa") })).toBeVisible();

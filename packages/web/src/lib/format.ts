@@ -40,11 +40,25 @@ const FOLDER_LABEL = new Map(FOLDERS.map((f) => [f.id, f.label]));
 export const folderOf = (type: string) => type.split("/")[0] ?? "note";
 export const folderLabel = (id: string) => FOLDER_LABEL.get(id) ?? id;
 
-/** Readable type: "entity/company" → "Entità · company". */
+/** Names of the known subtypes; a vault schema can add others, shown as they are written. */
+const SUBTYPE_LABEL: Record<string, string> = {
+  company: t("Società"),
+  person: t("Persona"),
+  project: t("Progetto"),
+  product: t("Prodotto"),
+  maintenance: t("Manutenzione"),
+};
+/** Subtype of "entity/company" → "Società"; empty when the type has none. */
+export function subtypeLabel(type: string): string {
+  const sub = type.split("/").slice(1).join("/");
+  return SUBTYPE_LABEL[sub] ?? sub;
+}
+
+/** Readable type: "entity/company" → "Entità · Società". */
 export function typeLabel(type: string): string {
-  const [f, ...rest] = type.split("/");
-  const base = folderLabel(f ?? "note");
-  return rest.length ? `${base} · ${rest.join("/")}` : base;
+  const base = folderLabel(folderOf(type));
+  const sub = subtypeLabel(type);
+  return sub ? `${base} · ${sub}` : base;
 }
 
 export const LEVEL_HINT: Record<string, string> = {

@@ -4,6 +4,7 @@
   // shows the matching passages; ↑/↓ move, Enter opens, Ctrl+Enter opens in a new tab.
   import { onMount, untrack } from "svelte";
   import ClassTag from "../../components/ClassTag.svelte";
+  import FilterToggle from "../../components/FilterToggle.svelte";
   import VaultFilter from "../../components/VaultFilter.svelte";
   import { api } from "../../lib/api.ts";
   import { classificationName, FOLDERS, LEVEL_HINT, LEVEL_SHORT, nf, typeLabel } from "../../lib/format.ts";
@@ -26,6 +27,8 @@
   let loading = $state(false);
   let error = $state("");
   let sel = $state(0);
+  let filtersOpen = $state(false);
+  const activeFilters = $derived(vaults.length + folders.length + kinds.length + levels.length);
   let preview = $state<ReadResult | null>(null);
   let input: HTMLInputElement | undefined = $state();
   let listEl: HTMLOListElement | undefined = $state();
@@ -159,7 +162,7 @@
         autocomplete="off"
       />
     </label>
-    <div class="facets">
+    <div class="facets filters-body" class:open={filtersOpen} id="filters-{tabId}">
       <VaultFilter bind:selected={vaults} vaults={session.vaults} count={(id) => byVault.get(id)} />
       <div class="grp" role="group" aria-label={t("Tipo di pagina")}>
         {#each FOLDERS as f (f.id)}
@@ -174,12 +177,15 @@
         {/each}
       </div>
     </div>
-    {#if result}
-      <p class="meta" aria-live="polite">
-        {t("{n} risultati · {tookMs} ms{x}", { n: hits.length, tookMs: Math.round(result.tookMs), x: result.cached ? t(" · dalla cache") : "" })}
-        {#if result.degraded.includes("vector")} · <span class="warn">{t("ricerca per significato non disponibile ora: solo parole chiave")}</span>{/if}
-      </p>
-    {/if}
+    <div class="line">
+      <FilterToggle bind:open={filtersOpen} active={activeFilters} controls="filters-{tabId}" />
+      {#if result}
+        <p class="meta" aria-live="polite">
+          {t("{n} risultati · {tookMs} ms{x}", { n: hits.length, tookMs: Math.round(result.tookMs), x: result.cached ? t(" · dalla cache") : "" })}
+          {#if result.degraded.includes("vector")} · <span class="warn">{t("ricerca per significato non disponibile ora: solo parole chiave")}</span>{/if}
+        </p>
+      {/if}
+    </div>
   </header>
 
   <div class="split">
@@ -268,6 +274,11 @@
     display: flex;
     flex-wrap: wrap;
     gap: 0.3rem;
+  }
+  .line {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
   }
   .meta {
     font-size: var(--fs-xs);

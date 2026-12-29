@@ -6,7 +6,7 @@
   import { copy } from "../../lib/admin.ts";
   import { api, ApiError } from "../../lib/api.ts";
   import { current, scrollToAnchor } from "../../lib/current.svelte.ts";
-  import { classificationName, folderLabel, folderOf, nf, valueLabel, VISIBILITIES, when } from "../../lib/format.ts";
+  import { classificationName, folderLabel, folderOf, nf, valueLabel, VISIBILITIES, when, subtypeLabel } from "../../lib/format.ts";
   import { PAGE_REF, renderPage, type RenderedPage } from "../../lib/markdown.ts";
   import { pageCache, pageEvents, prefetch } from "../../lib/pages.svelte.ts";
   import { session } from "../../lib/session.svelte.ts";
@@ -203,7 +203,7 @@
           <div class="crumbs">
             <span>{vaultName}</span><span aria-hidden="true">›</span>
             <span>{folderLabel(folderOf(page.type))}</span>
-            {#if page.type.includes("/")}<span aria-hidden="true">›</span><span>{page.type.split("/").slice(1).join("/")}</span>{/if}
+            {#if page.type.includes("/")}<span aria-hidden="true">›</span><span>{subtypeLabel(page.type)}</span>{/if}
           </div>
           <div class="title-row">
             <h1 id="h-{tabId}">{page.title}</h1>

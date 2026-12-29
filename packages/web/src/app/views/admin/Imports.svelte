@@ -217,7 +217,7 @@
           <div class="top">
             <div>
               <strong class="mono">{j.root}</strong>
-              <div class="dim">{t("→ {vaultId} · creato {createdAt}{x}{x2}", { vaultId: vaultName(j.vaultId), createdAt: ago(j.createdAt), x: j.windowHours ? ` · solo ${j.windowHours}` : "", x2: j.filesPerSec ? ` · max ${j.filesPerSec} file/s` : "" })}</div>
+              <div class="dim">{t("→ {vaultId} · creato {createdAt}{x}{x2}", { vaultId: vaultName(j.vaultId), createdAt: ago(j.createdAt), x: j.windowHours ? t(" · solo {hours}", { hours: j.windowHours }) : "", x2: j.filesPerSec ? t(" · max {n} file/s", { n: j.filesPerSec }) : "" })}</div>
             </div>
             <span class="badge {st.tone}">{st.label}</span>
           </div>

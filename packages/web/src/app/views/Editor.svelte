@@ -20,6 +20,7 @@
   import { ui } from "../../lib/ui.svelte.ts";
   import { ws } from "../../lib/workspace.svelte.ts";
   import { t } from "../../lib/i18n.ts";
+  import { typeLabel } from "../../lib/format.ts";
 
   let { page, tabId, onclose }: { page: FullPage; tabId: string; onclose: () => void } = $props();
 
@@ -63,7 +64,7 @@
       from: m.from + 2,
       options: rows.map((r) => ({
         label: r.title,
-        detail: r.alias ? `alias: ${r.alias}` : r.type,
+        detail: r.alias ? `alias: ${r.alias}` : typeLabel(r.type),
         apply: (v: EditorView, _c: unknown, from: number, to: number) => {
           const after = v.state.sliceDoc(to, to + 2);
           v.dispatch({ changes: { from, to: after === "]]" ? to + 2 : to, insert: `${r.title}]]` }, selection: { anchor: from + r.title.length + 2 } });

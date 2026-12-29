@@ -85,6 +85,7 @@
     const get = (v: string) => cs.getPropertyValue(v).trim() || "#888";
     colors = Object.fromEntries(Object.entries(TYPE_TOKEN).map(([f, v]) => [f, get(v)]));
     colors.line = get("--line-strong");
+    colors.bg = get("--ink-0");
     colors.grid = get("--line");
     colors.text = get("--text-main");
     colors.muted = get("--text-muted");
@@ -406,15 +407,36 @@
     ctx.font = `650 ${fs}px "Plus Jakarta Sans Variable", system-ui, sans-serif`;
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
+    const seen0 = toWorld(0, 0);
+    const seen1 = toWorld(size.w, size.h);
     for (const a of areas.sort((p, q) => q.count - p.count)) {
-      const x = a.minX + 12;
-      const half = ctx.measureText(a.text).width;
-      // above the area, or below it when the place is taken by a name or by another area
-      const spots = [a.minY - fs, a.maxY + 2 / view.k].map((y) => ({ x0: x, x1: x + half, y0: y, y1: y + fs * 1.3 })).filter((b) => !covered(b));
-      const spot = spots.find((b) => !areas.some((o) => o !== a && o.minX < b.x1 && b.x0 < o.maxX && o.minY < b.y1 && b.y0 < o.maxY)) ?? spots[0];
+      const w = ctx.measureText(a.text).width;
+      const h = fs * 1.3;
+      const mid = (a.minY + a.maxY - h) / 2;
+      const gap = 4 / view.k;
+      // above the area, below it, then at its sides: the first place free of names and of other areas;
+      // the places after the first two are used only when the whole name is on screen
+      const spots = [
+        [a.minX + 12, a.minY - fs],
+        [a.minX + 12, a.maxY + gap / 2],
+        [a.maxX - w - 12, a.maxY + gap / 2],
+        [a.maxX - w - 12, a.minY - fs],
+        [a.maxX + gap, mid],
+        [a.minX - w - gap, mid],
+      ]
+        .map(([x, y]) => ({ x0: x!, x1: x! + w, y0: y!, y1: y! + h }))
+        .filter((b, i) => !covered(b) && (i < 2 || (b.x0 > seen0.x && b.x1 < seen1.x)));
+      const free = spots.find((b) => !areas.some((o) => o !== a && o.minX < b.x1 && b.x0 < o.maxX && o.minY < b.y1 && b.y0 < o.maxY));
+      // no free place: a vault with one or two pages waits for a closer zoom, the others keep their name
+      const spot = free ?? (a.count > 2 ? spots[0] : undefined);
       if (!spot) continue;
       placed.push(spot);
       ctx.globalAlpha = hi ? 0.5 : 1;
+      // an edge in the color of the canvas keeps the name readable over links and pages
+      ctx.lineJoin = "round";
+      ctx.lineWidth = 4 / view.k;
+      ctx.strokeStyle = colors.bg!;
+      ctx.strokeText(a.text, spot.x0, spot.y0);
       ctx.fillStyle = a.color;
       ctx.fillText(a.text, spot.x0, spot.y0);
     }
@@ -439,7 +461,7 @@
         ctx.font = `700 ${fs}px "Plus Jakarta Sans Variable", system-ui, sans-serif`;
         pill(ctx, n.x!, y + 2 / view.k, text, fs, colors.text!, colors.bg!);
         ctx.font = `700 ${9 / view.k}px "JetBrains Mono Variable", ui-monospace, monospace`;
-        pill(ctx, n.x!, n.y! - n.r - 22 / view.k, "● SELEZIONATO", 9 / view.k, colors.focus!, solidInk);
+        pill(ctx, n.x!, n.y! - n.r - 22 / view.k, `● ${t("SELEZIONATO")}`, 9 / view.k, colors.focus!, solidInk);
       } else {
         ctx.font = `500 ${fs}px "Plus Jakarta Sans Variable", system-ui, sans-serif`;
         const half = ctx.measureText(text).width / 2 + 7 / view.k;

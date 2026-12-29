@@ -3,7 +3,7 @@
   // every step on request.
   import { api } from "../../lib/api.ts";
   import { nf, when } from "../../lib/format.ts";
-  import { intlLocale, t } from "../../lib/i18n.ts";
+  import { intlLocale, plural, t } from "../../lib/i18n.ts";
 
   interface Run {
     vaultId: string;
@@ -20,18 +20,18 @@
 
   const STEP_TITLE: Record<string, string> = {
     reparse: t("1 · Nuova lettura con parser aggiornati"),
-    backlog: "2 · Backlog I2/I3",
-    dedup: "3 · Deduplica",
+    backlog: t("2 · Backlog I2/I3"),
+    dedup: t("3 · Deduplica"),
     neardup: t("3b · Documenti quasi uguali"),
     crosslink: t("4 · Collegamento delle menzioni"),
-    lint: "5 · Controlli",
-    tldr: "6 · Sintesi",
-    promote: "7 · Promozione all'alveare",
-    importance: "8 · Importanza",
-    indexes: "9 · Indici e llms.txt",
-    database: "10 · Database",
-    backup: "11 · Verifiche",
-    report: "12 · Rapporto",
+    lint: t("5 · Controlli"),
+    tldr: t("6 · Sintesi"),
+    promote: t("7 · Promozione all'alveare"),
+    importance: t("8 · Importanza"),
+    indexes: t("9 · Indici e llms.txt"),
+    database: t("10 · Database"),
+    backup: t("11 · Verifiche"),
+    report: t("12 · Rapporto"),
   };
   const STATUS: Record<string, { label: string; tone: string }> = {
     running: { label: t("In corso"), tone: "busy" },
@@ -55,15 +55,19 @@
   const fmt = (v: number | string) => (typeof v === "number" ? nf.format(v) : v);
   const highlights = (r: Run) => {
     const out: string[] = [];
-    const g = (s: string, k: string) => r.report[s]?.[k];
-    if (g("promote", "scritte")) out.push(t("{g} pagine d'alveare aggiornate", { g: g("promote", "scritte") }));
-    if (g("promote", "conflitti")) out.push(`${g("promote", "conflitti")} conflitti aperti`);
-    if (g("dedup", "unite")) out.push(`${g("dedup", "unite")} duplicati uniti`);
-    if (g("neardup", "coppie")) out.push(t("{n} coppie di documenti quasi uguali", { n: g("neardup", "coppie")! }));
-    if (g("crosslink", "link aggiunti")) out.push(`${g("crosslink", "link aggiunti")} link aggiunti`);
-    if (g("backlog", "vettori")) out.push(`${fmt(g("backlog", "vettori")!)} vettori`);
-    if (g("tldr", "sintesi")) out.push(`${g("tldr", "sintesi")} sintesi`);
-    if (g("lint", "link rotti")) out.push(`${g("lint", "link rotti")} link rotti`);
+    // adds a line for a counter above zero, in the form of its number
+    const add = (step: string, key: string, text: (n: string) => [one: string, other: string]) => {
+      const n = Number(r.report[step]?.[key] ?? 0);
+      if (n) out.push(plural(n, ...text(nf.format(n))));
+    };
+    add("promote", "scritte", (n) => [t("{n} pagina d'alveare aggiornata", { n }), t("{n} pagine d'alveare aggiornate", { n })]);
+    add("promote", "conflitti", (n) => [t("{n} conflitto aperto", { n }), t("{n} conflitti aperti", { n })]);
+    add("dedup", "unite", (n) => [t("{n} duplicato unito", { n }), t("{n} duplicati uniti", { n })]);
+    add("neardup", "coppie", (n) => [t("{n} coppia di documenti quasi uguali", { n }), t("{n} coppie di documenti quasi uguali", { n })]);
+    add("crosslink", "link aggiunti", (n) => [t("{n} link aggiunto", { n }), t("{n} link aggiunti", { n })]);
+    add("backlog", "vettori", (n) => [t("{n} vettore", { n }), t("{n} vettori", { n })]);
+    add("tldr", "sintesi", (n) => [t("{n} sintesi aggiornata", { n }), t("{n} sintesi aggiornate", { n })]);
+    add("lint", "link rotti", (n) => [t("{n} link rotto", { n }), t("{n} link rotti", { n })]);
     return out.join(" · ") || t("nessun cambiamento");
   };
 </script>
@@ -92,7 +96,7 @@
                 <button class="row" aria-expanded={open === key} onclick={() => (open = open === key ? null : key)}>
                   <span class="dot {st.tone}"></span>
                   <span class="name">{r.vaultName} <span class="dim">· {r.kind === "space" ? t("alveare") : t("cella")}</span></span>
-                  <span class="hl">{r.status === "done" ? highlights(r) : `${st.label}${r.step ? ` · passo ${STEP_TITLE[r.step] ?? r.step}` : ""}`}</span>
+                  <span class="hl">{r.status === "done" ? highlights(r) : r.step ? t("{status} · passo {step}", { status: st.label, step: STEP_TITLE[r.step] ?? r.step }) : st.label}</span>
                   <span class="dim when">{when(r.finishedAt ?? r.startedAt)}</span>
                 </button>
                 {#if open === key}

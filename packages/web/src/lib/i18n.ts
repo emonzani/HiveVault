@@ -72,6 +72,13 @@ export function t(key: string, vars?: Record<string, string | number | null | un
   return s.replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k] ?? "") : m));
 }
 
+const pluralRules = new Intl.PluralRules(intlLocale);
+/**
+ * Picks the form for a number: both texts come from
+ * literal t() calls, so the catalog test sees them. The rule is the one of the page language.
+ */
+export const plural = (n: number, one: string, other: string): string => (pluralRules.select(n) === "one" ? one : other);
+
 const ESC: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ESC[c]!);
 

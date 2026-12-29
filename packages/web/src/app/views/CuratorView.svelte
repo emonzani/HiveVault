@@ -4,6 +4,7 @@
   import { diffLines } from "diff";
   import { untrack } from "svelte";
   import Button from "../../components/Button.svelte";
+  import FilterToggle from "../../components/FilterToggle.svelte";
   import { api, qs } from "../../lib/api.ts";
   import { curatorCount } from "../../lib/curator.svelte.ts";
   import { when } from "../../lib/format.ts";
@@ -42,6 +43,8 @@
 
   let status = $state<"open" | "resolved">("open");
   let kind = $state("");
+  let filtersOpen = $state(false);
+  const uid = $props.id();
   let items = $state<Item[] | null>(null);
   let error = $state("");
   let busy = $state("");
@@ -95,7 +98,7 @@
   const open = (e: MouseEvent, id: string) => (e.preventDefault(), ws.open({ kind: "page", id }, target(e)));
   const decision = (it: Item) => {
     const r = it.resolution ?? {};
-    if ("choice" in r) return `scelto «${(it.data.values ?? []).find((v) => v.valueNorm === r.choice)?.value ?? r.choice}»`;
+    if ("choice" in r) return t("scelto «{value}»", { value: String((it.data.values ?? []).find((v) => v.valueNorm === r.choice)?.value ?? r.choice) });
     if ("custom" in r) return t("valore scritto: «{value}»", { value: String(r.custom) });
     if ("keepAll" in r) return t("tutti i valori sono validi");
     if ("verified" in r) return t("pagina confermata");
@@ -114,7 +117,8 @@
           <button role="tab" aria-selected={status === "open"} onclick={() => (status = "open")}>{t("Aperte")}</button>
           <button role="tab" aria-selected={status === "resolved"} onclick={() => (status = "resolved")}>{t("Decise")}</button>
         </div>
-        <div class="grp" role="group" aria-label={t("Tipo")}>
+        <FilterToggle bind:open={filtersOpen} active={kind ? 1 : 0} controls="kinds-{uid}" />
+        <div class="grp filters-body" class:open={filtersOpen} id="kinds-{uid}" role="group" aria-label={t("Tipo")}>
           {#each KINDS as [k, l] (k)}
             <button class="chip" aria-pressed={kind === k} onclick={() => (kind = k)}>{l}</button>
           {/each}

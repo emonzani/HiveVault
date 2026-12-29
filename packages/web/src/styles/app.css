@@ -331,6 +331,28 @@ mark.hl {
 .chip[aria-pressed="true"] .n {
   color: inherit;
 }
+/* filters of a view: always open on wide screens, behind a button on phones (FilterToggle) */
+.filters-toggle {
+  display: none;
+}
+@media (max-width: 760px) {
+  .filters-toggle {
+    display: inline-flex;
+    min-height: 2rem;
+    color: var(--text-main);
+  }
+  .filters-toggle.has {
+    background: var(--you-soft);
+    border-color: var(--you-line);
+    color: var(--you-ink);
+  }
+  .filters-toggle.has .n {
+    color: inherit;
+  }
+  .filters-body.filters-body:not(.open) {
+    display: none;
+  }
+}
 /* a level badge inside a chip: the chip is already the pill, the badge keeps only its ink */
 .chip .lvl {
   padding: 0;

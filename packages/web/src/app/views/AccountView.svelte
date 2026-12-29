@@ -133,7 +133,7 @@
         <ul class="list">
           {#each sec.passkeys as p (p.id)}
             <li>
-              <span><strong>{p.name ?? t("Passkey")}</strong> <span class="dim">{t("{x} · aggiunta {createdAt}{x2}", { x: p.deviceType === "multiDevice" ? "sincronizzata" : t("su questo dispositivo"), createdAt: when(p.createdAt), x2: p.lastUsedAt ? ` · usata ${when(p.lastUsedAt)}` : "" })}</span></span>
+              <span><strong>{p.name ?? t("Passkey")}</strong> <span class="dim">{t("{x} · aggiunta {createdAt}{x2}", { x: p.deviceType === "multiDevice" ? t("sincronizzata") : t("su questo dispositivo"), createdAt: when(p.createdAt), x2: p.lastUsedAt ? t(" · usata {when}", { when: when(p.lastUsedAt) }) : "" })}</span></span>
               <Button size="sm" variant="quiet" onclick={() => del(`/api/me/passkeys/${p.id}`, t("Rimuovere questa passkey?"))}>{t("Rimuovi")}</Button>
             </li>
           {:else}

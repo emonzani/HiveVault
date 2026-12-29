@@ -43,7 +43,17 @@
     failed: { label: t("Fallito"), tone: "alert" },
     cancelled: { label: t("Annullato"), tone: "" },
   };
-  const NAME: Record<string, string> = { ingest: t("Lettura documento"), import: t("Import massivo"), dream: t("Ciclo notturno"), "dream-scheduler": t("Pianificatore notturno") };
+  // names given by defineTask in the packages; an unknown one is shown as it is
+  const NAME: Record<string, string> = {
+    "ingest-source": t("Lettura documento"),
+    "import-folder": t("Import massivo"),
+    "connector-sync": t("Sincronizzazione connettore"),
+    "idle-compile": t("Compilazione nei momenti liberi"),
+    links: t("Collegamento delle pagine"),
+    dream: t("Ciclo notturno"),
+    "dream-scheduler": t("Pianificatore notturno"),
+    "weekly-digest": t("Riepilogo settimanale"),
+  };
 
   let status = $state("");
   let name = $state("");

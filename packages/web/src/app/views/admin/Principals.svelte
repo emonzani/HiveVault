@@ -434,7 +434,7 @@
               <ul class="creds">
                 {#each detail.apiKeys as k (k.id)}
                   <li class:revoked={!!k.revokedAt}>
-                    <span>{k.name} <span class="dim">{t("· creata {createdAt} · {x}{x2}", { createdAt: ago(k.createdAt), x: k.revokedAt ? "revocata" : k.lastUsedAt ? `usata ${ago(k.lastUsedAt)}` : t("mai usata"), x2: k.expiresAt ? ` · scade ${when(k.expiresAt)}` : "" })}</span></span>
+                    <span>{k.name} <span class="dim">{t("· creata {createdAt} · {x}{x2}", { createdAt: ago(k.createdAt), x: k.revokedAt ? t("revocata") : k.lastUsedAt ? t("usata {ago}", { ago: ago(k.lastUsedAt) }) : t("mai usata"), x2: k.expiresAt ? t(" · scade {when}", { when: when(k.expiresAt) }) : "" })}</span></span>
                     {#if !k.revokedAt}<Button size="sm" variant="quiet" onclick={() => del(`/api/admin/principals/${p.id}/api-keys/${k.id}`, t("Revocare la chiave «{name}»? I client che la usano smettono di funzionare.", { name: k.name }), t("Chiave revocata."))}>{t("Revoca")}</Button>{/if}
                   </li>
                 {:else}<li class="dim">{t("Nessuna chiave.")}</li>{/each}

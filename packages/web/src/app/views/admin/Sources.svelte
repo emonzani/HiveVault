@@ -11,7 +11,7 @@
   import { ago, bytes, CLASSIFICATIONS, SOURCE_STATUS, valueLabel } from "../../../lib/format.ts";
   import { target, ui } from "../../../lib/ui.svelte.ts";
   import { ws } from "../../../lib/workspace.svelte.ts";
-  import { inSentence, t } from "../../../lib/i18n.ts";
+  import { inSentence, plural, t } from "../../../lib/i18n.ts";
   import { latest } from "../../../lib/latest.ts";
 
   let { vault: initialVault }: { vault?: string } = $props();
@@ -97,7 +97,7 @@
     if (e.classification !== r.classification) {
       if (e.classification < r.classification) {
         const who = e.classification <= 1 ? t(" Con «pubblico» o «interno» anche l'agente cloud potrà leggerne il testo.") : "";
-        const files = r.children ? ` e i suoi ${r.children} file contenuti` : "";
+        const files = r.children ? plural(r.children, t(" e il suo {n} file contenuto", { n: r.children }), t(" e i suoi {n} file contenuti", { n: r.children })) : "";
         if (!confirm(t("Abbassare «{x}»{files} da «{x2}» a «{x3}»? Più persone potranno trovarlo nella ricerca.{who} Le pagine già compilate non cambiano.", { x: r.title ?? r.name, files, x2: CLASSIFICATIONS[r.classification], x3: CLASSIFICATIONS[e.classification], who }))) return;
       }
       body.classification = e.classification;
@@ -107,7 +107,7 @@
     try {
       const x = await request<{ classification?: { sources: number }; pagesRaised?: string[] }>("PATCH", `/api/admin/sources/${r.id}`, body);
       const parts = [t("Sorgente aggiornata")];
-      if (x.classification && x.classification.sources > 1) parts.push(`classificazione applicata a ${x.classification.sources} file`);
+      if (x.classification && x.classification.sources > 1) parts.push(t("classificazione applicata a {n} file", { n: x.classification.sources }));
       if (x.pagesRaised?.length) parts.push(t("{n} pagine compilate alzate allo stesso livello", { n: x.pagesRaised.length }));
       ui.toast(parts.join(" · ") + ".", "ok");
       edit = null;
@@ -120,7 +120,7 @@
   }
 
   async function remove(r: Row) {
-    const extra = r.children ? ` e i suoi ${r.children} file contenuti` : "";
+    const extra = r.children ? plural(r.children, t(" e il suo {n} file contenuto", { n: r.children }), t(" e i suoi {n} file contenuti", { n: r.children })) : "";
     if (!confirm(t("Eliminare «{name}»{extra}? Il file originale cifrato viene cancellato; le pagine compilate restano, con citazioni non più verificabili.", { name: r.name, extra }))) return;
     busy = r.id + "del";
     try {

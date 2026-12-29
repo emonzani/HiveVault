@@ -10,7 +10,7 @@
   import { ago, dec1, nf } from "../../../lib/format.ts";
   import { ui } from "../../../lib/ui.svelte.ts";
   import { ws } from "../../../lib/workspace.svelte.ts";
-  import { t } from "../../../lib/i18n.ts";
+  import { plural, t } from "../../../lib/i18n.ts";
 
   interface Endpoint {
     id: string;
@@ -50,7 +50,7 @@
     /** New addresses of .env endpoints, set from the console. */
     overrides: Record<string, string>;
   }
-  const KIND = { chat: t("Chat"), embed: t("Embedding"), rerank: t("Rerank"), ocr: "OCR (immagini)" } as const;
+  const KIND = { chat: t("Chat"), embed: t("Embedding"), rerank: t("Rerank"), ocr: t("OCR (immagini)") } as const;
   const EP_STATUS = { up: { l: t("Attivo"), t: "idle" }, down: { l: t("Non raggiungibile"), t: "alert" }, mismatch: { l: t("Modello diverso"), t: "alert" }, unknown: { l: t("Verifica…"), t: "" } } as const;
   const PROC = { running: { l: t("In esecuzione"), t: "idle" }, starting: { l: t("Avvio…"), t: "busy" }, unhealthy: { l: t("Non risponde"), t: "alert" }, backoff: { l: t("Riavvio a breve"), t: "you" }, stopped: { l: t("Fermo"), t: "" }, disabled: { l: t("Fuori fascia"), t: "" } } as const;
   const SCHEDULE = { always: t("Sempre attivi"), "off-hours": t("Solo nella fascia indicata"), "on-demand": t("Solo quando servono") } as const;
@@ -112,7 +112,7 @@
       <h1>{t("Modelli")}</h1>
       <p>{t("Tutte le chiamate ai modelli passano dal dispatcher: le richieste interattive hanno la precedenza su caricamenti e ciclo notturno. I modelli girano solo su questo server o sugli host della rete aziendale: nessun documento esce.")}</p>
     </div>
-    <Button variant="quiet" onclick={() => ws.open({ kind: "dashboard", id: "modelli" })}>{t("Dashboard dei modelli")}</Button>
+    <Button onclick={() => ws.open({ kind: "dashboard", id: "modelli" })}>{t("Dashboard dei modelli")}</Button>
   </header>
   <Explain id="admin-modelli" text={EXPLAIN_ADMIN["modelli"]!} />
 
@@ -125,7 +125,7 @@
       <h2>{t("Endpoint")}</h2>
       <div class="adm-scroll">
         <table class="adm-table">
-          <thead><tr><th>{t("Endpoint")}</th><th>{t("Tipo")}</th><th>{t("Stato")}</th><th class="num">{t("In corso")}</th><th class="num">{t("Latenza")}</th><th class="num">{t("Elementi/s")}</th><th class="num">{t("Richieste")}</th><th class="num">{t("Errori")}</th><th></th></tr></thead>
+          <thead><tr><th>{t("Endpoint")}</th><th>{t("Tipo")}</th><th>{t("Stato")}</th><th class="num">{t("Latenza")}</th><th class="num">{t("Richieste")}</th><th></th></tr></thead>
           <tbody>
             {#each snap.endpoints as e (e.id)}
               {@const st = EP_STATUS[e.status]}
@@ -137,12 +137,9 @@
                   {#if probe}<div class={probe.ok ? "ok" : "err"}>{probe.ok ? t("Test riuscito in {format} ms{x}", { format: nf.format(probe.ms ?? 0), x: probe.model ? ` · ${probe.model}` : "" }) : t("Test non riuscito: {error}", { error: probe.error })}</div>{/if}
                 </td>
                 <td>{KIND[e.kind]}</td>
-                <td><span class="badge {st.t}" title={e.reason ?? ""}>{st.l}</span></td>
-                <td class="num">{e.inflight}/{e.slots}</td>
-                <td class="num">{e.latencyMs === null ? "—" : t("{format} ms", { format: nf.format(Math.round(e.latencyMs)) })}</td>
-                <td class="num">{e.itemsPerSec === null ? "—" : dec1(e.itemsPerSec)}</td>
-                <td class="num">{nf.format(e.requests)}</td>
-                <td class="num">{nf.format(e.errors)}</td>
+                <td><span class="badge {st.t}" title={e.reason ?? ""}>{st.l}</span><div class="sub">{t("{n} di {slots} in corso", { n: e.inflight, slots: e.slots })}</div></td>
+                <td class="num">{e.latencyMs === null ? "—" : t("{format} ms", { format: nf.format(Math.round(e.latencyMs)) })}{#if e.itemsPerSec !== null}<div class="sub">{t("{n} elementi/s", { n: dec1(e.itemsPerSec) })}</div>{/if}</td>
+                <td class="num">{nf.format(e.requests)}{#if e.errors}<div class="sub err">{plural(e.errors, t("{n} errore", { n: nf.format(e.errors) }), t("{n} errori", { n: nf.format(e.errors) }))}</div>{/if}</td>
                 <td class="acts">
                   <Button size="sm" variant="quiet" busy={busy === `test-${e.id}`} onclick={() => test(e.id)}>{t("Prova")}</Button>
                   {#if e.origin === "remote"}
@@ -155,7 +152,7 @@
               </tr>
               {#if editUrl?.id === e.id}
                 <tr class="edit-row">
-                  <td colspan="9">
+                  <td colspan="6">
                     <form class="adm-bar" onsubmit={(ev) => (ev.preventDefault(), run("url", () => request("PATCH", `/api/admin/models/remote/${encodeURIComponent(e.id)}`, { url: editUrl!.url.trim() }), t("Indirizzo aggiornato: il dispatcher controlla di nuovo il modello.")).then((r) => r !== undefined && (editUrl = null)))}>
                       <label class="field grow"><span class="label">{t("Indirizzo di {id}", { id: e.id })}</span><input class="input mono" type="url" required bind:value={editUrl.url} /></label>
                       <Button size="sm" variant="primary" type="submit" busy={busy === "url"}>{t("Salva")}</Button>
@@ -188,7 +185,7 @@
             <div class="ph">
               <div>
                 <strong>{KIND[p.kind]}</strong> <span class="badge {st.t}">{st.l}</span>
-                <div class="dim mono">{t("{model} · porta {port} · {threads} thread{x}{x2}{x3}", { model: p.model, port: p.port, threads: p.threads, x: p.pid ? ` · pid ${p.pid}` : "", x2: p.startedAt ? ` · avviato ${ago(p.startedAt)}` : "", x3: p.restarts ? ` · ${p.restarts} riavvii` : "" })}</div>
+                <div class="dim mono">{t("{model} · porta {port} · {threads} thread{x}{x2}{x3}", { model: p.model, port: p.port, threads: p.threads, x: p.pid ? ` · pid ${p.pid}` : "", x2: p.startedAt ? t(" · avviato {ago}", { ago: ago(p.startedAt) }) : "", x3: p.restarts ? plural(p.restarts, t(" · {n} riavvio", { n: p.restarts }), t(" · {n} riavvii", { n: p.restarts })) : "" })}</div>
                 {#if p.lastError}<div class="err">{p.lastError}</div>{/if}
               </div>
               <div class="adm-bar">
@@ -227,6 +224,16 @@
 </div>
 
 <style>
+  .sub {
+    margin-top: 0.15rem;
+    font-family: var(--font-sans);
+    font-size: var(--fs-xs);
+    color: var(--text-dim);
+    white-space: nowrap;
+  }
+  .sub.err {
+    color: var(--alert-ink);
+  }
   .url {
     font-size: var(--fs-xs);
   }

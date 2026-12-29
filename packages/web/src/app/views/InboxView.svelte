@@ -108,6 +108,8 @@
   const tokens = $derived(shown.reduce((n, r) => n + (r.textTokens ?? 0), 0));
   const toggle = (f: Filter) => (filter = filter === f ? "all" : f);
 
+  /** The raw message of the server stays in the title; a missing file gets a readable text. */
+  const plainReason = (r: SourceRow) => (/^ENOENT\b/.test(reason(r)) ? t("File originale non trovato") : reason(r));
   const reason = (r: SourceRow) =>
     r.status === "failed" ? (r.error ?? t("Errore di elaborazione")) : r.status === "unsupported" ? t("Formato non supportato") : (r.warnings ?? []).map((w) => WARNING_LABEL[w] ?? w).join(" · ");
 
@@ -209,7 +211,7 @@
                   <td class="name">
                     <a href="#/sorgente/{r.id}" onclick={(e) => (e.preventDefault(), ws.open({ kind: "source", id: r.id }, target(e)))}>{r.title ?? r.name}</a>
                     <span class="file mono" title={r.name}>{r.name}</span>
-                    {#if tab === "review"}<span class="why" title={reason(r)}>{reason(r)}</span>{/if}
+                    {#if tab === "review"}<span class="why" title={reason(r)}>{plainReason(r)}</span>{/if}
                   </td>
                   <td>
                     <span class="badge {w ? 'warn' : st.tone === 'dim' ? '' : st.tone}" title={w ? phaseLabel(w) : ""}>{st.label}{#if w} {t("· in lavorazione")}{/if}</span>

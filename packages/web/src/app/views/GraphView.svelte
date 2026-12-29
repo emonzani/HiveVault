@@ -7,6 +7,7 @@
   import { untrack } from "svelte";
   import Button from "../../components/Button.svelte";
   import Icon from "../../components/Icon.svelte";
+  import FilterToggle from "../../components/FilterToggle.svelte";
   import VaultFilter from "../../components/VaultFilter.svelte";
   import { api, qs } from "../../lib/api.ts";
   import { FOLDERS, folderOf, nf, typeLabel } from "../../lib/format.ts";
@@ -31,6 +32,8 @@
   let grouped = $state(true);
   let frozen = $state(false);
   let allLabels = $state(false);
+  let filtersOpen = $state(false);
+  const uid = $props.id();
   let canvasRef = $state<{ fit: (vaultId?: string) => void } | undefined>();
 
   const turn = latest();
@@ -96,19 +99,22 @@
 </script>
 
 <div class="gv">
-  <header class="filters">
+  <header class="top">
     <h1 class="visually-hidden">{t("Grafo")}</h1>
-    <VaultFilter bind:selected={vaults} vaults={session.vaults} {swatch} eyebrow />
-    <div class="grp" role="group" aria-label={t("Tipi di pagina")}>
-      <span class="eyebrow lbl">{t("Tipi")}</span>
-      <button class="chip" aria-pressed={!types.length} onclick={() => (types = [])}>{t("Tutti")} <span class="n">{nodes.length}</span></button>
-      {#each FOLDERS.filter((f) => counts[f.id]) as f (f.id)}
-        <button class="chip" aria-pressed={types.includes(f.id)} onclick={() => (types = toggle(types, f.id))}><span class="ti {f.id}" aria-hidden="true">{f.icon}</span>{f.label} <span class="n">{counts[f.id]}</span></button>
-      {/each}
-    </div>
-    <div class="grp opts">
-      <label class="switch"><input type="checkbox" bind:checked={grouped} /><span class="track" aria-hidden="true"></span>{t("Raggruppa per vault")}</label>
-      <label class="switch"><input type="checkbox" bind:checked={allLabels} /><span class="track" aria-hidden="true"></span>{t("Tutti i titoli")}</label>
+    <FilterToggle bind:open={filtersOpen} active={vaults.length + types.length} controls="filters-{uid}" />
+    <div class="filters filters-body" class:open={filtersOpen} id="filters-{uid}">
+      <VaultFilter bind:selected={vaults} vaults={session.vaults} {swatch} eyebrow />
+      <div class="grp" role="group" aria-label={t("Tipi di pagina")}>
+        <span class="eyebrow lbl">{t("Tipi")}</span>
+        <button class="chip" aria-pressed={!types.length} onclick={() => (types = [])}>{t("Tutti")} <span class="n">{nodes.length}</span></button>
+        {#each FOLDERS.filter((f) => counts[f.id]) as f (f.id)}
+          <button class="chip" aria-pressed={types.includes(f.id)} onclick={() => (types = toggle(types, f.id))}><span class="ti {f.id}" aria-hidden="true">{f.icon}</span>{f.label} <span class="n">{counts[f.id]}</span></button>
+        {/each}
+      </div>
+      <div class="grp opts">
+        <label class="switch"><input type="checkbox" bind:checked={grouped} /><span class="track" aria-hidden="true"></span>{t("Raggruppa per vault")}</label>
+        <label class="switch"><input type="checkbox" bind:checked={allLabels} /><span class="track" aria-hidden="true"></span>{t("Tutti i titoli")}</label>
+      </div>
     </div>
   </header>
 
@@ -143,7 +149,7 @@
     </div>
 
     <div class="status">
-      <span class="tabular">{t("{length} pagine · {length2} collegamenti", { length: nf.format(shownNodes.length), length2: nf.format(shownEdges.length) })}{#if crossLinks} {t("· {crossLinks} tra vault", { crossLinks })}{/if}</span>
+      <span class="tabular">{t("{length} pagine · {length2} collegamenti", { length: nf.format(shownNodes.length), length2: nf.format(shownEdges.length) })}{#if crossLinks}{" "}{t("· {crossLinks} tra vault", { crossLinks })}{/if}</span>
       {#if more}<Button size="sm" busy={loading} onclick={() => load(false)}>{t("Carica altre pagine")}</Button>{/if}
       {#if loading && !nodes.length}<span class="dim">{t("Caricamento…")}</span>{/if}
     </div>
@@ -193,13 +199,18 @@
     display: grid;
     grid-template-rows: auto minmax(0, 1fr);
   }
+  .top {
+    display: grid;
+    justify-items: start;
+    gap: 0.6rem;
+    padding: 0.7rem 1rem;
+    border-bottom: 1px solid var(--line);
+    background: var(--ink-1);
+  }
   .filters {
     display: flex;
     flex-wrap: wrap;
     gap: 0.6rem 1.5rem;
-    padding: 0.7rem 1rem;
-    border-bottom: 1px solid var(--line);
-    background: var(--ink-1);
   }
   .grp {
     display: flex;

@@ -15,7 +15,8 @@
 
   let { selected }: { selected?: string } = $props();
 
-  const INDEX_LABEL = { binary: "binario + rerank (consigliato)", full: t("completo (più memoria)"), none: t("nessuno (solo testo)") } as const;
+  const INDEX_LABEL = { binary: t("binario + rerank (consigliato)"), full: t("completo (più memoria)"), none: t("nessuno (solo testo)") } as const;
+  const INDEX_SHORT = { binary: t("binario"), full: t("completo"), none: t("assente") } as const;
   const FEED_TYPES = ["entity", "concept", "decision", "process", "project", "meeting", "note"];
 
   let vaults = $state<AdminVault[] | null>(null);
@@ -321,7 +322,7 @@
               <td class="num">{nf.format(v.sources)}</td>
               <td class="num">{v.grants}</td>
               <td>{valueLabel(ALL_CLASSIFICATIONS[v.defaultClassification])}</td>
-              <td class="dim">{v.vectorIndex}</td>
+              <td class="dim">{INDEX_SHORT[v.vectorIndex]}</td>
               <td class="acts"><Button size="sm" variant={v.id === selected ? "secondary" : "quiet"} aria-expanded={v.id === selected} onclick={() => select(v.id === selected ? undefined : v.id)}>{v.id === selected ? t("Chiudi") : t("Modifica")}</Button></td>
             </tr>
           {/each}

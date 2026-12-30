@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { Readable } from "node:stream";
 import type { BlobStore } from "@cb/blobs";
 import { bumpVersion, chunkMarkdown, isPersonalOwner, PERSONAL, PersonalClassificationError, withReader, type ChunkOptions, type Principal } from "@cb/brain";
-import type { Sql } from "@cb/db";
+import type { Sql, TransactionSql } from "@cb/db";
 import { estimateTokens, newId } from "@cb/shared";
 
 export type SourceOrigin = "upload" | "import" | "link" | "attachment" | "connector";
@@ -36,6 +36,9 @@ export interface Source {
   createdAt: Date;
   updatedAt: Date;
 }
+
+/** First key of the advisory lock on one file of the raw store. */
+const BLOB_LOCK = 727_003;
 
 const COLS = `id, vault_id as "vaultId", sha256, name, mime, size, status, level, origin, path, parent_id as "parentId", title,
   parser_version as "parserVersion", classification, priority, compile, extracted_sha as "extractedSha", text_tokens as "textTokens",
@@ -85,16 +88,30 @@ export class SourceStore {
     if (!vault) throw new Error(`vault ${s.vaultId} not found`);
     if ((s.classification ?? vault.dc) === PERSONAL && !isPersonalOwner(vault.owner)) throw new PersonalClassificationError();
     const put = await this.blobs.put(s.vaultId, data);
-    const rows = await this.sql<Source[]>`
+    const insert = () => this.sql<Source[]>`
       insert into sources (id, vault_id, sha256, name, mime, size, origin, path, parent_id, classification, priority, compile, created_by, meta)
       values (${newId("src")}, ${s.vaultId}, ${put.sha256}, ${s.name.slice(0, 500)}, 'application/octet-stream', ${put.size}, ${s.origin},
               ${s.path ?? null}, ${s.parentId ?? null}, ${s.classification ?? vault.dc}, ${s.priority ?? 1}, ${s.compile ?? false},
               ${s.createdBy ?? null}, ${this.sql.json((s.meta ?? {}) as never)})
       on conflict (vault_id, sha256) do nothing
       returning ${this.sql.unsafe(COLS)}`;
-    if (rows[0]) return { source: rows[0], created: true };
-    const [existing] = await this.sql<Source[]>`select ${this.sql.unsafe(COLS)} from sources where vault_id = ${s.vaultId} and sha256 = ${put.sha256}`;
-    if (reader !== "system" && !(s.parentId && existing!.parentId === s.parentId)) {
+    let existing: Source | undefined;
+    // again when the known source is deleted between the two statements
+    for (let attempt = 0; !existing; attempt++) {
+      const [row] = await insert();
+      if (row) {
+        try {
+          await this.keepBlob(s.vaultId, put.sha256, Buffer.isBuffer(data) ? data : null);
+        } catch (e) {
+          await this.sql`delete from sources where id = ${row.id}`;
+          throw e;
+        }
+        return { source: row, created: true };
+      }
+      [existing] = await this.sql<Source[]>`select ${this.sql.unsafe(COLS)} from sources where vault_id = ${s.vaultId} and sha256 = ${put.sha256}`;
+      if (!existing && attempt >= 2) throw new Error("the source changed while it was stored");
+    }
+    if (reader !== "system" && !(s.parentId && existing.parentId === s.parentId)) {
       const seen = await withReader(this.sql, reader, (tx) => tx`select 1 from sources where id = ${existing!.id}`);
       if (!seen.length) return { source: null, created: false };
     }
@@ -181,14 +198,35 @@ export class SourceStore {
     return rows.map((r) => r.sha);
   }
 
+  private async lockBlob(tx: TransactionSql, vaultId: string, sha: string): Promise<void> {
+    await tx`select pg_advisory_xact_lock(${BLOB_LOCK}::int, hashtext(${`${vaultId}/${sha}`}))`;
+  }
+
+  /**
+   * After a row that names a file already in the store: `dropBlobs` of an earlier source with the
+   * same content may have found the file unused just before, and deleted it. Then `data` is stored
+   * again (null: a stream already read, the caller must send it again).
+   */
+  async keepBlob(vaultId: string, sha: string, data: Buffer | string | null): Promise<void> {
+    await this.sql.begin(async (tx) => {
+      await this.lockBlob(tx, vaultId, sha);
+      if (await this.blobs.has(vaultId, sha)) return;
+      if (data === null) throw new Error("Lo stesso file veniva eliminato in questo momento: caricalo di nuovo.");
+      await this.blobs.put(vaultId, data);
+    });
+  }
+
   /** Deletes the blobs that no source of the vault uses any more; returns how many. */
   async dropBlobs(vaultId: string, shas: string[]): Promise<number> {
     let n = 0;
     for (const sha of shas) {
-      const used = await this.sql`select 1 from sources where vault_id = ${vaultId} and (sha256 = ${sha} or extracted_sha = ${sha}) limit 1`;
-      if (used.length) continue;
-      await this.blobs.delete(vaultId, sha);
-      n++;
+      await this.sql.begin(async (tx) => {
+        await this.lockBlob(tx, vaultId, sha);
+        const used = await tx`select 1 from sources where vault_id = ${vaultId} and (sha256 = ${sha} or extracted_sha = ${sha}) limit 1`;
+        if (used.length) return;
+        await this.blobs.delete(vaultId, sha);
+        n++;
+      });
     }
     return n;
   }

@@ -101,7 +101,9 @@ export async function exportVault(sql: Sql, vaultId: string, dir: string): Promi
   for (const p of pages) {
     if (p === start) continue;
     const f = pageFolder(p.type);
-    byFolder.set(f, [...(byFolder.get(f) ?? []), p]);
+    const list = byFolder.get(f);
+    if (list) list.push(p);
+    else byFolder.set(f, [p]);
   }
   const index = [`# Indice — ${vault.name}`, "", `${pages.length} pagine.`, ""];
   const llms = [`# ${vault.name}`, "", `> Vault "${vault.slug}" di HiveVault: ${pages.length} pagine. Leggi SCHEMA.md per le convenzioni.`, ""];

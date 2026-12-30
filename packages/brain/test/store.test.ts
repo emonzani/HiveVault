@@ -51,6 +51,12 @@ describe("PageStore", () => {
     expect(found.map((p) => p.id)).toEqual([r.page.id]);
   });
 
+  db()("writes a page with more links than one statement takes", async () => {
+    const v = await newVault("tanti");
+    const r = await pages().upsert({ vaultId: v.id, frontmatter: { title: "Tanti" }, body: Array.from({ length: 12_000 }, (_, i) => `- [[P${i}]]`).join("\n") });
+    expect((await sql!`select 1 from links where src_page = ${r.page.id}`).length).toBe(12_000);
+  }, 60_000);
+
   db()("resolves links that were waiting for a page created later", async () => {
     const v = await newVault("links");
     const a = await pages().upsert({ vaultId: v.id, markdown: "# Progetto Cometa\n\nPM: [[Nome CognomeBBB]], cliente [[Alpi Sanità]]." });

@@ -191,9 +191,16 @@ export async function davList(base: string, username: string, password: string, 
     for (const m of xml.matchAll(/<(?:[\w-]+:)?response\b[\s\S]*?<\/(?:[\w-]+:)?response>/gi)) {
       const href = tag(m[0], "href");
       if (!href) continue;
-      const url = new URL(xmlText(href), root);
+      let url: URL;
+      let decoded: string;
+      try {
+        url = new URL(xmlText(href), root);
+        decoded = decodeURIComponent(url.pathname);
+      } catch {
+        complete = false; // an address that cannot be read: one file, not the whole share
+        continue;
+      }
       if (url.host !== root.host) continue;
-      const decoded = decodeURIComponent(url.pathname);
       // the folder itself, and anything outside the base folder
       if (url.pathname === dir || !decoded.startsWith(rootPath) || decoded === rootPath) continue;
       if (/<(?:[\w-]+:)?collection\b/i.test(tag(m[0], "resourcetype") ?? "")) {
@@ -369,6 +376,8 @@ interface Pass {
   replaced: number;
   /** More work is waiting: the next phase starts at once. */
   more: boolean;
+  /** A mail folder that could not be opened; the others were read. */
+  problem?: string;
 }
 
 export function defineConnectorTask(d: ConnectorDeps): ConnectorTask {
@@ -388,7 +397,7 @@ export function defineConnectorTask(d: ConnectorDeps): ConnectorTask {
       await sql`update sources set task_id = ${t.id} where id = ${source.id} and task_id is null`;
     }
     // the file came back to an earlier content: that source is current again
-    if (!created) await sql`update sources set meta = meta - 'replacedBy' where id = ${source.id} and meta ? 'replacedBy'`;
+    if (!created) await sql`update sources set meta = meta - 'replacedBy' - 'keep' where id = ${source.id} and meta ? 'replacedBy'`;
     if (item.prev && item.prev !== source.id) {
       await sql`update sources set meta = meta || ${sql.json({ replacedBy: source.id } as never)}
                 where id = ${item.prev} and not exists (select 1 from connector_items where source_id = ${item.prev} and status <> 'gone' and not (connector_id = ${c.id} and key = ${item.key}))`;
@@ -415,16 +424,26 @@ export function defineConnectorTask(d: ConnectorDeps): ConnectorTask {
       await client.connect();
       const [{ state }] = (await sql`select state from connectors where id = ${c.id}`) as unknown as [{ state: Record<string, { uidValidity: string; lastUid: number }> }];
       let left = batch;
-      for (const folder of c.folders.length ? c.folders : ["INBOX"]) {
+      const folders = c.folders.length ? c.folders : ["INBOX"];
+      let unread = 0;
+      for (const folder of folders) {
         if (left <= 0) {
           p.more = true;
           break;
         }
         signal.throwIfAborted();
         const cur = state[folder];
-        let r = await client.messages(folder, cur?.lastUid ?? 0, left);
-        // a new UIDVALIDITY: the old UIDs mean nothing, the folder is read again
-        if (cur && cur.uidValidity !== r.uidValidity && cur.lastUid > 0) r = await client.messages(folder, 0, left);
+        let r: Awaited<ReturnType<MailClient["messages"]>>;
+        try {
+          r = await client.messages(folder, cur?.lastUid ?? 0, left);
+          // a new UIDVALIDITY: the old UIDs mean nothing, the folder is read again
+          if (cur && cur.uidValidity !== r.uidValidity && cur.lastUid > 0) r = await client.messages(folder, 0, left);
+        } catch (e) {
+          // a folder renamed or deleted on the server does not stop the ones after it
+          if (signal.aborted || ++unread === folders.length) throw e;
+          p.problem ??= `Cartella «${folder}» non letta: ${String((e as Error).message ?? e)}`.slice(0, 500);
+          continue;
+        }
         let last = cur && cur.uidValidity === r.uidValidity ? cur.lastUid : 0;
         const read = async (m: MailMessage, uidValidity: string) => {
           signal.throwIfAborted();
@@ -592,7 +611,7 @@ export function defineConnectorTask(d: ConnectorDeps): ConnectorTask {
           gone,
           nextRunAt: pass.more ? null : next.toISOString(),
         };
-        await sql`update connectors set stats = stats || ${sql.json(stats as never)}, error = null, last_run_at = now(), updated_at = now() where id = ${conn.id}`;
+        await sql`update connectors set stats = stats || ${sql.json(stats as never)}, error = ${pass.problem ?? null}, last_run_at = now(), updated_at = now() where id = ${conn.id}`;
         if (pass.stored || removal.removed) await d.store.log(conn.vaultId, "connector", `${conn.name}: ${pass.stored} nuovi, ${removal.removed} tolti`, conn.id, { ...pass, ...removal }, conn.classification);
         if (removal.held) await d.store.log(conn.vaultId, "connector", `${conn.name}: ${removal.held} file non più presenti, la rimozione aspetta la conferma di un amministratore`, conn.id, { held: removal.held }, conn.classification);
         return pass.more ? c.next("pass", {}) : c.sleepUntil(next, "pass", {});

@@ -46,6 +46,20 @@ export interface ReadResult {
   backlinks: number;
 }
 
+/** The start of a text that fits `room` tokens, cut at a line end when one is near. */
+function clip(text: string, room: number): string {
+  let lo = 0;
+  let hi = text.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (estimateTokens(text.slice(0, mid)) <= room) lo = mid;
+    else hi = mid - 1;
+  }
+  const head = text.slice(0, lo);
+  const nl = head.lastIndexOf("\n");
+  return (nl > lo / 2 ? head.slice(0, nl) : head).trimEnd();
+}
+
 const CURRENT = /^(stato attuale|stato|current state|summary|sintesi)$/i;
 const TIMELINE = /^(timeline|cronologia|storia|history)$/i;
 
@@ -84,13 +98,22 @@ export function cut(page: Page, opts: ReadOptions, backlinks = 0): ReadResult {
 
   const take = (i: number): boolean => {
     const pc = pieces[i]!;
-    if (chosen.has(i)) return true;
+    if (chosen.has(i) || partial.has(i)) return true;
     if (used + pc.tokens <= budget) {
       chosen.add(i);
       used += pc.tokens;
       return true;
     }
     return false;
+  };
+
+  // a section the answer cannot do without: its start, when the whole does not fit. The page
+  // would else come back empty, as if the memory knew nothing
+  const takeStart = (i: number): void => {
+    if (take(i) || budget - used < 50) return;
+    const text = clip(pieces[i]!.text, budget - used - 5) + "\n…";
+    partial.set(i, text);
+    used += estimateTokens(text);
   };
 
   if (opts.sections?.length) {
@@ -102,13 +125,13 @@ export function cut(page: Page, opts: ReadOptions, backlinks = 0): ReadResult {
       if (under && pc.s.level > under) return void take(i);
       const named = want.has(pc.s.id) || want.has(pc.s.title.toLowerCase());
       under = named ? pc.s.level : 0;
-      if (named || blocks.some((b) => b.end > pc.s.start && b.end <= pc.s.end)) take(i);
+      if (named || blocks.some((b) => b.end > pc.s.start && b.end <= pc.s.end)) takeStart(i);
     });
   } else {
     // 1. compiled truth (or, if the page has none, the intro)
     const current = pieces.findIndex((pc) => CURRENT.test(pc.s.title));
     const first = current >= 0 ? current : pieces.findIndex((pc) => pc.s.level <= 1);
-    if (first >= 0) take(first);
+    if (first >= 0) takeStart(first);
     // 2. sections matching the query
     const terms = opts.query ? queryTerms(opts.query) : [];
     if (terms.length) {

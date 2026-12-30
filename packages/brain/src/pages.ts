@@ -203,7 +203,8 @@ export class PageStore {
         ...sections(body).map((s) => ({ page_id: id, block_id: s.id, heading_path: s.headingPath, start_offset: s.headingStart, end_offset: s.end, tokens: estimateTokens(body.slice(s.headingStart, s.end)) })),
         ...explicitBlocks(body).map((b) => ({ page_id: id, block_id: b.id, heading_path: [] as string[], start_offset: b.start, end_offset: b.end, tokens: estimateTokens(body.slice(b.start, b.end)) })),
       ];
-      if (blockRows.length) await tx`insert into blocks ${tx(blockRows)} on conflict do nothing`;
+      // in groups: one statement takes at most 65,534 parameters
+      for (let i = 0; i < blockRows.length; i += 5000) await tx`insert into blocks ${tx(blockRows.slice(i, i + 5000))} on conflict do nothing`;
 
       // Outgoing links, resolved by title/alias in the same vault
       await tx`delete from links where src_page = ${id}`;
@@ -218,7 +219,7 @@ export class PageStore {
           anchor: l.anchor,
           kind: l.embed ? "embed" : "wikilink",
         }));
-        await tx`insert into links ${tx(rows)}`;
+        for (let i = 0; i < rows.length; i += 5000) await tx`insert into links ${tx(rows.slice(i, i + 5000))}`;
         await tx`update links l set dst_page = ${tx.unsafe(BEST_PAGE)} where l.src_page = ${id}`;
       }
       // Links of other pages on a name this page no longer has: to the page with that name, or waiting

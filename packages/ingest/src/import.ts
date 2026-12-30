@@ -428,7 +428,7 @@ export function defineImportTask(d: ImportDeps): ImportTask {
             if (!created) {
               duplicates++;
               // the file came back to an earlier content: that source is current again
-              await sql`update sources set meta = meta - 'replacedBy' where id = ${source.id} and meta ? 'replacedBy'`;
+              await sql`update sources set meta = meta - 'replacedBy' - 'keep' where id = ${source.id} and meta ? 'replacedBy'`;
             }
             // a changed file: its earlier version goes once the new one is ready (dropReplaced), unless another file still has it
             if (f.prev && f.prev !== source.id) {

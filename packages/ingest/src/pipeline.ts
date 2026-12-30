@@ -11,6 +11,7 @@
  * idempotent (content-addressed blobs, chunk replacement, page upsert by path), so a phase
  * that ran twice leaves the same result.
  */
+import { createHash } from "node:crypto";
 import type { EmbeddingIndexer, Principal } from "@cb/brain";
 import type { ParseResult } from "@cb/parsers";
 import { detectLang, UnsupportedFormatError } from "@cb/parsers";
@@ -192,6 +193,7 @@ export function defineIngestTask(d: PipelineDeps): IngestTask {
           },
           { ...r.meta, warnings: r.warnings, lang: r.lang },
         );
+        await d.store.keepBlob(src.vaultId, extracted.sha256, r.markdown);
         // attachments, archive members, mailbox messages: child sources with their own task
         let children = 0;
         if (r.attachments.length) {
@@ -204,10 +206,15 @@ export function defineIngestTask(d: PipelineDeps): IngestTask {
             const limits = d.treeLimits ?? TREE_LIMITS;
             const tree = await d.store.tree(src.id);
             const added = { files: 0, bytes: 0 };
+            // a parse that runs again (reingest, new parser version): these are in `tree` already
+            const counted = new Set((await d.store.sql<{ sha: string }[]>`select sha256 as sha from sources where parent_id = ${src.id}`).map((x) => x.sha));
             for (const [i, a] of r.attachments.entries()) {
-              tree.files++;
-              tree.bytes += a.data.length;
-              if (tree.files > limits.files || tree.bytes > limits.bytes) {
+              const known = counted.size > 0 && counted.has(createHash("sha256").update(a.data).digest("hex"));
+              if (!known) {
+                tree.files++;
+                tree.bytes += a.data.length;
+              }
+              if (!known && (tree.files > limits.files || tree.bytes > limits.bytes)) {
                 await d.store.update(src.id, {}, { warnings: [...r.warnings, "tree_limit"] });
                 break;
               }
@@ -295,6 +302,7 @@ export function defineIngestTask(d: PipelineDeps): IngestTask {
         if (st.failed) warnings.push("ocr_failed");
         if (!found) warnings.push("no_text");
         await d.store.update(src.id, { extracted_sha: blob.sha256, text_tokens: Math.ceil(merged.length / 3.6) }, { warnings, ocr: { model: st.model ?? null, pages: st.pages.length, failed: st.failed ?? 0 } });
+        await d.store.keepBlob(src.vaultId, blob.sha256, merged);
         await d.store.log(src.vaultId, "ingest", `${src.name}: OCR di ${st.pages.length} pagine`, src.id, undefined, src.classification);
         const leftover = [...(rest.leftover ?? []), ...st.parts, ...(src.extractedSha && src.extractedSha !== blob.sha256 ? [src.extractedSha] : [])];
         return c.next("index", { ...rest, leftover, lang: found ? detectLang(merged) : (rest.lang ?? "simple") });

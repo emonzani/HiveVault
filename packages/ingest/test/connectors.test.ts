@@ -36,6 +36,7 @@ const fakeMail = async (url: string, user: string, pass: string): Promise<MailCl
     lastLogin = `${user}:${pass}@${new URL(url).host}`;
   },
   async messages(folder, afterUid, limit) {
+    if (folder === "Sparita") throw new Error("Mailbox doesn't exist");
     const box = mailbox.get(folder) ?? { uidValidity: "1", messages: [] };
     const found = box.messages.filter((m) => m.uid > afterUid);
     return {
@@ -213,6 +214,26 @@ describe("IMAP connector", () => {
     const cls = await sql!<{ c: number }[]>`select distinct classification as c from sources where vault_id = ${v.id} and parent_id is null`;
     expect(cls).toEqual([{ c: 2 }]);
   });
+});
+
+describe("IMAP connector, a folder that is gone", () => {
+  db()("reads the other folders and says which one it could not read", async () => {
+    const v = await new VaultStore(sql!, 16).create({ kind: "space", slug: `imap2-${run}`, name: "imap2" });
+    mailbox.set("Vendite", { uidValidity: "1", messages: [{ uid: 1, raw: eml(9, "Vendite") }] });
+    const t = Date.now();
+    const c = await service!.create({ vaultId: v.id, kind: "imap", name: "Posta", url: "imaps://posta.azienda.lan", username: "u", password: "p", folders: ["Sparita", "Vendite"] });
+    const s = await waitIdle(c.id, t);
+    expect(s.stats.stored).toBe(1);
+    expect(s.error).toContain("Sparita");
+  });
+});
+
+it("a WebDAV address that cannot be decoded does not stop the listing", async () => {
+  const r = (href: string) => `<d:response><d:href>${href}</d:href><d:propstat><d:prop><d:resourcetype/><d:getetag>"1"</d:getetag></d:prop></d:propstat></d:response>`;
+  const fake = (async () => new Response(`<d:multistatus xmlns:d="DAV:">${r("/base/100%.txt")}${r("/base/ok.txt")}</d:multistatus>`, { status: 207 })) as unknown as typeof fetch;
+  const l = await davList("http://nas.azienda.lan/base/", "u", "p", { fetch: fake });
+  expect(l.files.map((f) => f.path)).toEqual(["ok.txt"]);
+  expect(l.complete).toBe(false); // nothing is taken as deleted
 });
 
 describe("WebDAV connector", () => {

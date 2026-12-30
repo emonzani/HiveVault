@@ -56,7 +56,8 @@ export function slugify(s: string): string {
 // Masking: code fences and inline code are replaced by spaces of the same length, so that
 // offsets stay valid and nothing inside code is taken for a link, heading or block id.
 // ---------------------------------------------------------------------------
-const FENCE = /^(```|~~~)[^\n]*\n[\s\S]*?(?:^\1[^\n]*$|$(?![\s\S]))/gm;
+/** A fence of four or more marks closes only with as many: the block can hold "```" lines. */
+const FENCE = /^(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^\1[^\n]*$|$(?![\s\S]))/gm;
 
 /**
  * Fenced blocks as one solid run of "x" (newlines included), same length as the body: the

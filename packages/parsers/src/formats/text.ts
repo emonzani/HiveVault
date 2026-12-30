@@ -25,7 +25,7 @@ export const CODE_EXTENSIONS = Object.keys(CODE_LANG);
  */
 export const codeParser: Parser = {
   id: "code",
-  version: "1",
+  version: "2", // 2: a file with "```" lines stays one block
   async parse(data, ctx) {
     const ext = ctx.name.split(".").pop()!.toLowerCase();
     const lang = CODE_LANG[ext] ?? "";
@@ -37,14 +37,19 @@ export const codeParser: Parser = {
       const m = decl.exec(l);
       if (m) parts.push({ name: m[1]!, start: i });
     });
+    // longer than any run of backticks in the file, which would else close the block
+    let marks = 3;
+    for (const m of text.matchAll(/^`{3,}/gm)) marks = Math.max(marks, m[0].length + 1);
+    const fence = "`".repeat(marks);
+    const block = (code: string) => `${fence}${lang}\n${code}\n${fence}`;
     let markdown: string;
     if (parts.length < 2 || lines.length < 80) {
-      markdown = "```" + lang + "\n" + text + "\n```";
+      markdown = block(text);
     } else {
       const head = lines.slice(0, parts[0]!.start).join("\n").trim();
-      markdown = [head ? "```" + lang + "\n" + head + "\n```" : "", ...parts.map((p, i) => {
+      markdown = [head ? block(head) : "", ...parts.map((p, i) => {
         const body = lines.slice(p.start, parts[i + 1]?.start ?? lines.length).join("\n").trimEnd();
-        return `## ${p.name}\n\n` + "```" + lang + "\n" + body + "\n```";
+        return `## ${p.name}\n\n${block(body)}`;
       })].filter(Boolean).join("\n\n");
     }
     return { markdown, title: ctx.name, lang: "simple", meta: { language: lang, lines: lines.length, symbols: parts.map((p) => p.name).slice(0, 200) }, attachments: [], warnings: [] };

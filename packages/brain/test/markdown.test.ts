@@ -252,6 +252,14 @@ describe("chunker", () => {
     for (const c of chunks) expect(estimateTokens(c.text)).toBeLessThanOrEqual(310);
   });
 
+  it("keeps a fence of four marks whole when it holds a fence of three", () => {
+    const body = "````ts\n/**\n```\nesempio()\n```\n*/\n\n## non è un titolo\n````\n\n## Dopo\n\nTesto.";
+    const chunks = chunkMarkdown(body, { minTokens: 1 });
+    expect(chunks.map((c) => c.heading)).toEqual(["", "Dopo"]);
+    const big = "````\n" + Array.from({ length: 400 }, (_, i) => `riga${i}(); // ${i}`).join("\n") + "\n````";
+    for (const c of chunkMarkdown(big, { targetTokens: 200, maxTokens: 300 })) expect(c.text).toMatch(/^`{4}\n[\s\S]*\n`{4}$/);
+  });
+
   it("offsets point into the original body", () => {
     const body = `## A\n\nPrimo paragrafo.\n\nSecondo paragrafo.`;
     const [c] = chunkMarkdown(body, { minTokens: 1 });

@@ -71,7 +71,7 @@ function splitLarge(u: Unit, maxTokens: number): Unit[] {
   let header = /^\|/.test(u.text) && /^\|[\s:|-]+\|\s*$/.test(parts[1] ?? "") ? parts[0]! + parts[1]! : "";
   // a code block split in parts: each part opens and closes the fence
   let footer = "";
-  const fence = /^(```|~~~)/.exec(u.text)?.[1];
+  const fence = /^(`{3,}|~{3,})/.exec(u.text)?.[1];
   if (fence && parts.length > 2 && parts.at(-1)!.startsWith(fence)) {
     header = parts[0]!;
     footer = "\n" + fence;

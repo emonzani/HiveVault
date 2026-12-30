@@ -363,6 +363,46 @@ describe("sources after a failure or a change", () => {
     }
   });
 
+  db()("a file stored again while its earlier copy is deleted keeps its original", async () => {
+    const v = await vault("ing-blob");
+    const data = Buffer.from(`stesso contenuto ${run}`);
+    const first = await store!.create(data, { vaultId: v.id, name: "a.txt", origin: "upload" }, "system");
+    await sql!`delete from sources where id = ${first.source.id}`;
+    // the deletion found the file unused; it is about to delete it
+    let go!: () => void;
+    const gate = new Promise<void>((r) => (go = r));
+    let reached!: () => void;
+    const deleting = new Promise<void>((r) => (reached = r));
+    const slow = new SourceStore(sql!, { put: (a, b) => blobs.put(a, b), get: (a, b) => blobs.get(a, b), has: (a, b) => blobs.has(a, b), delete: async (a, b) => (reached(), await gate, blobs.delete(a, b)) });
+    const drop = slow.dropBlobs(v.id, [first.source.sha256]);
+    await deleting;
+    const again = store!.create(data, { vaultId: v.id, name: "b.txt", origin: "upload" }, "system");
+    await new Promise((r) => setTimeout(r, 300));
+    go();
+    await drop;
+    const { source } = await again;
+    expect((await store!.readBlob(v.id, source.sha256)).equals(data)).toBe(true);
+  });
+
+  db()("a container read again does not count its files twice", async () => {
+    const v = await vault("ing-reread");
+    const z = new JSZip();
+    for (const n of [1, 2, 3]) z.file(`f${n}.txt`, `File ${n} ${run} ing-again`);
+    const limited = defineIngestTask({ store: store!, parse: (d, n) => parseFile(d, n), indexer: () => null, compiler: compiler!, name: `ingest-again-${run}`, treeLimits: { files: 5, bytes: 1024 ** 3 } });
+    const own = new TaskEngine(sql!, { pollMs: 50, concurrency: 1 }).register(limited);
+    await own.start();
+    try {
+      const svc = new IngestService(sql!, store!, own, limited, undefined, { compileUploads: false });
+      const { source } = await svc.upload(v.id, await z.generateAsync({ type: "nodebuffer" }), "tre.zip", null, "system");
+      await settle(v.id);
+      await svc.reingest(source!.id);
+      await settle(v.id);
+      expect((await store!.get(source!.id))!.meta.warnings ?? []).not.toContain("tree_limit");
+    } finally {
+      await own.stop();
+    }
+  });
+
   db()("a mailbox and the attachments of its messages count for the limit of the tree", async () => {
     const v = await vault("ing-tree-mail");
     const message = (n: number) =>

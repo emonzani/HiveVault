@@ -34,6 +34,12 @@ it("a small file gets less time than a large one", () => {
   expect(parseTimeout(200_000, 5000)).toBe(5000);
 });
 
+it("source code with a Markdown fence in a comment stays one block", async () => {
+  const code = "/**\n```ts\nuso();\n```\n## non è un titolo\n*/\nexport const a = 1;";
+  const { markdown } = await parseFile(Buffer.from(code), "esempio.ts");
+  expect(markdown).toBe("````typescript\n" + code + "\n````");
+});
+
 describe("parse every file of the format corpus (20 per format)", () => {
   it("extracts the marker text and the expected children from all 260 files", async () => {
     const failures: string[] = [];

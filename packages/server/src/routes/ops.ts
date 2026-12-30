@@ -10,7 +10,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import JSZip from "jszip";
 import { AuthError, type AuthService } from "@cb/auth";
 import type { BlobStore } from "@cb/blobs";
-import { CheckpointStore, CLASSIFICATIONS, exportVault, importVault, isMassChange, PageStore, PERSONAL, serializeDocument } from "@cb/brain";
+import { CheckpointStore, CLASSIFICATIONS, exportVault, importVault, isMassChange, PageStore, PageVersionError, PERSONAL, serializeDocument } from "@cb/brain";
 import type { Sql } from "@cb/db";
 import { mergePages, MergeVisibilityError } from "@cb/hive";
 import { SourceStore } from "@cb/ingest";
@@ -244,7 +244,7 @@ export function opsRoutes(app: FastifyInstance, d: OpsDeps): void {
   };
   app.get<{ Params: { name: string } }>("/api/admin/stats/:name", async (req) => {
     admin(req);
-    const fn = STATS[req.params.name];
+    const fn = Object.hasOwn(STATS, req.params.name) ? STATS[req.params.name] : undefined;
     if (!fn) throw new AuthError("not_found", "Statistica sconosciuta.");
     return fn();
   });
@@ -384,11 +384,19 @@ export function opsRoutes(app: FastifyInstance, d: OpsDeps): void {
       const pagesRaised: string[] = [];
       if (classification !== undefined) {
         for (const id of raised) {
-          const [p] = await sql<{ vaultId: string; classification: number; frontmatter: Record<string, unknown>; body: string }[]>`
-            select vault_id as "vaultId", classification, frontmatter, body from pages where id = ${id}`;
-          if (!p || p.classification >= classification || p.classification === PERSONAL) continue;
-          await d.pages.upsert({ vaultId: p.vaultId, id, markdown: serializeDocument({ ...p.frontmatter, id, classification: CLASSIFICATIONS[classification] }, p.body), author: a.principal.id });
-          pagesRaised.push(id);
+          for (let attempt = 0; ; attempt++) {
+            const [p] = await sql<{ vaultId: string; version: number; classification: number; frontmatter: Record<string, unknown>; body: string }[]>`
+              select vault_id as "vaultId", version, classification, frontmatter, body from pages where id = ${id}`;
+            if (!p || p.classification >= classification || p.classification === PERSONAL) break;
+            try {
+              await d.pages.upsert({ vaultId: p.vaultId, id, markdown: serializeDocument({ ...p.frontmatter, id, classification: CLASSIFICATIONS[classification] }, p.body), author: a.principal.id, ifVersion: p.version });
+              pagesRaised.push(id);
+              break;
+            } catch (e) {
+              // saved by somebody meanwhile: read again, their text stays
+              if (!(e instanceof PageVersionError) || attempt >= 4) throw e;
+            }
+          }
         }
         if (pagesRaised.length) changes.pagesRaised = pagesRaised;
       }

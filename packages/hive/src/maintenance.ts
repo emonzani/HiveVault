@@ -275,8 +275,12 @@ export async function sourceCodeAliases(sql: Sql, pages: PageStore, vaultId: str
     const aliases = list(page.frontmatter.aliases);
     const missing = documentCodes(page.title, page.body).filter((c) => !aliases.includes(c));
     if (!missing.length) continue;
-    await pages.upsert({ vaultId, id: page.id, path: page.path, frontmatter: { ...page.frontmatter, aliases: [...aliases, ...missing] }, body: page.body, author: "dream:crosslink" });
-    changed++;
+    try {
+      await pages.upsert({ vaultId, id: page.id, path: page.path, frontmatter: { ...page.frontmatter, aliases: [...aliases, ...missing] }, body: page.body, author: "dream:crosslink", ifVersion: page.version });
+      changed++;
+    } catch (e) {
+      if (!(e instanceof PageVersionError)) throw e; // compiled again meanwhile: the compiler wrote the codes
+    }
   }
   return changed;
 }
@@ -533,8 +537,10 @@ export async function lintVault(sql: Sql, pages: PageStore, vaultId: string): Pr
            json_agg(json_build_object('value', value, 'valueNorm', value_norm, 'pageId', page_id, 'blockId', block_id) order by value_norm) as values
     from claims where vault_id = ${vaultId} and status = 'active' and predicate <> ${NOTE}
     group by subject_norm, predicate having count(distinct value_norm) > 1 limit 500`;
+  const contraFps: string[] = [];
   for (const c of contra) {
     const fp = claimHash(`${vaultId}|${c.subjectNorm}|${c.predicate}|${[...new Set(c.values.map((v) => v.valueNorm))].sort().join("|")}`);
+    contraFps.push(fp);
     await upsertCuratorItem(sql, vaultId, "conflict", fp, c.subjectNorm, c.predicate, {
       title: c.subject,
       predicate: c.predicate,
@@ -544,6 +550,13 @@ export async function lintVault(sql: Sql, pages: PageStore, vaultId: string): Pr
       })),
       origin: "lint",
     });
+  }
+
+  // a contradiction solved in the pages leaves the queue (a full list may not hold them all)
+  if (contra.length < 500) {
+    await sql`
+      update curator_items set status = 'superseded'
+      where space_id = ${vaultId} and kind = 'conflict' and status = 'open' and data->>'origin' = 'lint' and fingerprint <> all(${contraFps})`;
   }
 
   // pages past their review date: one curator item each (not "personale": the queue is for curators)

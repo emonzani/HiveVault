@@ -74,6 +74,9 @@ describe("renderAnswer", () => {
     expect(out).toContain("[1] https://b/#/p/p1");
     expect(out).toContain("[2] https://b/#/sorgente/src_9");
     expect(out).toContain("[3] https://b/#/p/p1/stato-attuale");
+    // a section whose name starts with "c" keeps its address; a chunk (c12) has none
+    expect(renderAnswer("A ^[p1#contatti]", ["p1#contatti"], "https://b")).toContain("https://b/#/p/p1/contatti");
+    expect(renderAnswer("A ^[p1#c12]", ["p1#c12"], "https://b")).not.toContain("/c12");
   });
 });
 

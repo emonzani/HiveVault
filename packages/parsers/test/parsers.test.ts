@@ -127,6 +127,18 @@ describe("format details", () => {
     expect(big.markdown).toMatch(/\| postazioni \| numero \| 1500 \|/);
   });
 
+  it("csv: an empty first header cell keeps the titles over their columns", async () => {
+    const r = await parseFile(Buffer.from("\n\tQ1\tQ2\nRossi\t1\t2\n"), "trimestri.tsv");
+    expect(r.markdown).toBe("| Colonna 1 | Q1 | Q2 |\n|---|---|---|\n| Rossi | 1 | 2 |");
+  });
+
+  it("pptx: numeric entities are decoded, an invalid one does not stop the file", async () => {
+    const zip = new JSZip();
+    zip.file("[Content_Types].xml", "<Types/>");
+    zip.file("ppt/slides/slide1.xml", "<p:sld><a:p><a:t>Uno &#x2013; due &#8211; &#9999999; tre</a:t></a:p></p:sld>");
+    expect((await parseFile(await zip.generateAsync({ type: "nodebuffer" }), "a.pptx")).markdown).toContain("Uno – due – &#9999999; tre");
+  });
+
   it("pdf: one section per page, metadata", async () => {
     const r = await parse("pdf/verbale-0.pdf");
     expect(r.markdown).toMatch(/## Pagina 1[\s\S]*## Pagina 2/);

@@ -261,7 +261,8 @@ async function buildPage(
   const conflictBlocks: string[] = [];
   let conflicts = 0;
   let decided = 0;
-  const openFingerprints: string[] = [];
+  /** Conflicts and low-confidence values of today: the other open items of the subject are out of date. */
+  const currentItems: string[] = [];
 
   for (const p of preds) {
     const values = [...byPredicate.get(p)!.values()].sort((a, b) => sources(b) - sources(a) || a.valueNorm.localeCompare(b.valueNorm));
@@ -270,7 +271,9 @@ async function buildPage(
       const n = sources(g);
       current.push(`- ${label(p)}: ${g.value} ${refsOf(g).map(ref).join(" ")}${n > 1 ? ` · ${n} fonti concordi` : ""}${lowConf(g) ? " · da verificare" : ""}`);
       if (lowConf(g)) {
-        await upsertItem(sql, spaceId, "low_confidence", claimHash(`${spaceId}|${key}|${p}|${g.valueNorm}|low`), key, p, { title: s.title, value: g.value, confidence: g.claims[0]!.confidence });
+        const low = claimHash(`${spaceId}|${key}|${p}|${g.valueNorm}|low`);
+        currentItems.push(low);
+        await upsertItem(sql, spaceId, "low_confidence", low, key, p, { title: s.title, value: g.value, confidence: g.claims[0]!.confidence });
       }
       continue;
     }
@@ -282,10 +285,7 @@ async function buildPage(
       refs: refsOf(g).map((c) => ({ pageId: c.pageId, blockId: c.blockId, vault: c.vaultId, vaultName: c.vaultName, observedAt: c.observedAt })),
     }));
     const item = await upsertItem(sql, spaceId, "conflict", fingerprint, key, p, { title: s.title, predicate: p, values: conflictValues });
-    // the items of this predicate with other values (the values changed) are superseded
-    await sql`
-      update curator_items set status = 'superseded'
-      where space_id = ${spaceId} and subject = ${key} and predicate = ${p} and kind = 'conflict' and fingerprint <> ${fingerprint} and status = 'open'`;
+    currentItems.push(fingerprint);
     const r = item.status === "resolved" ? (item.resolution as Resolution | null) : null;
     if (r && "choice" in r && values.some((v) => v.valueNorm === r.choice)) {
       const g = values.find((v) => v.valueNorm === r.choice)!;
@@ -299,7 +299,6 @@ async function buildPage(
       decided++;
     } else {
       conflicts++;
-      openFingerprints.push(fingerprint);
       conflictBlocks.push(
         [
           `> [!conflict] ${label(p)}`,
@@ -313,6 +312,12 @@ async function buildPage(
       );
     }
   }
+
+  // the values changed, the cells agree now, or the information is gone: nothing left to decide
+  await sql`
+    update curator_items set status = 'superseded'
+    where space_id = ${spaceId} and subject = ${key} and kind in ('conflict', 'low_confidence') and status = 'open'
+      and fingerprint <> all(${currentItems}) and coalesce(data->>'origin', '') <> 'lint'`;
 
   const notes = byPredicate.get(NOTE);
   const other = notes ? [...notes.values()].map((g) => `- ${g.value} ${refsOf(g).map(ref).join(" ")}`) : [];

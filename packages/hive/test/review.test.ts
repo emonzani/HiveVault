@@ -4,7 +4,7 @@ import { PageStore, reliabilityOf, VaultStore } from "@cb/brain";
 import type { Sql } from "@cb/db";
 import { setupTestDb } from "@cb/db/testing";
 import { ulid } from "@cb/shared";
-import { Curator, lintVault, STEPS, verifyPage, type DreamDeps } from "../src/index.ts";
+import { Curator, lintVault, sourceCodeAliases, STEPS, syncClaims, verifyPage, type DreamDeps } from "../src/index.ts";
 
 const sql: Sql | undefined = await setupTestDb();
 const run = ulid().slice(-6).toLowerCase();
@@ -48,6 +48,38 @@ describe("review dates", () => {
     expect((await lintVault(sql!, pages!, v.id)).review).toBe(0);
     // generated pages are not confirmed
     await expect(verifyPage(sql!, pages!, maint.id, person!.id)).rejects.toThrow(/generata/);
+  });
+});
+
+describe("lint of a vault", () => {
+  db()("a contradiction solved in the pages leaves the queue", async () => {
+    const v = await vaults!.create({ kind: "cell", slug: `lint-${run}`, name: "Lint" });
+    const md = (sede: string) => `---\ntitle: Contesa ${run}\ntype: entity/company\n---\n## Stato attuale\n- Sede: ${sede}\n`;
+    await pages!.upsert({ vaultId: v.id, path: "entities/a.md", markdown: md("Milano") });
+    const b = await pages!.upsert({ vaultId: v.id, path: "entities/b.md", markdown: md("Roma") });
+    const curator = new Curator(sql!, pages!);
+    await syncClaims(sql!, { vaultIds: [v.id] });
+    expect((await lintVault(sql!, pages!, v.id)).contradictions).toBe(1);
+    expect(await curator.list([v.id], { kind: "conflict" })).toHaveLength(1);
+    await pages!.upsert({ vaultId: v.id, id: b.page.id, path: "entities/b.md", markdown: md("Milano") });
+    await syncClaims(sql!, { vaultIds: [v.id] });
+    await lintVault(sql!, pages!, v.id);
+    expect(await curator.list([v.id], { kind: "conflict" })).toEqual([]);
+  });
+
+  db()("the document codes never overwrite a page saved meanwhile", async () => {
+    const v = await vaults!.create({ kind: "cell", slug: `code-${run}`, name: "Codici" });
+    const md = (text: string) => `---\ntitle: EN 319 522-2 - V1.2.1 - Prova ${run}\ntype: source\n---\n# ETSI EN 319 522-2\n\n${text}\n`;
+    const p = await pages!.upsert({ vaultId: v.id, markdown: md("Prima.") });
+    // somebody saves the page between the read and the write of the night
+    const racing = Object.create(pages!) as PageStore;
+    racing.upsert = async (i) => {
+      await pages!.upsert({ vaultId: v.id, id: p.page.id, path: p.page.path, markdown: md("Salvata da una persona.") });
+      return pages!.upsert(i);
+    };
+    await sourceCodeAliases(sql!, racing, v.id);
+    expect((await PageStore.get(sql!, p.page.id))!.body).toContain("Salvata da una persona.");
+    expect(await sourceCodeAliases(sql!, pages!, v.id)).toBe(1);
   });
 });
 

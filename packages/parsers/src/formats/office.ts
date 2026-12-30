@@ -122,7 +122,8 @@ export function titleShapeRange(xml: string): [number, number] | undefined {
 /** PowerPoint: one section per slide (title, text, speaker notes). */
 export const pptxParser: Parser = {
   id: "pptx",
-  version: "2",
+  // 3: hexadecimal entities stayed in the text; an invalid one stopped the whole file
+  version: "3",
   async parse(data) {
     const zip = await JSZip.loadAsync(data);
     const slideFiles = Object.keys(zip.files)

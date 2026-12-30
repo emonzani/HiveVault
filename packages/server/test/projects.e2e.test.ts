@@ -71,6 +71,8 @@ describe("project documentation", () => {
     expect(w2.json()).toMatchObject({ version: 2 });
     expect((await agent.call("PUT", `/api/projects/${slug}/docs/specifiche`, { markdown: "y", summary: "y", baseVersion: 1 })).statusCode).toBe(409);
     expect((await agent.call("PUT", `/api/projects/${slug}/docs/ricette`, { markdown: "y", summary: "y" })).statusCode).toBe(404);
+    // names every object has are not sections
+    for (const s of ["constructor", "toString", "__proto__"]) expect((await agent.call("PUT", `/api/projects/${slug}/docs/${s}`, { markdown: "y", summary: "y" })).statusCode).toBe(404);
 
     const list = (await agent.call("GET", `/api/projects/${slug}`)).json();
     expect(list.sections.find((s: { section: string }) => s.section === "specifiche")).toMatchObject({ version: 2, tldr: "Due requisiti." });

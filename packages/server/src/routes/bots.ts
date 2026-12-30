@@ -66,7 +66,7 @@ export function renderAnswer(answer: string, citations: string[], publicUrl: str
   });
   const link = (c: string) => {
     const [base, anchor] = c.split("#") as [string, string | undefined];
-    return base.startsWith("src_") ? `${publicUrl}/#/sorgente/${encodeURIComponent(base)}` : `${publicUrl}/#/p/${encodeURIComponent(base)}${anchor && !anchor.startsWith("c") ? `/${encodeURIComponent(anchor)}` : ""}`;
+    return base.startsWith("src_") ? `${publicUrl}/#/sorgente/${encodeURIComponent(base)}` : `${publicUrl}/#/p/${encodeURIComponent(base)}${anchor && !/^c\d+$/.test(anchor) ? `/${encodeURIComponent(anchor)}` : ""}`;
   };
   // mentions in a model answer must not notify anybody
   const safe = text.replace(/@(?=[\w.-])/g, "@​").trim();

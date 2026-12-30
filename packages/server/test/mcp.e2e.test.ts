@@ -286,6 +286,12 @@ describe("MCP server", () => {
     const diary = text(await journal({ action: "leggi" }));
     expect(diary).toContain("## Aperto\n- Firma del contratto");
     expect(diary.indexOf("Giornata")).toBeLessThan(diary.indexOf("Sessione"));
+    // a person raised the day note: the agent neither rewrites it nor lowers it
+    await sql!`update pages set classification = 2 where vault_id = ${v.id} and path = ${jd!.path}`;
+    const raised = await journal({ action: "giornata", fatto: ["Riscritta"], links: [`Acme ${run}`] });
+    expect(raised.isError).toBe(true);
+    expect((await sql!`select classification, body from pages where vault_id = ${v.id} and path = ${jd!.path}`)[0]).toEqual({ classification: 2, body: jd!.body });
+    await sql!`update pages set classification = 1 where vault_id = ${v.id} and path = ${jd!.path}`;
     // the day note of another account is a second page: the first one is not replaced
     const { client: colleague } = await account(["read", "write"], [v.id], 1);
     const day2 = await colleague.callTool({ name: "brain_journal", arguments: { vault: `mcpv-${run}`, action: "giornata", fatto: ["Altro lavoro"], links: [`Acme ${run}`] } });

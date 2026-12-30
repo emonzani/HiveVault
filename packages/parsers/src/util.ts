@@ -111,11 +111,15 @@ export function describeTable(head: string[], body: unknown[][], o: { maxRows?: 
   };
 }
 
+/** The character of a numeric entity; an invalid code point stays as it is written. */
+const codePoint = (entity: string, n: number) => (n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : entity);
+
 export const xmlText = (s: string) =>
   s
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
     .replace(/&apos;/g, "'")
-    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+    .replace(/&#(\d+);/g, (e, n) => codePoint(e, Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (e, n) => codePoint(e, parseInt(n, 16)))
     .replace(/&amp;/g, "&");

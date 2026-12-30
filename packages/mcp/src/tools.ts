@@ -974,6 +974,9 @@ export async function brainJournal(
       title += ` (${ctx.account.name})`;
       path = `inbox/diario/giornate/${day}-${slugify(ctx.account.name)}.md`;
     }
+    // a person raised its classification above the agent: the agent does not rewrite it, nor lower it
+    const [own] = await ctx.sql<{ c: number }[]>`select classification as c from pages where vault_id = ${v.id} and path = ${path}`;
+    if (own && own.c > MCP_MAX_CLASSIFICATION) throw new ToolError("La nota di giornata di oggi non è riscrivibile da questo account: una persona ne ha cambiato la classificazione. Usa action «sessione».");
     const sessions = await ctx.sql<{ title: string }[]>`
       select title from pages where vault_id = ${v.id} and type = ${JOURNAL_TYPE} and frontmatter->>'journal' = 'sessione' and path like ${`inbox/diario/sessioni/sessione-${day}-%`} order by path`;
     extra = `\n\n## Sessioni\n${sessions.length ? sessions.map((x) => `- [[${x.title}]]`).join("\n") : "- Nessuna nota di sessione oggi."}`;

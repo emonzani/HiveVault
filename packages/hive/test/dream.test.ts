@@ -33,6 +33,11 @@ describe("night window", () => {
     expect(nightOf(new Date(2026, 9, 29, 3, 0), w)).toBe("2026-10-28");
     expect(nightOf(new Date(2026, 9, 28, 22, 30), w)).toBe("2026-10-28");
   });
+  it("the same start and end is the whole day", () => {
+    for (const h of [0, 12, 23]) expect(inWindow(new Date(2026, 9, 28, h, 0), "00:00-00:00")).toBe(true);
+    expect(nightOf(new Date(2026, 9, 29, 3, 0), "22:00-22:00")).toBe("2026-10-28");
+    expect(nightOf(new Date(2026, 9, 29, 3, 0), "00:00-00:00")).toBe("2026-10-29");
+  });
 });
 
 describe("dream cycle", () => {

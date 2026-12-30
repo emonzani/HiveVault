@@ -118,6 +118,33 @@ describe("hive promotion", () => {
     expect(await hivePage(space.id)).toBeUndefined();
   });
 
+  db()("a conflict that the cells solve by themselves leaves the queue, and comes back with the same values", async () => {
+    const a = await vaults!.create({ kind: "cell", slug: `hra-${run}`, name: "RA" });
+    const b = await vaults!.create({ kind: "cell", slug: `hrb-${run}`, name: "RB" });
+    const space = await vaults!.create({ kind: "space", slug: `hrs-${run}`, name: "R" });
+    const name = `Risolta ${run}`;
+    await pages!.upsert({ vaultId: a.id, markdown: page(name, ["Postazioni: 10", "Sede: Lecce"]) });
+    const pb = await pages!.upsert({ vaultId: b.id, markdown: page(name, ["Postazioni: 12", "Sede: Bari"]) });
+    await setFeeds(sql!, space.id, [{ cellId: a.id }, { cellId: b.id }]);
+    const curator = new Curator(sql!, pages!);
+    const open = async () => (await curator.list([space.id], { kind: "conflict" })).map((i) => i.predicate).sort();
+    await promoteSpace(sql!, pages!, space.id);
+    expect(await open()).toEqual(["postazioni", "sede"]);
+    // one value agrees now, the other is gone from a cell
+    const write = (lines: string[]) => pages!.upsert({ vaultId: b.id, id: pb.page.id, markdown: page(name, lines) });
+    await write(["Postazioni: 10"]);
+    await promoteSpace(sql!, pages!, space.id);
+    expect((await hivePage(space.id))!.body).not.toContain("[!conflict]");
+    expect(await open()).toEqual([]);
+    await write(["Postazioni: 12"]);
+    await promoteSpace(sql!, pages!, space.id);
+    expect(await open()).toEqual(["postazioni"]);
+    // two curators at once: one decision holds, the other is refused
+    const [item] = await curator.list([space.id]);
+    const both = await Promise.allSettled([curator.resolve(item!.id, { choice: "10" }, curatorId), curator.resolve(item!.id, { choice: "12" }, curatorId)]);
+    expect(both.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+  });
+
   db()("many hive pages going at once wait for a curator; confirmed, they go", async () => {
     const cell = await vaults!.create({ kind: "cell", slug: `hcm-${run}`, name: "Cella M" });
     const space = await vaults!.create({ kind: "space", slug: `hsm-${run}`, name: "M" });

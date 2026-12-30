@@ -303,14 +303,17 @@ export function sourceRoutes(app: FastifyInstance, sql: Sql, auth: AuthService, 
       streams.delete(reply.raw);
       stop();
     });
-    const listener = await sql.listen("cb_source", (payload) => {
+    const onSource = (payload: string) => {
       try {
         const e = JSON.parse(payload) as { id: string; vault: string; status: string; level: number; classification?: number };
         if (visible(e)) reply.raw.write(`event: source\ndata: ${JSON.stringify({ id: e.id, vault: e.vault, status: e.status, level: e.level })}\n\n`);
       } catch {
         /* ignore malformed notifications */
       }
-    });
+    };
+    const listener = await sql.listen("cb_source", onSource).catch(() => null);
+    // no database now: the stream ends and the browser tries again, instead of waiting on a mute one
+    if (!listener) return void reply.raw.end();
     const ping = setInterval(() => reply.raw.write(`: ping\n\n`), 25_000);
     // the permissions were read when the stream opened: the browser reconnects (retry) and a
     // revoked session or access no longer gets a stream

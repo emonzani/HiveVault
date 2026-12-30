@@ -70,6 +70,8 @@ interface Extraction {
   tokens: { prompt: number; completion: number };
   turns: number;
   skippedParts: number;
+  /** Parts whose answer was not usable: their facts are missing from the pages. */
+  failedParts: number;
   /**
    * The names of the vault read once for the whole compile: every page write changes the vault
    * version, and reading them again for each entity would load every alias of the vault each time.
@@ -159,7 +161,9 @@ export class Compiler {
     const ms = Date.now() - t0;
     // M20: the text compiled with the model; a reingest that extracts the same text skips the compilation.
     // M14: the time of a model compile, for the estimated wait of the queue.
-    await this.store.update(src.id, { compiled_page: sourcePage, level: 3, status: "compiled" }, model ? { compiledWith: this.o.mode, compiledSha: src.extractedSha, compileMs: ms } : undefined);
+    await this.store.update(src.id, { compiled_page: sourcePage, level: 3, status: "compiled" }, model ? { ...(ex?.failedParts ? {} : { compiledWith: this.o.mode, compiledSha: src.extractedSha }), compileMs: ms } : undefined);
+    // a part the model did not answer for is not in the pages: a reingest and the next version read it again
+    if (ex?.failedParts) await this.sql`update sources set meta = meta - 'compiledWith' - 'compiledSha' where id = ${src.id}`;
     const from = src.classification;
     await this.refreshLevel(src);
     if (src.classification > from) await this.raise([sourcePage, ...result.pages], src.classification);
@@ -348,6 +352,7 @@ export class Compiler {
     const sections = new Map<number, string>();
     const tokens = { prompt: 0, completion: 0 };
     let skippedParts = 0;
+    let failedParts = 0;
     let turns = 0;
     const sourceDate = await this.dateOf(src.id);
     // the parts are independent: with several chat endpoints they run at the same time
@@ -385,7 +390,10 @@ export class Compiler {
         tokens.completion += r.usage.completionTokens;
         for (const [k, v] of parseSections(r.content, new Set(own.map((s) => s.start)))) sections.set(k, v);
         const out = parseExtraction(r.content, new Set(part.map((c) => c.ord)));
-        if (!out) log.warn("extraction not JSON", { source: src.id, part: p.from, finish: r.finishReason });
+        if (!out) {
+          failedParts++;
+          log.warn("extraction not JSON", { source: src.id, part: p.from, finish: r.finishReason });
+        }
         return out ?? [];
       }),
     );
@@ -393,7 +401,7 @@ export class Compiler {
       // by chunk hash: the next version of the document reuses the sentences of unchanged sections
       await this.store.update(src.id, {}, { sections: Object.fromEntries([...sections].map(([ord, t]) => [hashOf.get(ord)!, t])) });
     }
-    return { entities: mergeEntities(lists).slice(0, this.o.maxWrites), sections, map, tokens, turns, skippedParts, names };
+    return { entities: mergeEntities(lists).slice(0, this.o.maxWrites), sections, map, tokens, turns, skippedParts, failedParts, names };
   }
 
   /** Writes the entities of an extraction into their pages. */

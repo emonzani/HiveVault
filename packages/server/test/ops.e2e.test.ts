@@ -233,6 +233,20 @@ describe("ops API", () => {
     );
     expect((await sql!`select classification from chunks where source_id = ${child}`)[0]).toEqual({ classification: 2 });
     expect((await sql!`select classification, version from pages where id = ${page.page.id}`)[0]).toEqual({ classification: 2, version: 2 });
+    // somebody saves the page while its level is raised: their text stays, the page is raised
+    const upsert = pages!.upsert.bind(pages!);
+    const busy = await upsert({ vaultId: v.id, markdown: `---\ntitle: Contesa ${run}\nclassification: interno\n---\nPrima.` });
+    const src2 = ulid();
+    await sql!`insert into sources (id, vault_id, sha256, name, mime, size, status, compiled_page) values (${src2}, ${v.id}, ${"b".repeat(64)}, 'q.txt', 'text/plain', 5, 'ready', ${busy.page.id})`;
+    pages!.upsert = async (i) => {
+      pages!.upsert = upsert;
+      await upsert({ vaultId: v.id, id: busy.page.id, path: busy.page.path, frontmatter: busy.page.frontmatter, body: "Salvata da una persona." });
+      return upsert(i);
+    };
+    expect((await admin.call("PATCH", `/api/admin/sources/${src2}`, { classification: 2 })).json()).toMatchObject({ pagesRaised: [busy.page.id] });
+    expect(await PageStore.get(sql!, busy.page.id)).toMatchObject({ classification: 2, body: expect.stringContaining("Salvata da una persona.") });
+    await sql!`delete from sources where id = ${src2}`;
+    expect((await admin.call("GET", "/api/admin/stats/constructor")).statusCode).toBe(404);
     // lowering the source never lowers the page
     expect((await admin.call("PATCH", `/api/admin/sources/${parent}`, { classification: 0 })).json()).not.toHaveProperty("pagesRaised");
     expect((await sql!`select classification from pages where id = ${page.page.id}`)[0]).toEqual({ classification: 2 });

@@ -152,7 +152,8 @@ const minutes = (d: Date) => d.getHours() * 60 + d.getMinutes();
 export function inWindow(d: Date, w: string): boolean {
   const { start, end } = parseWindow(w);
   const t = minutes(d);
-  return start <= end ? t >= start && t < end : t >= start || t < end;
+  // the same start and end ("00:00-00:00") is the whole day, not an empty window
+  return start < end ? t >= start && t < end : t >= start || t < end;
 }
 /** Next start of the window after `d` (strictly later). */
 export function nextWindowStart(d: Date, w: string): Date {
@@ -166,7 +167,7 @@ export function nextWindowStart(d: Date, w: string): Date {
 export function nightOf(d: Date, w: string): string {
   const { start, end } = parseWindow(w);
   const s = new Date(d);
-  if (start > end && minutes(d) < end) s.setDate(s.getDate() - 1);
+  if (start >= end && minutes(d) < end) s.setDate(s.getDate() - 1);
   return `${s.getFullYear()}-${String(s.getMonth() + 1).padStart(2, "0")}-${String(s.getDate()).padStart(2, "0")}`;
 }
 

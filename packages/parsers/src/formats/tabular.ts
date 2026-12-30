@@ -5,10 +5,12 @@ import { decodeText, describeTable } from "../util.ts";
 
 export const csvParser: Parser = {
   id: "csv",
-  version: "2",
+  // 3: a first header cell left empty moved every title one column to the left
+  version: "3",
   async parse(data) {
     const text = decodeText(data);
-    const r = Papa.parse<string[]>(text.trim(), { delimiter: "", skipEmptyLines: true }); // "" = auto-detect ; , \t |
+    // blank lines around the table go; the tab of an empty first cell stays
+    const r = Papa.parse<string[]>(text.replace(/^(?:[ \t]*\r?\n)+/, "").trimEnd(), { delimiter: "", skipEmptyLines: true }); // "" = auto-detect ; , \t |
     const [header = [], ...rows] = r.data;
     const t = describeTable(header, rows);
     const warnings = r.errors.length ? [`csv_errors:${r.errors.length}`] : [];

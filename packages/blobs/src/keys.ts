@@ -85,7 +85,8 @@ export async function encryptToFile(source: Readable, key: Buffer, file: string)
         for await (const c of encrypted) yield c;
         yield cipher.getAuthTag();
       },
-      createWriteStream(file),
+      // on disk before the rename: a power loss must not leave an empty blob at its address
+      createWriteStream(file, { flush: true }),
     );
   } catch (err) {
     await rm(file, { force: true });

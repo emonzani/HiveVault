@@ -105,9 +105,10 @@ export class Curator {
       }
       if ("custom" in decision && !decision.custom.trim()) throw new CuratorError("Scrivi il valore corretto.");
     }
-    await this.sql`
+    const r = await this.sql`
       update curator_items set status = 'resolved', resolution = ${this.sql.json(decision as never)}, resolved_by = ${by}, resolved_at = now()
-      where id = ${id}`;
+      where id = ${id} and status = 'open'`;
+    if (!r.count) throw new CuratorError("La voce non è più aperta."); // another curator decided meanwhile
     if (item.kind === "conflict") await promoteSpace(this.sql, this.pages, item.spaceId, { subjects: [item.subject] });
     // a page to review, confirmed: it counts as checked from today
     if (item.kind === "review" && typeof item.data.pageId === "string") await verifyPage(this.sql, this.pages, item.data.pageId, by).catch((e) => (e instanceof CuratorError ? null : Promise.reject(e)));
@@ -146,11 +147,12 @@ export class Curator {
     if (!item) throw new CuratorError("Voce non trovata.");
     if (item.status !== "open") throw new CuratorError("La voce non è più aperta.");
     // a dismissed conflict keeps every value, like `keepAll`
-    await this.sql`
+    const r = await this.sql`
       update curator_items set status = ${item.kind === "conflict" ? "resolved" : "dismissed"},
              resolution = ${this.sql.json((item.kind === "conflict" ? { keepAll: true, note: note ?? null } : { note: note ?? null }) as never)},
              resolved_by = ${by}, resolved_at = now()
-      where id = ${id}`;
+      where id = ${id} and status = 'open'`;
+    if (!r.count) throw new CuratorError("La voce non è più aperta.");
     if (item.kind === "conflict") await promoteSpace(this.sql, this.pages, item.spaceId, { subjects: [item.subject] });
     return (await this.get(id))!;
   }

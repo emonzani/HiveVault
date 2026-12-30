@@ -93,6 +93,17 @@ describe("import sync", () => {
     expect(removed).toEqual([gone.source_id]);
     expect(j.stats).toMatchObject({ gone: 1, removed: 1, goneHeld: 0, replaced: 1, incomplete: false });
 
+    // the file goes back to its first text: that source is current again, the second one is replaced
+    await writeFile(file(0), `# Contratto 0\n\nTesto del contratto numero 0, esecuzione ${run}.\n`);
+    await utimes(file(0), new Date(), new Date(Date.now() + 10_000));
+    t = Date.now();
+    await imports!.rescan(job.id);
+    await waitDone(job.id, t);
+    expect((await sourceOf(job.id, "contratto-0.md")).source_id).toBe(before.source_id);
+    const metaOf = async (id: string | null) => (await sql!<{ meta: { replacedBy?: string } }[]>`select meta from sources where id = ${id}`)[0]!.meta;
+    expect(await metaOf(before.source_id)).not.toHaveProperty("replacedBy");
+    expect((await metaOf(after.source_id)).replacedBy).toBe(before.source_id);
+
     // six files at once: more than a fifth of the vault, the removal waits for a person
     for (let i = 2; i < 8; i++) await unlink(file(i));
     t = Date.now();

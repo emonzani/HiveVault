@@ -26,6 +26,8 @@ afterAll(async () => {
 /** Scripted model: one company per part (the first "Ditta ..." of the text), one sentence per listed section. */
 function scripted() {
   const parts: string[] = [];
+  /** A part with this text gets an answer that is not JSON. */
+  const broken = { on: "" };
   const chat = new MockEndpoint({
     kind: "chat",
     id: `json-${run}`,
@@ -33,6 +35,7 @@ function scripted() {
       const user = String(req.messages.at(-1)?.content ?? "");
       const text = user.slice(user.indexOf("Testo:"));
       parts.push(text);
+      if (broken.on && text.includes(broken.on)) return { content: "Non posso rispondere.", usage: { promptTokens: 100, completionTokens: 5 } };
       const chunk = Number(/\[c(\d+)\]/.exec(text)?.[1] ?? 0);
       const company = /(Ditta [A-Z][a-z]+(?: [A-Z][a-z]+)*)/.exec(text)?.[1];
       const sections = [...user.matchAll(/^- \[c(\d+)\] (.+)$/gm)].map((m) => ({ chunk: Number(m[1]), text: `La sezione ${m[2]} descrive le condizioni.` }));
@@ -40,11 +43,11 @@ function scripted() {
       return { content: JSON.stringify({ entities, sections }), usage: { promptTokens: 100, completionTokens: 20 } };
     },
   });
-  return { chat, parts };
+  return { chat, parts, broken };
 }
 
 async function setup(slug: string, readTokens = 3000) {
-  const { chat, parts } = scripted();
+  const { chat, parts, broken } = scripted();
   const dispatcher = new ModelDispatcher({ expected: {} });
   await dispatcher.addEndpoint(chat);
   const store = new SourceStore(sql!, new FsBlobStore(await mkdtemp(path.join(os.tmpdir(), "cb-versions-")), randomBytes(32)));
@@ -57,7 +60,7 @@ async function setup(slug: string, readTokens = 3000) {
     await store.writeChunks(s, text, "italian", { minTokens: 1, targetTokens: 40, maxTokens: 60 });
     return (await store.get(s.id))!;
   };
-  return { compiler, pages, vault, source, parts, store };
+  return { compiler, pages, vault, source, parts, store, broken };
 }
 
 const manual = (last: string) =>
@@ -114,6 +117,24 @@ describe("compiler: duplicates, map, versions", () => {
     // another document with the same name but another path is not a version
     const other = await t.source("manuale.md", manual("Altro testo."), { path: "/import/altro/manuale.md" });
     expect((await t.compiler.compile(other)).skippedParts).toBe(0);
+  });
+
+  db()("a part the model did not answer for is read again: the compile is not recorded as whole", { timeout: 60_000 }, async () => {
+    const t = await setup("brk", 120);
+    const s = await t.source("rotto.md", manual("Fine."), { path: "/import/rotto.md" });
+    await t.store.update(s.id, { extracted_sha: "f".repeat(64) });
+    const src = (await t.store.get(s.id))!;
+    await t.compiler.compile(src);
+    expect((await t.store.get(s.id))!.meta).toMatchObject({ compiledWith: "extract", compiledSha: "f".repeat(64) });
+    t.broken.on = "Ditta Epsilon";
+    await t.compiler.compile(src);
+    const meta = (await t.store.get(s.id))!.meta;
+    expect(meta).not.toHaveProperty("compiledSha");
+    expect(meta).not.toHaveProperty("compiledWith");
+    // the next version reads every part, also the unchanged ones
+    t.broken.on = "";
+    const v2 = await t.source("rotto.md", manual("Aggiunta una clausola."), { path: "/import/rotto.md" });
+    expect((await t.compiler.compile(v2)).skippedParts).toBe(0);
   });
 });
 

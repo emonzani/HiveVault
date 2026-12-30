@@ -387,6 +387,8 @@ export function defineConnectorTask(d: ConnectorDeps): ConnectorTask {
       const t = await submitTask(sql, d.ingestTask, { sourceId: source.id }, { requestId: `ingest:${source.id}:${source.sha256}`, priority: 2 });
       await sql`update sources set task_id = ${t.id} where id = ${source.id} and task_id is null`;
     }
+    // the file came back to an earlier content: that source is current again
+    if (!created) await sql`update sources set meta = meta - 'replacedBy' where id = ${source.id} and meta ? 'replacedBy'`;
     if (item.prev && item.prev !== source.id) {
       await sql`update sources set meta = meta || ${sql.json({ replacedBy: source.id } as never)}
                 where id = ${item.prev} and not exists (select 1 from connector_items where source_id = ${item.prev} and status <> 'gone' and not (connector_id = ${c.id} and key = ${item.key}))`;

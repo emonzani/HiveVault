@@ -328,6 +328,6 @@ export function projectRoutes(app: FastifyInstance, sql: Sql, auth: AuthService,
 }
 
 function sectionOf(s: string): ProjectSection {
-  if (!(s in PROJECT_SECTIONS)) throw new AuthError("not_found", `Sezione sconosciuta. Sezioni: ${SECTIONS.join(", ")}.`);
+  if (!Object.hasOwn(PROJECT_SECTIONS, s)) throw new AuthError("not_found", `Sezione sconosciuta. Sezioni: ${SECTIONS.join(", ")}.`);
   return s as ProjectSection;
 }

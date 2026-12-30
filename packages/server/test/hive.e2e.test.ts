@@ -215,4 +215,17 @@ describe("near-duplicate pairs in the curator queue", () => {
     expect((await cur.call("GET", "/api/curator/counts")).json().byVault[v.id] ?? 0).toBe(before);
     expect((await cur.call("POST", `/api/curator/${it.id}/dismiss`, {})).statusCode).toBe(404);
   });
+
+  db()("an item on a page above the curator's clearance is not counted either", async () => {
+    const v = await vaults!.create({ kind: "space", slug: `hct-${run}`, name: "CT" });
+    const cur = await user("member", [[v.id, "curate"]]); // clearance 3
+    const p = await pages!.upsert({ vaultId: v.id, markdown: md(`Riservata ${run}`, ["Sede: Bari"]) });
+    const it = await upsertCuratorItem(sql!, v.id, "review", `rev-${run}`, "Riservata", null, { pageId: p.page.id });
+    await sql!`update curator_items set page_id = ${p.page.id} where id = ${it.id}`;
+    const state = async () => [(await cur.call("GET", `/api/curator?vault=${v.id}`)).json().length, (await cur.call("GET", "/api/curator/counts")).json().byVault[v.id] ?? 0];
+    expect(await state()).toEqual([1, 1]);
+    await sql!`update principals set clearance = 1 where name like ${`h${run}-%`}`;
+    await sql!`update pages set classification = 2 where id = ${p.page.id}`;
+    expect(await state()).toEqual([0, 0]);
+  });
 });

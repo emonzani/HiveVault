@@ -138,7 +138,15 @@ export function hiveRoutes(app: FastifyInstance, sql: Sql, auth: AuthService, d:
     // the open items the caller cannot read are not counted (the list hides them)
     const pairs = (await Promise.all(PAIR_KINDS.map((kind) => d.curator.list(ids, { status: "open", kind, limit: 1000 })))).flat();
     const hidden = await hiddenPairs(a, pairs);
-    for (const i of pairs) if (hidden.has(i.id) && counts[i.spaceId]) counts[i.spaceId]!--;
+    // the same for items tied to a page: one above the caller's clearance is not in their list
+    const tied = await sql<{ id: string; spaceId: string; pageId: string }[]>`
+      select id, space_id as "spaceId", page_id as "pageId" from curator_items where space_id = any(${ids}) and status = 'open' and page_id is not null`;
+    const tiedPages = [...new Set(tied.map((i) => i.pageId))];
+    const visible = new Set(
+      tiedPages.length ? (await withReader(sql, Access.toReader(a.ctx), (tx) => tx<{ id: string }[]>`select id from pages where id = any(${tiedPages})`)).map((r) => r.id) : [],
+    );
+    const unseen = new Map([...pairs.filter((i) => hidden.has(i.id)), ...tied.filter((i) => !visible.has(i.pageId))].map((i) => [i.id, i.spaceId]));
+    for (const space of unseen.values()) if (counts[space]) counts[space]!--;
     return { total: Object.values(counts).reduce((a, b) => a + b, 0), byVault: counts, curates: ids.length > 0 };
   });
 

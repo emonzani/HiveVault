@@ -1,6 +1,7 @@
 import JSZip from "jszip";
 import mammoth from "mammoth";
 import TurndownService from "turndown";
+import { checkOffice } from "../inflate.ts";
 import type { Parser } from "../types.ts";
 import { xmlText } from "../util.ts";
 
@@ -67,8 +68,9 @@ export const docxParser: Parser = {
   id: "docx",
   version: "1",
   async parse(data) {
-    const { value: html, messages } = await mammoth.convertToHtml({ buffer: data });
     const zip = await JSZip.loadAsync(data);
+    await checkOffice(zip, data.length);
+    const { value: html, messages } = await mammoth.convertToHtml({ buffer: data });
     const props = await coreProps(zip);
     const markdown = turndown.turndown(html).replace(/\n{3,}/g, "\n\n").trim();
     const { title, ...meta } = props;
@@ -126,6 +128,7 @@ export const pptxParser: Parser = {
   version: "3",
   async parse(data) {
     const zip = await JSZip.loadAsync(data);
+    await checkOffice(zip, data.length);
     const slideFiles = Object.keys(zip.files)
       .filter((f) => /^ppt\/slides\/slide\d+\.xml$/.test(f))
       .sort((a, b) => Number(/(\d+)\.xml$/.exec(a)![1]) - Number(/(\d+)\.xml$/.exec(b)![1]));

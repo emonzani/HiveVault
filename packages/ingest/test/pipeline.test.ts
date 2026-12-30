@@ -3,6 +3,7 @@ import http from "node:http";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import JSZip from "jszip";
 import { afterAll, describe, expect, it } from "vitest";
 import { FsBlobStore } from "@cb/blobs";
 import { EmbeddingIndexer, PageStore, SearchEngine, VaultStore } from "@cb/brain";
@@ -81,10 +82,11 @@ const vault = async (slug: string) => new VaultStore(sql!, DIMS).create({ kind: 
 async function settle(vaultId: string, timeoutMs = 60_000) {
   const end = Date.now() + timeoutMs;
   for (;;) {
+    // first the sources without a task: one that gets its task between the two reads is seen open below
+    const [u] = await sql!<{ n: number }[]>`select count(*)::int as n from sources where vault_id = ${vaultId} and task_id is null`;
     const [r] = await sql!<{ open: number }[]>`
       select count(*)::int as open from sources s join tasks t on t.id = s.task_id
       where s.vault_id = ${vaultId} and t.status not in ('done', 'failed', 'cancelled')`;
-    const [u] = await sql!<{ n: number }[]>`select count(*)::int as n from sources where vault_id = ${vaultId} and task_id is null`;
     if (r!.open === 0 && u!.n === 0) return;
     if (Date.now() > end) throw new Error("ingestion did not finish");
     await new Promise((res) => setTimeout(res, 100));
@@ -310,6 +312,30 @@ describe("sources after a failure or a change", () => {
     await settle(v.id);
     expect(await store!.get(first.source.id)).toMatchObject({ status: "embedded", level: 2 });
     expect((await sql!`select 1 from chunks where vault_id = ${v.id}`).length).toBeGreaterThan(0);
+  });
+
+  db()("archives inside archives stop at the limit of the whole tree", async () => {
+    const v = await vault("ing-tree");
+    const zipOf = async (files: Record<string, string | Buffer>) => {
+      const z = new JSZip();
+      for (const [n, d] of Object.entries(files)) z.file(n, d);
+      return z.generateAsync({ type: "nodebuffer" });
+    };
+    const inner = (k: string) => zipOf(Object.fromEntries([1, 2, 3].map((i) => [`${k}${i}.txt`, `Testo ${k} ${i} ${run}`])));
+    const outer = await zipOf({ "a.zip": await inner("a"), "b.zip": await inner("b") });
+    const limited = defineIngestTask({ store: store!, parse: (d, n) => parseFile(d, n), indexer: () => null, compiler: compiler!, name: `ingest-tree-${run}`, treeLimits: { files: 5, bytes: 1024 ** 3 } });
+    const own = new TaskEngine(sql!, { pollMs: 50, concurrency: 1 }).register(limited);
+    await own.start();
+    try {
+      await new IngestService(sql!, store!, own, limited, undefined, { compileUploads: false }).upload(v.id, outer, "fuori.zip", null, "system");
+      await settle(v.id);
+      // the outer archive, the two inside it, and the two files left by the limit of five
+      const rows = await sql!<{ name: string; warnings: string[] | null }[]>`select name, meta->'warnings' as warnings from sources where vault_id = ${v.id}`;
+      expect(rows).toHaveLength(5);
+      expect(rows.some((r) => r.warnings?.includes("tree_limit"))).toBe(true);
+    } finally {
+      await own.stop();
+    }
   });
 
   db()("chunks take the classification of the source now, not the one read when the phase began", async () => {

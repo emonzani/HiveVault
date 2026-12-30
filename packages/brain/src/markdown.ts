@@ -117,6 +117,14 @@ export function extractCitations(body: string): Citation[] {
   return out;
 }
 
+/**
+ * The text without its citations and the space before each. The closing "]" is optional and
+ * checked, as in `extractCitations`: linear time on a long run of unclosed "^[".
+ */
+export function stripCitations(text: string): string {
+  return text.replace(/\s?\^\[[^\]\n]*(\])?/g, (m, close?: string) => (close ? "" : m));
+}
+
 // ---------------------------------------------------------------------------
 // Sections and blocks
 // ---------------------------------------------------------------------------

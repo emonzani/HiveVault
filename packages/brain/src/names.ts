@@ -81,7 +81,7 @@ const CODE_TEXT = 20_000;
  */
 export function documentCodes(title: string, text: string): string[] {
   text = text.slice(0, CODE_TEXT);
-  const parts = title.split(/\s+[-–—]\s+/);
+  const parts = title.split(/(?<!\s)\s+[-–—]\s+/); // from the first space of a run only: linear time
   if (parts.length < 2) return [];
   const code = parts[0]!.trim();
   if (!CODE.test(code) || code.length > 40) return [];

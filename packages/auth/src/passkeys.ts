@@ -16,6 +16,7 @@ import {
 } from "@simplewebauthn/server";
 import type { Sql } from "@cb/db";
 import { newId } from "@cb/shared";
+import type { KeyedHash } from "./crypto.ts";
 import { AuthError } from "./errors.ts";
 
 export interface WebAuthnConfig {
@@ -41,6 +42,7 @@ export class Passkeys {
   constructor(
     private readonly sql: Sql,
     private readonly cfg: WebAuthnConfig,
+    private readonly decoy: KeyedHash,
   ) {}
 
   private async saveChallenge(purpose: "passkey-register" | "passkey-login", principalId: string | null, challenge: string): Promise<string> {
@@ -110,12 +112,16 @@ export class Passkeys {
     let principalId: string | null = null;
     let allow: { id: string; transports: AuthenticatorTransportFuture[] }[] = [];
     if (username) {
-      const [p] = await this.sql<{ id: string }[]>`select id from principals where name = ${username.trim().toLowerCase()}`;
+      const name = username.trim().toLowerCase();
+      const [p] = await this.sql<{ id: string }[]>`select id from principals where name = ${name}`;
       principalId = p?.id ?? null;
       if (p) {
         const rows = await this.sql<{ id: string; transports: string[] }[]>`select id, transports from passkeys where principal_id = ${p.id}`;
         allow = rows.map((r) => ({ id: r.id, transports: r.transports as AuthenticatorTransportFuture[] }));
       }
+      // the answer is public: a name without passkeys, or without an account, gets a credential
+      // that does not exist (always the same one), so the list does not say who has an account
+      if (!allow.length) allow = [{ id: Buffer.from(this.decoy.hex(name), "hex").toString("base64url"), transports: ["internal", "hybrid"] }];
     }
     const options = await generateAuthenticationOptions({ rpID: this.cfg.rpId, allowCredentials: allow, userVerification: "preferred" });
     return { challengeId: await this.saveChallenge("passkey-login", principalId, options.challenge), options };

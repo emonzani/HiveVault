@@ -317,9 +317,11 @@ export function crosslinkBody(
   // positions that must not change: code, [[links]], [md](links), ^[citations], headings, callout markers
   let masked = maskCode(body);
   const blank = (re: RegExp) => (masked = masked.replace(re, (m) => " ".repeat(m.length)));
-  blank(/!?\[\[[^\]\n]*\]\]/g);
-  blank(/\^\[[^\]\n]*\]/g);
-  blank(/\[[^\]\n]*\]\([^)\n]*\)/g);
+  // the closing part is optional and checked: a run of unclosed "[[" is read once (linear time)
+  const blankClosed = (re: RegExp) => (masked = masked.replace(re, (m, close?: string) => (close ? " ".repeat(m.length) : m)));
+  blankClosed(/!?\[\[[^\]\n]*(\]\])?/g);
+  blankClosed(/\^\[[^\]\n]*(\])?/g);
+  blankClosed(/\[[^\]\n]*(?:\](?:\([^)\n]*(\))?)?)?/g);
   blank(/^#{1,6}[^\n]*$/gm);
   blank(/\[![a-z-]+\][^\n]*/gi);
   blank(/https?:\/\/\S+/g);

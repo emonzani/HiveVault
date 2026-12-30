@@ -148,7 +148,13 @@ describe("EgressGuard", () => {
       expect(isNonPublicAddress(ip)).toBe(true);
     }
     for (const ip of ["10.1.2.3", "::1", "fd00::1", "::ffff:10.0.0.1"]) expect(isNonPublicAddress(ip)).toBe(true);
-    for (const ip of ["8.8.8.8", "2a00:1450::1", "::ffff:808:808", "::ffff:8.8.8.8", "::c0a8:b226"]) expect(isNonPublicAddress(ip)).toBe(false);
+    for (const ip of ["8.8.8.8", "2a00:1450::1", "::ffff:808:808", "::ffff:8.8.8.8"]) expect(isNonPublicAddress(ip)).toBe(false);
+  });
+
+  it("follows the IPv4 address inside NAT64 and 6to4, and refuses IPv6 outside the global range (SSRF)", () => {
+    for (const ip of ["64:ff9b::7f00:1", "64:ff9b::192.168.1.1", "2002:c0a8:0101::1", "2002:7f00:1::"]) expect(isNonPublicAddress(ip), ip).toBe(true);
+    for (const ip of ["fe90::1", "febf::1%eth0", "fec0::1", "::c0a8:0101", "::", "100::1", "ff02::1"]) expect(isNonPublicAddress(ip), ip).toBe(true);
+    for (const ip of ["64:ff9b::808:808", "2002:808:808::1", "2606:4700::1111"]) expect(isNonPublicAddress(ip), ip).toBe(false);
   });
 });
 

@@ -13,7 +13,7 @@
  */
 import { createHash } from "node:crypto";
 import type { Sql } from "@cb/db";
-import { extractCitations, maskCode, normalizeTitle, PERSONAL, sections } from "@cb/brain";
+import { extractCitations, maskCode, normalizeTitle, PERSONAL, sections, stripCitations } from "@cb/brain";
 import { newId } from "@cb/shared";
 
 export const NOTE = "_";
@@ -61,8 +61,11 @@ const PREFIXES = Object.keys(SYNONYMS)
   .filter((k) => k.includes(" "))
   .sort((a, b) => b.length - a.length);
 
+/** Wikilinks become their label. No part of a link holds "[": a run of unclosed "[[" is read once. */
+const linkText = (s: string) => s.replace(/!?\[\[([^[\]|#]*)(?:#[^[\]|]*)?(?:\|([^[\]]*))?\]\]/g, (_m, t: string, d?: string) => d ?? t);
+
 export function normalizePredicate(label: string): string {
-  const n = normalizeTitle(label.replace(/\[\[([^\]|#]*)(?:#[^\]|]*)?(?:\|([^\]]*))?\]\]/g, (_m, t: string, d?: string) => d ?? t));
+  const n = normalizeTitle(linkText(label));
   if (SYNONYMS[n]) return SYNONYMS[n];
   const k = PREFIXES.find((p) => n.startsWith(`${p} `));
   return k ? `${SYNONYMS[k]}${n.slice(k.length)}` : n;
@@ -70,8 +73,7 @@ export function normalizePredicate(label: string): string {
 
 /** Plain text of a value: wikilinks become their label, numbers lose thousand separators. */
 export function normalizeValue(value: string): string {
-  const plain = value
-    .replace(/!?\[\[([^\]|#]*)(?:#[^\]|]*)?(?:\|([^\]]*))?\]\]/g, (_m, t: string, d?: string) => d ?? t)
+  const plain = linkText(value)
     .replace(/(\d)[.\s](?=\d{3}\b)/g, "$1")
     .replace(/(\d),(\d)/g, "$1.$2");
   return normalizeTitle(plain);
@@ -93,7 +95,7 @@ function dateOf(text: string): string | null {
 }
 
 /** "250 postazioni", "1.200 utenti": a number followed by a counted noun. */
-const COUNT = /(?<![\w.,])(\d{1,3}(?:[.\s]\d{3})+|\d+)\s+(?:\*\*)?([a-zàèéìòù][a-zàèéìòù]{3,})/i;
+const COUNT = /(?<![\w.,])(\d{1,3}(?:[.\s]\d{3}){1,8}|\d+)\s+(?:\*\*)?([a-zàèéìòù][a-zàèéìòù]{3,})/i;
 /** Nouns that follow a number but do not name what is counted. */
 const NOT_COUNTED = new Set(["euro", "mese", "mesi", "anni", "anno", "giorni", "giorno", "volte", "percento", "circa", "settimane", "ore"]);
 
@@ -105,12 +107,11 @@ export function extractClaims(body: string): ExtractedClaim[] {
     if (!CURRENT.test(s.title)) continue;
     const text = body.slice(s.start, s.end);
     for (const line of text.split("\n")) {
-      const m = /^\s*[-*+]\s+(?:\[[ xX]\]\s+)?(.+?)\s*$/.exec(line);
+      const m = /^\s*[-*+]\s+(?:\[[ xX]\]\s+)?(.+)$/.exec(line);
       if (!m) continue;
       const raw = m[1]!;
       const cites = extractCitations(raw).map((c) => c.ref);
-      const clean = raw
-        .replace(/\s?\^\[[^\]\n]*\]/g, "")
+      const clean = stripCitations(raw)
         .replace(/\*\*|__/g, "")
         .replace(/\s+/g, " ")
         .trim();

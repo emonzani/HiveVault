@@ -1,13 +1,13 @@
 import JSZip from "jszip";
+import { archiveBudget, inflateMember } from "../inflate.ts";
 import type { OcrProvider, Parser } from "../types.ts";
 
 /**
  * ZIP archive: every file becomes a child source. Limits protect against zip bombs:
- * at most `MAX_ENTRIES` files and `MAX_TOTAL` bytes after decompression; a member whose
- * declared size is too large is skipped.
+ * at most `MAX_ENTRIES` files and `archiveBudget` bytes, counted during the decompression; a
+ * member that is too large is skipped.
  */
 const MAX_ENTRIES = 10_000;
-const MAX_TOTAL = 2 * 1024 ** 3;
 const MAX_MEMBER = 500 * 1024 ** 2;
 
 export const zipParser: Parser = {
@@ -20,20 +20,22 @@ export const zipParser: Parser = {
     const warnings: string[] = [];
     if (files.length > MAX_ENTRIES) warnings.push(`too_many_entries:${files.length}`);
     const attachments = [];
-    let total = 0;
+    const budget = archiveBudget(data.length);
+    let total = 0; // bytes inflated, skipped members included
     for (const f of files.slice(0, MAX_ENTRIES)) {
       const declared = (f as unknown as { _data?: { uncompressedSize?: number } })._data?.uncompressedSize ?? 0;
-      if (declared > MAX_MEMBER || total + declared > MAX_TOTAL) {
+      if (declared > MAX_MEMBER || total + declared > budget) {
         warnings.push(`skipped_large:${f.name}`);
         continue;
       }
-      const buf = await f.async("nodebuffer");
-      total += buf.length;
-      if (total > MAX_TOTAL) {
+      const left = budget - total;
+      const r = await inflateMember(f, Math.min(left, MAX_MEMBER));
+      total += r.size;
+      if (r.data) attachments.push({ name: f.name, data: r.data });
+      else if (r.size > left) {
         warnings.push("archive_limit_reached");
         break;
-      }
-      attachments.push({ name: f.name, data: buf });
+      } else warnings.push(`skipped_large:${f.name}`);
     }
     return {
       markdown: `Archivio ZIP "${ctx.name}" con ${files.length} file:\n\n${files.slice(0, 500).map((f) => `- ${f.name}`).join("\n")}`,

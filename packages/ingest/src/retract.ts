@@ -21,7 +21,8 @@ export interface Stripped {
   remaining: number;
 }
 
-const CITE = /\s?\^\[([^\]\n]+)\]/g;
+/** Citations of a text; the closing "]" is optional and checked (linear time, see `extractCitations`). */
+const cited = (text: string) => [...text.matchAll(/\s?\^\[([^\]\n]+)(\])?/g)].filter((m) => m[2]);
 const sourceOf = (ref: string) => ref.split("#")[0]!.trim();
 const CALLOUT = /^>\s*\[!conflict\]\s*(.*)$/i;
 const QUOTED_ITEM = /^>\s*[-*]\s+(.*)$/;
@@ -35,7 +36,7 @@ export function stripSources(body: string, ids: Set<string>): Stripped {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
     // citations inside code are text, not citations
-    const refs = [...masked[i]!.matchAll(CITE)].map((m) => ({ at: m.index!, len: m[0].length, source: sourceOf(m[1]!) }));
+    const refs = cited(masked[i]!).map((m) => ({ at: m.index!, len: m[0].length, source: sourceOf(m[1]!) }));
     const hit = refs.filter((r) => ids.has(r.source));
     if (!hit.length) {
       out.push(line);
@@ -48,17 +49,17 @@ export function stripSources(body: string, ids: Set<string>): Stripped {
     let kept = line;
     for (const r of [...hit].sort((a, b) => b.at - a.at)) kept = kept.slice(0, r.at) + kept.slice(r.at + r.len);
     citations += hit.length;
-    out.push(kept.replace(/\s+$/, ""));
+    out.push(kept.trimEnd());
   }
   const text = fixConflicts(out).join("\n").replace(/\n{3,}/g, "\n\n");
-  const remaining = [...maskCode(text).matchAll(CITE)].length;
+  const remaining = cited(maskCode(text)).length;
   return { body: text, lines: removed, citations, remaining };
 }
 
 /** Conflict blocks after the strip: one value left is a bullet, none is nothing. */
 function fixConflicts(lines: string[]): string[] {
   const out: string[] = [];
-  const labels = new Set(lines.map((l) => /^\s*[-*]\s+([^:\n]+):/.exec(l)?.[1]?.trim().toLowerCase()).filter(Boolean));
+  const labels = new Set(lines.map((l) => /^\s*[-*]\s+([^\s:][^:\n]*):/.exec(l)?.[1]?.trim().toLowerCase()).filter(Boolean));
   for (let i = 0; i < lines.length; i++) {
     const head = CALLOUT.exec(lines[i]!);
     if (!head) {

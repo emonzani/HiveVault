@@ -78,7 +78,7 @@ export class AuthService {
     this.apiKeys = new ApiKeys(sql);
     this.sessions = new Sessions(sql, cfg.session);
     this.signature = new SignatureLogin(sql, cfg.webauthn.origins, cfg.clientCaPems ?? []);
-    this.passkeys = new Passkeys(sql, cfg.webauthn);
+    this.passkeys = new Passkeys(sql, cfg.webauthn, new KeyedHash(cfg.masterKey, "passkey-decoy"));
     this.lockout = new Lockout(sql, cfg.lockout);
     this.access = new Access(sql);
     this.audit = new AuditLog(sql);

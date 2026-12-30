@@ -273,6 +273,16 @@ describe("signature login", () => {
 });
 
 describe("passkeys", () => {
+  db()("the options do not say whether a name has an account", async () => {
+    const { p } = await enrolledUser();
+    const ids = async (name: string) => (await auth!.passkeys.authenticationOptions(name)).options.allowCredentials!.map((c) => c.id);
+    const [known, unknown, again] = [await ids(p.name), await ids("nessuno-con-questo-nome"), await ids("nessuno-con-questo-nome")];
+    expect(known).toHaveLength(1);
+    expect(unknown).toHaveLength(1);
+    expect(again).toEqual(unknown); // a value that changes would tell the invented ones apart
+    expect(known).not.toEqual(unknown);
+  });
+
   db()("registers a passkey and logs in with it, with and without username", async () => {
     const { p } = await enrolledUser();
     const device = new SoftAuthenticator(ORIGIN, "localhost");

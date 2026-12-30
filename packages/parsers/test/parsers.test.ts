@@ -1,6 +1,7 @@
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { deflateSync } from "node:zlib";
 import JSZip from "jszip";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { generateFormats, type FormatFile } from "../../../bench/corpus/formats.ts";
@@ -293,8 +294,57 @@ describe("detection and safety", () => {
   });
 });
 
+/** A ZIP whose member `name` inflates to `mb` MB; with `lie` both headers declare 10 bytes. */
+const bomb = async (name: string, mb: number, lie: boolean) => {
+  const zip = new JSZip();
+  zip.file(name, Buffer.alloc(mb * 1024 ** 2, 32));
+  const buf = await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE", compressionOptions: { level: 1 } });
+  if (lie) {
+    buf.writeUInt32LE(10, 22); // local header
+    buf.writeUInt32LE(10, buf.lastIndexOf("PK\x01\x02", undefined, "latin1") + 24); // central directory
+  }
+  return buf;
+};
+/** A PDF whose page draws the same stream of `mb` MB twenty times. */
+const pdfBomb = (mb: number) => {
+  const stream = deflateSync(Buffer.alloc(mb * 1024 ** 2, 32), { level: 1 });
+  const objs = ["<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1>>", `<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]/Contents[${"4 0 R ".repeat(20)}]>>`];
+  const head = "%PDF-1.4\n" + objs.map((o, i) => `${i + 1} 0 obj${o}endobj\n`).join("") + `4 0 obj<</Length ${stream.length}/Filter/FlateDecode>>stream\n`;
+  return Buffer.concat([Buffer.from(head), stream, Buffer.from("\nendstream endobj\ntrailer<</Size 5/Root 1 0 R>>\n%%EOF")]);
+};
+
+describe("decompression bombs", () => {
+  it("a ZIP stops at its budget, also when it lies about the size of its members", async () => {
+    const lying = await parseFile(await bomb("a.txt", 300, true), "a.zip");
+    expect(lying.attachments).toEqual([]);
+    expect(lying.warnings).toEqual(["archive_limit_reached"]);
+    const declared = await parseFile(await bomb("a.txt", 300, false), "a.zip");
+    expect(declared.attachments).toEqual([]);
+    expect(declared.warnings).toEqual(["skipped_large:a.txt"]);
+  }, 60_000);
+
+  it.each([
+    ["docx", "word/document.xml"],
+    ["xlsx", "xl/workbook.xml"],
+    ["pptx", "ppt/slides/slide1.xml"],
+  ])("a %s that expands too much is refused before it is read", async (ext, member) => {
+    await expect(parseFile(await bomb(member, 520, true), `a.${ext}`)).rejects.toThrow("limite di decompressione");
+  }, 60_000);
+
+  it("a PDF that asks for gigabytes ends its own process: the pool goes on", async () => {
+    const pool = new ParserPool({ threads: 1, memoryMb: 600 });
+    try {
+      const [bad, good] = await Promise.allSettled([pool.parse(pdfBomb(100), "bomba.pdf"), pool.parse(Buffer.from("testo buono"), "a.txt")]);
+      expect(bad).toMatchObject({ status: "rejected", reason: { message: expect.stringContaining("troppa memoria") } });
+      expect(good).toMatchObject({ status: "fulfilled", value: { markdown: "testo buono" } });
+    } finally {
+      await pool.close();
+    }
+  }, 60_000);
+});
+
 describe("ParserPool", () => {
-  it("parses in worker threads, many files at once", async () => {
+  it("parses in child processes, many files at once", async () => {
     const pool = new ParserPool({ threads: 3 });
     try {
       const pick = files.filter((f) => ["pdf", "docx", "xlsx", "pptx"].includes(f.format)).slice(0, 24);

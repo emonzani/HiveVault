@@ -67,7 +67,8 @@ services:
       retries: 20
 
   pgbouncer:
-    image: edoburu/pgbouncer:latest
+    # PgBouncer 1.26.1, by digest: every installation runs the image that was tested
+    image: edoburu/pgbouncer@sha256:8638aa563607256d3c7440437534195f1066a92b68015d89ae9d6b935b444a6d
     restart: unless-stopped
     depends_on:
       postgres:

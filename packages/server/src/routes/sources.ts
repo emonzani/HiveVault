@@ -14,6 +14,8 @@ const INLINE_TYPES = /^(application\/pdf|image\/(png|jpeg|gif|webp)|text\/(plain
 const str = (max = 200) => ({ type: "string", minLength: 1, maxLength: max }) as const;
 /** An event stream ends after this time; the browser opens a new one with the current permissions. */
 const EVENTS_MAX_MS = 10 * 60_000;
+/** Event streams one account may hold open (one per browser tab). */
+const MAX_STREAMS = 50;
 const notOwner = () => new AuthError("forbidden", "Solo il proprietario del vault personale può usare la classificazione «personale».");
 
 export function sourceRoutes(app: FastifyInstance, sql: Sql, auth: AuthService, ingest: IngestService, o: { uploadMaxBytes: number }): void {
@@ -278,6 +280,7 @@ export function sourceRoutes(app: FastifyInstance, sql: Sql, auth: AuthService, 
   // Open event streams. A stream never ends by itself, and the server's close waits for every
   // open request: on stop they are cut, and the browser reconnects (retry) to the next process.
   const streams = new Set<ServerResponse>();
+  const streamsOf = new Map<string, number>();
   app.addHook("preClose", async () => {
     for (const s of streams) s.destroy();
   });
@@ -291,6 +294,10 @@ export function sourceRoutes(app: FastifyInstance, sql: Sql, auth: AuthService, 
     const personal = new Set(r.personal);
     const visible = (e: { vault: string; classification?: number }) =>
       vaults.has(e.vault) && typeof e.classification === "number" && (e.classification === PERSONAL ? personal.has(e.vault) : e.classification <= r.clearance);
+    const owner = a.principal.id;
+    const open = streamsOf.get(owner) ?? 0;
+    if (open >= MAX_STREAMS) throw new AuthError("locked", "Troppe finestre aperte con lo stesso account.");
+    streamsOf.set(owner, open + 1);
     reply.hijack();
     reply.raw.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache, no-transform", connection: "keep-alive", "x-accel-buffering": "no" });
     reply.raw.write(`retry: 3000\n\n`);
@@ -301,6 +308,9 @@ export function sourceRoutes(app: FastifyInstance, sql: Sql, auth: AuthService, 
     req.raw.on("close", () => {
       closed = true;
       streams.delete(reply.raw);
+      const left = (streamsOf.get(owner) ?? 1) - 1;
+      if (left > 0) streamsOf.set(owner, left);
+      else streamsOf.delete(owner);
       stop();
     });
     const onSource = (payload: string) => {

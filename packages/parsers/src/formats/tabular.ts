@@ -1,5 +1,7 @@
 import ExcelJS from "exceljs";
+import JSZip from "jszip";
 import Papa from "papaparse";
+import { checkOffice } from "../inflate.ts";
 import type { Parser } from "../types.ts";
 import { decodeText, describeTable } from "../util.ts";
 
@@ -36,6 +38,7 @@ export const xlsxParser: Parser = {
   id: "xlsx",
   version: "2",
   async parse(data) {
+    await checkOffice(await JSZip.loadAsync(data), data.length);
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(data as unknown as ArrayBuffer);
     const sections: string[] = [];

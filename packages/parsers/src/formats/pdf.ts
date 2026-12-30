@@ -1,4 +1,5 @@
 import { extractText, getDocumentProxy, getMeta } from "unpdf";
+import { MAX_PDF_IMAGE } from "../render.ts";
 import type { Parser } from "../types.ts";
 import { blocksToMarkdown, layoutBlocks, readPage, type PageLayout } from "./pdf-layout.ts";
 
@@ -24,7 +25,7 @@ export const pdfParser: Parser = {
   // 3: parts of pdf@2 sources had code blocks cut by the chunker; parsing again rebuilds them
   version: "3",
   async parse(data) {
-    const pdf = await getDocumentProxy(new Uint8Array(data));
+    const pdf = await getDocumentProxy(new Uint8Array(data), { maxImageSize: MAX_PDF_IMAGE });
     const totalPages: number = pdf.numPages;
     let pages: string[];
     let chars: number[];

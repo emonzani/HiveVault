@@ -395,6 +395,34 @@ Vedi.^[${id}#c1]` });
     expect(ids()).not.toContain(secret);
   });
 
+  db()("one account holds a bounded number of event streams, and gets them back when they close", async () => {
+    const v = await vaults!.create({ kind: "space", slug: `srcsse4-${run}`, name: "SSE4" });
+    const reader = await user("read", v.id);
+    await app!.listen({ port: 0, host: "127.0.0.1" }).catch(() => {});
+    const port = (app!.server.address() as { port: number }).port;
+    const open = () =>
+      new Promise<{ status: number; close(): void }>((ok, no) => {
+        const req = http.get({ host: "127.0.0.1", port, path: "/api/events", agent: false, headers: { cookie: reader.cookie } }, (res) => {
+          res.resume();
+          res.on("error", () => {});
+          ok({ status: res.statusCode!, close: () => req.destroy() });
+        });
+        req.on("error", no);
+      });
+    const all = await Promise.all(Array.from({ length: 50 }, open));
+    expect(all.every((s) => s.status === 200)).toBe(true);
+    const over = await open();
+    expect(over.status).toBe(429);
+    for (const s of all) s.close();
+    let again = await open();
+    for (let i = 0; i < 50 && again.status !== 200; i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      again = await open();
+    }
+    expect(again.status).toBe(200);
+    again.close();
+  });
+
   db()("closing the server cuts open event streams instead of waiting for them", async () => {
     const v = await vaults!.create({ kind: "space", slug: `srcsse3-${run}`, name: "SSE3" });
     const reader = await user("read", v.id);

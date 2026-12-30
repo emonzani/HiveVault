@@ -241,16 +241,20 @@ export function isPrivateAddress(ip: string): boolean {
 
 /**
  * Check of the blocking side (link imports, public-only hosts): true when `ip` must not be
- * reached. Like `isPrivateAddress`, but an IPv4-mapped IPv6 address (::ffff:0:0/96) is
- * classified by its IPv4 address in any textual form: the URL parser rewrites
- * [::ffff:127.0.0.1] to [::ffff:7f00:1], and a dual-stack socket connects to 127.0.0.1.
+ * reached. Like `isPrivateAddress`, but an IPv6 address that carries an IPv4 address is
+ * classified by it, in any textual form: the URL parser rewrites [::ffff:127.0.0.1] to
+ * [::ffff:7f00:1], and a dual-stack socket connects to 127.0.0.1. Any other IPv6 address is
+ * public only inside 2000::/3, the range of global addresses.
  */
 export function isNonPublicAddress(ip: string): boolean {
-  return isPrivateAddress(mappedIPv4(ip) ?? ip);
+  const n = ipv6Groups(ip);
+  if (!n) return isPrivateAddress(ip);
+  const v4 = embeddedIPv4(n);
+  return v4 ? isPrivateAddress(v4) : (n[0]! & 0xe000) !== 0x2000;
 }
 
-/** The IPv4 address of an IPv4-mapped IPv6 address (::ffff:a.b.c.d, ::ffff:7f00:1, ...), else undefined. */
-function mappedIPv4(ip: string): string | undefined {
+/** The eight groups of an IPv6 address in any textual form, else undefined. */
+function ipv6Groups(ip: string): number[] | undefined {
   const addr = ip.replace(/%.*$/, "").toLowerCase(); // zone id: fe80::1%eth0
   if (!net.isIPv6(addr)) return undefined;
   let text = addr;
@@ -263,7 +267,15 @@ function mappedIPv4(ip: string): string | undefined {
   const left = head ? head.split(":") : [];
   const right = tail ? tail.split(":") : [];
   const groups = tail === undefined ? left : [...left, ...Array<string>(8 - left.length - right.length).fill("0"), ...right];
-  const n = groups.map((g) => parseInt(g, 16));
-  if (n.length !== 8 || n.slice(0, 5).some((g) => g !== 0) || n[5] !== 0xffff) return undefined;
-  return `${n[6]! >> 8}.${n[6]! & 255}.${n[7]! >> 8}.${n[7]! & 255}`;
+  return groups.map((g) => parseInt(g, 16));
+}
+
+/** The IPv4 address a packet to this IPv6 address ends at: mapped (::ffff:0:0/96), NAT64 (64:ff9b::/96), 6to4 (2002::/16). */
+function embeddedIPv4(n: number[]): string | undefined {
+  const text = (hi: number, lo: number) => `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
+  const zeros = (from: number, to: number) => n.slice(from, to).every((g) => g === 0);
+  if (zeros(0, 5) && n[5] === 0xffff) return text(n[6]!, n[7]!);
+  if (n[0] === 0x64 && n[1] === 0xff9b && zeros(2, 6)) return text(n[6]!, n[7]!);
+  if (n[0] === 0x2002) return text(n[1]!, n[2]!);
+  return undefined;
 }

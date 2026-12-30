@@ -12,7 +12,7 @@
  * - another value: the newer document wins (the old value goes to "## Timeline"); an older
  *   document only adds a Timeline event; without dates both values stay in a conflict block.
  */
-import { normalizeTitle } from "@cb/brain";
+import { normalizeTitle, stripCitations } from "@cb/brain";
 import { normalizePredicate, normalizeValue } from "@cb/hive";
 import { dedupKey } from "./names.ts";
 
@@ -186,17 +186,19 @@ export interface MergeOutput {
   events: number;
 }
 
-const BULLET = /^(\s*[-*+]\s+)(.+?)\s*$/;
+const BULLET = /^(\s*[-*+]\s+)(.+)$/;
 const KV = /^([^:[\]]{2,60}?):\s+(.+)$/;
-const CITE = /\^\[([^\]#\n]+)(?:#[^\]\n]*)?\]/g;
+/** A citation; its "]" is optional and checked by the caller (linear time, see `extractCitations`). */
+const CITE = /\^\[([^\]\n]+)(\])?/g;
 
 /** "Label: value ^[a] ^[b]" → its parts; null for a line that is not a "Label: value" bullet. */
 function parseBullet(line: string): { label: string; value: string; cites: string[]; sources: string[] } | null {
   const m = BULLET.exec(line);
   if (!m) return null;
-  const cites = [...m[2]!.matchAll(/\^\[[^\]\n]+\]/g)].map((x) => x[0]);
-  const sources = [...m[2]!.matchAll(CITE)].map((x) => x[1]!);
-  const text = m[2]!.replace(/\s?\^\[[^\]\n]*\]/g, "").replace(/\*\*|__/g, "").trim();
+  const found = [...m[2]!.matchAll(CITE)].filter((x) => x[2]);
+  const cites = found.map((x) => x[0]);
+  const sources = found.map((x) => x[1]!.split("#")[0]!).filter(Boolean);
+  const text = stripCitations(m[2]!).replace(/\*\*|__/g, "").trim();
   const kv = KV.exec(text);
   return kv ? { label: kv[1]!.trim(), value: kv[2]!.trim(), cites, sources } : null;
 }
@@ -227,7 +229,7 @@ export function mergePage(i: MergeInput): MergeOutput {
   if (aliases.length) fm.aliases = [...new Set(aliases)];
   if (!fm.tldr && e.tldr.length >= 20) fm.tldr = e.tldr;
 
-  const lines = (i.existing?.body ?? `# ${e.title}\n`).replace(/\r\n/g, "\n").replace(/\n+$/, "").split("\n");
+  const lines = (i.existing?.body ?? `# ${e.title}\n`).replace(/\r\n/g, "\n").replace(/(?<!\n)\n+$/, "").split("\n");
   let state = findSection(lines, STATE);
   if (!state) {
     // after the title and the text before the first section
@@ -269,7 +271,7 @@ export function mergePage(i: MergeInput): MergeOutput {
       continue;
     }
     if (normalizeValue(cur.value) === val) {
-      if (!lines[idx]!.includes(cite(f.chunk))) lines[idx] = `${lines[idx]!.replace(/\s+$/, "")} ${cite(f.chunk)}`;
+      if (!lines[idx]!.includes(cite(f.chunk))) lines[idx] = `${lines[idx]!.trimEnd()} ${cite(f.chunk)}`;
       continue;
     }
     const before = newest(cur.sources);
@@ -309,7 +311,7 @@ export function mergePage(i: MergeInput): MergeOutput {
       tl = findSection(lines, TIMELINE)!;
     }
     const body = lines.slice(tl.head + 1, tl.end);
-    const keyOf = (l: string) => normalizeValue(l.replace(/\s?\^\[[^\]\n]*\]/g, "").replace(/^\s*[-*+]\s+/, ""));
+    const keyOf = (l: string) => normalizeValue(stripCitations(l).replace(/^\s*[-*+]\s+/, ""));
     const have = new Set(body.map(keyOf));
     const entries = body.filter((l) => l.trim());
     for (const ev of events) {

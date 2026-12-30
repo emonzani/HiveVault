@@ -141,9 +141,9 @@ There are no passwords: users sign in with TOTP (RFC 6238), passkeys (WebAuthn),
 
 | Requirement | Status | Evidence |
 |---|---|---|
-| 12.1 File size and count limits | OK | Upload limits and zip expansion limits (both parser and vault import) |
+| 12.1 File size and count limits | OK | Upload limits. Zip and Office expansion is counted during decompression (`packages/parsers/src/inflate.ts`, vault import). One upload becomes at most 10 GB through nested archives (`TREE_LIMITS`) |
 | 12.3 Paths | OK | Client filenames are never used as filesystem paths; zip import enforces path-traversal checks; bulk imports restricted under `IMPORT_ROOTS` |
-| 12.4 Uploaded content | OK | File type detected from content magic bytes, not extension; parsers run in worker threads; originals download as attachments |
+| 12.4 Uploaded content | OK | File type detected from content magic bytes, not extension; parsers run in child processes with a memory limit each and without the server's secrets; originals download as attachments |
 
 ## V13 — API
 

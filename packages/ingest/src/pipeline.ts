@@ -1,7 +1,7 @@
 /**
  * Ingestion pipeline (plan §4.1–4.2) as a durable task, one per source:
  *
- *   parse    L0 -> L1 Markdown (worker thread), stored encrypted; attachments -> child sources
+ *   parse    L0 -> L1 Markdown (parser process), stored encrypted; attachments -> child sources
  *   ocr      scans only: page images read by the OCR model, a few pages per step  -> L1
  *   index    chunks + full-text                                   -> level I1 (searchable)
  *   embed    vectors of the chunks (CPU model, background)        -> level I2
@@ -18,7 +18,7 @@ import { createLogger, metrics } from "@cb/shared";
 import { writeSignature } from "@cb/hive";
 import { defineTask, type TaskDefinition } from "@cb/tasks";
 import type { Compiler } from "./compiler.ts";
-import { MAX_DEPTH, type Source, type SourceStore } from "./sources.ts";
+import { MAX_DEPTH, TREE_LIMITS, type Source, type SourceStore } from "./sources.ts";
 
 const log = createLogger("ingest");
 
@@ -75,6 +75,8 @@ export interface PipelineDeps {
    * without a recorded uploader, they change no source of another parent.
    */
   readerOf?: (principalId: string) => Promise<Principal | null>;
+  /** Default `TREE_LIMITS`. */
+  treeLimits?: { files: number; bytes: number };
 }
 
 /** A reader that sees no source. */
@@ -133,7 +135,7 @@ export type IngestTask = TaskDefinition<{ sourceId: string }, State, { level: nu
 
 /** Errors that will not go away with a retry: the source is marked and the task ends. */
 function permanent(e: unknown): boolean {
-  return e instanceof UnsupportedFormatError || /Formato non supportato|password|encrypted|corrupt|Invalid PDF|End of central directory/i.test(String((e as Error)?.message ?? e));
+  return e instanceof UnsupportedFormatError || /Formato non supportato|password|encrypted|corrupt|Invalid PDF|End of central directory|limite di decompressione|troppa memoria/i.test(String((e as Error)?.message ?? e));
 }
 
 export function defineIngestTask(d: PipelineDeps): IngestTask {
@@ -198,7 +200,18 @@ export function defineIngestTask(d: PipelineDeps): IngestTask {
             await d.store.update(src.id, {}, { warnings: [...r.warnings, "max_depth"] });
           } else {
             const uploader = (src.createdBy ? await d.readerOf?.(src.createdBy) : null) ?? NOBODY;
+            // archives inside archives multiply at every level: the limit is on the whole tree
+            const limits = d.treeLimits ?? TREE_LIMITS;
+            const tree = r.parser === "zip" ? await d.store.treeSize(src.id) : null;
             for (const [i, a] of r.attachments.entries()) {
+              if (tree) {
+                tree.files++;
+                tree.bytes += a.data.length;
+                if (tree.files > limits.files || tree.bytes > limits.bytes) {
+                  await d.store.update(src.id, {}, { warnings: [...r.warnings, "tree_limit"] });
+                  break;
+                }
+              }
               const child = await d.store.create(
                 a.data,
                 {

@@ -60,6 +60,8 @@ export type CreatedSource = { source: Source; created: boolean } | { source: nul
 
 /** Max nesting of attachments (an email with a ZIP with an email with ...). */
 export const MAX_DEPTH = 4;
+/** Most that one uploaded file may become through archives inside archives: files and bytes. */
+export const TREE_LIMITS = { files: 100_000, bytes: 10 * 1024 ** 3 };
 
 export class SourceStore {
   constructor(
@@ -125,6 +127,19 @@ export class SourceStore {
         union all select s.id, s.parent_id, up.d + 1 from sources s join up on s.id = up.parent_id where up.d < 20)
       select max(d)::int as d from up`;
     return r?.d ?? 0;
+  }
+
+  /** Files and bytes of the whole tree `id` belongs to (from its first ancestor), without what is below `id`. */
+  async treeSize(id: string): Promise<{ files: number; bytes: number }> {
+    const [r] = await this.sql<{ files: number; bytes: string }[]>`
+      with recursive up(id, parent_id, d) as (
+        select id, parent_id, 0 from sources where id = ${id}
+        union all select s.id, s.parent_id, up.d + 1 from sources s join up on s.id = up.parent_id where up.d < 20),
+      down(id, size, d) as (
+        select s.id, s.size, 0 from sources s join up on up.id = s.id where up.parent_id is null
+        union all select s.id, s.size, down.d + 1 from sources s join down on s.parent_id = down.id where down.id <> ${id} and down.d < 20)
+      select count(*)::int as files, coalesce(sum(size), 0)::bigint as bytes from down`;
+    return { files: r?.files ?? 0, bytes: Number(r?.bytes ?? 0) };
   }
 
   async update(id: string, patch: Partial<Record<"status" | "level" | "mime" | "parser_version" | "title" | "extracted_sha" | "text_tokens" | "task_id" | "compiled_page" | "error" | "compile", unknown>>, meta?: Record<string, unknown>): Promise<void> {

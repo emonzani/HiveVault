@@ -24,12 +24,18 @@ const CHILD_ENV = ["PATH", "Path", "HOME", "USERPROFILE", "SystemRoot", "SYSTEMR
 export interface PoolOptions {
   /** Parser processes at most. */
   threads?: number;
-  /** Max time for one file (a broken PDF can loop): the process is killed after it. */
+  /** Max time for the largest files (a broken PDF can loop): the process is killed after it. See `parseTimeout`. */
   timeoutMs?: number;
   maxChars?: number;
   /** Memory of one process, in MB. Default: half of the host's memory shared by all, from 1 to 4 GB. */
   memoryMb?: number;
 }
+
+/**
+ * Time to parse a file of `bytes`: a minute, plus 10 s for each MB, up to `max`. A small file made
+ * to be slow does not hold a process as long as a large one.
+ */
+export const parseTimeout = (bytes: number, max: number) => Math.min(max, 60_000 + Math.round((bytes / MB) * 10_000));
 
 interface Done {
   value: unknown;
@@ -39,6 +45,7 @@ interface Done {
 interface Job {
   task: Task;
   name: string;
+  timeoutMs: number;
   resolve(v: Done): void;
   reject(e: Error): void;
 }
@@ -75,7 +82,7 @@ export class ParserPool {
     const large = data[0] === 0x50 && data[1] === 0x4b && data.length > LARGE_ARCHIVE;
     // the file itself, and what an archive may become, come on top of the memory for the work
     const memoryMb = this.memoryMb + Math.round((2 * data.length + (large ? 2 * archiveBudget(data.length) : 0)) / MB);
-    const run = () => this.run({ op: "parse", data, name, memoryMb, ...(this.maxChars ? { maxChars: this.maxChars } : {}) }, name);
+    const run = () => this.run({ op: "parse", data, name, memoryMb, ...(this.maxChars ? { maxChars: this.maxChars } : {}) }, name, parseTimeout(data.length, this.timeoutMs));
     const turn = large ? this.largeArchive.then(run) : run();
     if (large) this.largeArchive = turn.catch(() => {});
     const { value, attachments } = await turn;
@@ -109,10 +116,10 @@ export class ParserPool {
     );
   }
 
-  private run(task: Task, name: string): Promise<Done> {
+  private run(task: Task, name: string, timeoutMs = this.timeoutMs): Promise<Done> {
     return new Promise((resolve, reject) => {
       if (this.closed) return reject(new Error("parser pool closed"));
-      this.queue.push({ task, name, resolve, reject });
+      this.queue.push({ task, name, timeoutMs, resolve, reject });
       this.next();
     });
   }
@@ -156,7 +163,7 @@ export class ParserPool {
     const timer = setTimeout(() => {
       timedOut = true;
       child.kill("SIGKILL");
-    }, this.timeoutMs);
+    }, job.timeoutMs);
     const settle = (f: () => void) => {
       clearTimeout(timer);
       child.off("message", onMessage);
@@ -189,7 +196,7 @@ export class ParserPool {
       this.drop(slot);
       settle(() => {
         if (this.closed) job.reject(new Error("parser pool closed"));
-        else if (timedOut) job.reject(new Error(`Analisi interrotta: "${job.name}" ha superato ${Math.round(this.timeoutMs / 1000)} s.`));
+        else if (timedOut) job.reject(new Error(`Analisi interrotta: "${job.name}" ha superato ${Math.round(job.timeoutMs / 1000)} s.`));
         else if (signal === "SIGTERM" || signal === "SIGINT") job.reject(new Error("parser process stopped"));
         else job.reject(new Error(`Analisi interrotta: "${job.name}" richiede troppa memoria.`));
       });

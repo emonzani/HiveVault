@@ -14,7 +14,7 @@ export * from "./types.ts";
 export { detectType, type Detected } from "./detect.ts";
 export { stripQuotes } from "./formats/mail.ts";
 export { describeTable, detectLang } from "./util.ts";
-export { ParserPool } from "./pool.ts";
+export { ParserPool, parseTimeout } from "./pool.ts";
 export { renderPdfPages } from "./render.ts";
 
 const BY_KIND: Record<Detected["kind"], Parser | undefined> = {

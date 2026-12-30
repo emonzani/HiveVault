@@ -171,7 +171,7 @@
   "Azioni": "Ações",
   "Azioni principali": "Ações principais",
   "Azzera l'autenticazione": "Repor a autenticação",
-  "Azzerare l'autenticazione di {displayName}? Le sue sessioni vengono chiuse e riceve un nuovo codice di attivazione.": "Repor a autenticação de {displayName}? As sessões são fechadas e é criado um novo código de ativação.",
+  "Azzerare l'autenticazione di {displayName}? Le sue sessioni vengono chiuse, passkey, chiavi di firma e account Mattermost collegato vengono rimossi, e riceve un nuovo codice di attivazione.": "Repor a autenticação de {displayName}? As sessões são fechadas, as passkeys, as chaves de assinatura e a conta Mattermost associada são removidas, e é criado um novo código de ativação.",
   "Backlink": "Backlinks",
   "Backup": "Cópia de segurança",
   "Backup continuo del database": "Cópia de segurança contínua da base de dados",

@@ -35,7 +35,7 @@ The link expires. If it expires, select the user and click **Reset authenticatio
 |---|---|---|
 | Change role or clearance | User detail → **Save** | Takes effect on the next request |
 | Suspend | **Suspend** | Sessions and keys stop working until reactivated |
-| Lost phone | **Reset authentication** | Closes active sessions and creates a new activation link |
+| Lost phone or compromised account | **Reset authentication** | Closes active sessions, removes passkeys, signing keys and the linked Mattermost account, and creates a new activation link |
 | Stolen session | **Close all sessions**, or a single session | The person must sign in again |
 | Lost passkey or signing key | **Remove** or **Revoke** | The credential stops working immediately |
 | Delete | **Delete**, choose the receiving team, click **Delete permanently**, and confirm with the username | Irreversible. The person's "personal" content is deleted. The rest of their cells transfers to the chosen team; an empty cell is deleted |
@@ -81,6 +81,7 @@ For the cloud agent, `read` scope and "internal" clearance are enough. Then gran
 - writes only to project vaults (owner `project:<slug>`) where the person has write permission: the six documentation sections (specifications, functional analysis, technical analysis, architectural analysis, code index, documents, under `progetto/`) and notes in the inbox, which ingestion compiles into pages;
 - cannot write anywhere else via the API;
 - grants the person write permission when creating a new project vault;
+- creates at most 100 project vaults: after that, an administrator creates the vault;
 - stops working immediately if the person is suspended or deleted.
 
 To let coding agents reuse analyses and concepts across projects, grant teams read permission on project vaults (§5). If a person edits a section, the agent must read it again before overwriting it. To create the account from the server without printing the key to the terminal:

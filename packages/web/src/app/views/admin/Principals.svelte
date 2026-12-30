@@ -172,7 +172,7 @@
   }
   async function resetTotp() {
     const p = detail!.principal;
-    if (!confirm(t("Azzerare l'autenticazione di {displayName}? Le sue sessioni vengono chiuse e riceve un nuovo codice di attivazione.", { displayName: p.displayName }))) return;
+    if (!confirm(t("Azzerare l'autenticazione di {displayName}? Le sue sessioni vengono chiuse, passkey, chiavi di firma e account Mattermost collegato vengono rimossi, e riceve un nuovo codice di attivazione.", { displayName: p.displayName }))) return;
     const r = await act("totp", () => api.post<{ enrollment: { code: string; expiresAt: string } }>(`/api/admin/principals/${p.id}/reset-totp`));
     if (r) {
       secret = { title: t("Nuova attivazione di {displayName}", { displayName: p.displayName }), value: r.enrollment.code, link: activationLink(r.enrollment.code), note: t("Valido fino a {expiresAt}.", { expiresAt: when(r.enrollment.expiresAt) }) };

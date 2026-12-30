@@ -135,7 +135,7 @@ export type IngestTask = TaskDefinition<{ sourceId: string }, State, { level: nu
 
 /** Errors that will not go away with a retry: the source is marked and the task ends. */
 function permanent(e: unknown): boolean {
-  return e instanceof UnsupportedFormatError || /Formato non supportato|password|encrypted|corrupt|Invalid PDF|End of central directory|limite di decompressione|troppa memoria/i.test(String((e as Error)?.message ?? e));
+  return e instanceof UnsupportedFormatError || /Formato non supportato|password|encrypted|corrupt|Invalid PDF|End of central directory|limite di decompressione|Analisi interrotta/i.test(String((e as Error)?.message ?? e));
 }
 
 export function defineIngestTask(d: PipelineDeps): IngestTask {

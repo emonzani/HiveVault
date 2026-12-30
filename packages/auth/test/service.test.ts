@@ -64,6 +64,23 @@ describe("TOTP login", () => {
     expect(audit.some((a) => a.principalId === p.id)).toBe(true);
   });
 
+  db()("wrong codes from elsewhere do not lock out the address the person signs in from", async () => {
+    const { p, secret } = await enrolledUser();
+    const [home, elsewhere] = [{ ip: "10.1.1.1" }, { ip: "10.9.9.9" }];
+    await auth!.loginTotp(p.name, totp(secret, Date.now() + 30_000), home);
+    // the next code is a step after the one just used: valid only as time passes, so clear the last step
+    await sql!`update totp_secrets set last_step = 0 where principal_id = ${p.id}`;
+    for (let i = 0; i < 5; i++) await auth!.loginTotp(p.name, "000000", elsewhere).catch(() => {});
+    const code = totp(secret);
+    expect(((await auth!.loginTotp(p.name, code, { ip: "10.2.2.2" }).catch((e) => e)) as AuthError).code).toBe("locked");
+    expect((await auth!.loginTotp(p.name, code, home)).principal.id).toBe(p.id);
+    // that login does not give the other address new attempts
+    expect(((await auth!.loginTotp(p.name, "000000", elsewhere).catch((e) => e)) as AuthError).code).toBe("locked");
+    // the known address has its own limit
+    for (let i = 0; i < 5; i++) await auth!.loginTotp(p.name, "000000", home).catch(() => {});
+    expect(((await auth!.loginTotp(p.name, "000000", home).catch((e) => e)) as AuthError).code).toBe("locked");
+  });
+
   db()("concurrent wrong codes: only the first 5 reach verification, the rest are locked", async () => {
     const { p } = await enrolledUser();
     const errs = await Promise.all(Array.from({ length: 20 }, () => auth!.loginTotp(p.name, "000000").catch((e) => e)));
@@ -277,10 +294,42 @@ describe("passkeys", () => {
     const { p } = await enrolledUser();
     const ids = async (name: string) => (await auth!.passkeys.authenticationOptions(name)).options.allowCredentials!.map((c) => c.id);
     const [known, unknown, again] = [await ids(p.name), await ids("nessuno-con-questo-nome"), await ids("nessuno-con-questo-nome")];
-    expect(known).toHaveLength(1);
-    expect(unknown).toHaveLength(1);
+    expect(known).toHaveLength(5);
+    expect(unknown).toHaveLength(5);
     expect(again).toEqual(unknown); // a value that changes would tell the invented ones apart
     expect(known).not.toEqual(unknown);
+  });
+
+  db()("an account with two passkeys gives the same kind of answer as a name without an account", async () => {
+    const { p } = await enrolledUser();
+    const devices = [new SoftAuthenticator(ORIGIN, "localhost"), new SoftAuthenticator(ORIGIN, "localhost")];
+    for (const d of devices) {
+      const reg = await auth!.passkeys.registrationOptions(p);
+      await auth!.passkeys.verifyRegistration(p.id, reg.challengeId, d.register(reg.options));
+    }
+    const named = (await auth!.passkeys.authenticationOptions(p.name)).options.allowCredentials!;
+    const nobody = (await auth!.passkeys.authenticationOptions("nessuno-due")).options.allowCredentials!;
+    expect(named.map((c) => c.id)).toEqual(expect.arrayContaining(devices.map((d) => d.id)));
+    expect(named).toHaveLength(nobody.length);
+    for (const c of [...named, ...nobody]) expect(c.transports).toBeUndefined();
+  });
+
+  db()("a reset by an administrator ends every way to sign in", async () => {
+    const { p, secret } = await enrolledUser();
+    const device = new SoftAuthenticator(ORIGIN, "localhost");
+    const reg = await auth!.passkeys.registrationOptions(p);
+    await auth!.passkeys.verifyRegistration(p.id, reg.challengeId, device.register(reg.options));
+    await auth!.signature.addKey(p.id, generateKeyPairSync("ed25519").publicKey.export({ type: "spki", format: "pem" }).toString());
+    await sql!`insert into bot_links (provider, external_id, principal_id) values ('mattermost', ${p.id}, ${p.id})`;
+
+    const r = await auth!.resetCredentials(p.id, null);
+    expect(r.removed).toEqual({ sessions: 1, passkeys: 1, publicKeys: 1 });
+    const o = await auth!.passkeys.authenticationOptions();
+    await expect(auth!.loginPasskey(o.challengeId, device.authenticate(o.options))).rejects.toBeInstanceOf(AuthError);
+    await expect(auth!.loginTotp(p.name, totp(secret, Date.now() + 30_000))).rejects.toBeInstanceOf(AuthError);
+    expect((await auth!.signature.listKeys(p.id)).every((k) => k.revokedAt)).toBe(true);
+    expect(await sql!`select 1 from bot_links where principal_id = ${p.id}`).toHaveLength(0);
+    expect((await auth!.totp.startEnrollment(r.enrollment.code)).username).toBe(p.name);
   });
 
   db()("registers a passkey and logs in with it, with and without username", async () => {
@@ -295,7 +344,7 @@ describe("passkeys", () => {
     expect(r1.principal.id).toBe(p.id);
 
     const named = await auth!.passkeys.authenticationOptions(p.name);
-    expect(named.options.allowCredentials?.map((c) => c.id)).toEqual([device.id]);
+    expect(named.options.allowCredentials?.map((c) => c.id)).toContain(device.id);
     const r2 = await auth!.loginPasskey(named.challengeId, device.authenticate(named.options));
     expect(r2.principal.id).toBe(p.id);
   });

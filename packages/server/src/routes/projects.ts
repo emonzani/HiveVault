@@ -34,8 +34,13 @@ const FILE_PATH = /^(?!\/)(?!.*(?:^|\/)\.\.?(?:\/|$))[^\\:\0]{1,500}$/;
 /** The largest repository file the mod sends (it reads at most 4 MiB). */
 const FILE_MAX_BYTES = 4 * 1024 ** 2;
 
+/** Project vaults one API account may create: each has its own partition and indexes in the database. */
+export const MAX_PROJECTS = 100;
+
 export function projectRoutes(app: FastifyInstance, sql: Sql, auth: AuthService, vaults: VaultStore, ingest?: IngestService): void {
   const pages = new PageStore(sql);
+  /** Accounts that are creating a project: one at a time, or requests sent together pass the limit. */
+  const creating = new Set<string>();
 
   /** API accounts need the scope "projects"; people need to be administrators. */
   function agent(req: FastifyRequest) {
@@ -99,12 +104,25 @@ export function projectRoutes(app: FastifyInstance, sql: Sql, auth: AuthService,
         }
         return reply.status(200).send({ id: found.id, slug: req.body.slug, created: false });
       }
-      const v = await vaults.create({ kind: "cell", slug: req.body.slug, name: req.body.name.trim(), owner: `project:${req.body.slug}` });
+      const create = () => vaults.create({ kind: "cell", slug: req.body.slug, name: req.body.name.trim(), owner: `project:${req.body.slug}` });
+      let v: Awaited<ReturnType<typeof create>>;
       if (a.principal.kind === "api") {
-        await auth.access.grant(a.principal.id, v.id, "write", a.principal.id);
-        // the person the key acts for sees and writes the project too (web interface, other keys)
-        if (a.principal.userId) await auth.access.grant(a.principal.userId, v.id, "write", a.principal.id);
-      }
+        const id = a.principal.id;
+        if (creating.has(id)) throw new AuthError("conflict", "Questo account sta già creando un progetto: riprova tra poco.");
+        creating.add(id);
+        try {
+          const [made] = await sql<{ n: number }[]>`
+            select count(*)::int as n from vault_grants g join vaults v on v.id = g.vault_id
+            where g.principal_id = ${id} and g.granted_by = ${id} and v.owner like 'project:%'`;
+          if (made!.n >= MAX_PROJECTS) throw new AuthError("conflict", `Questo account ha già creato ${MAX_PROJECTS} progetti, il massimo: chiedi a un amministratore di creare il vault.`);
+          v = await create();
+          await auth.access.grant(id, v.id, "write", id);
+          // the person the key acts for sees and writes the project too (web interface, other keys)
+          if (a.principal.userId) await auth.access.grant(a.principal.userId, v.id, "write", id);
+        } finally {
+          creating.delete(id);
+        }
+      } else v = await create();
       await auth.audit.writeNow({ principalId: a.principal.id, action: "project.create", resource: v.id, ...meta(req), data: { slug: v.slug, name: v.name } });
       return reply.status(201).send({ id: v.id, slug: v.slug, created: true });
     },

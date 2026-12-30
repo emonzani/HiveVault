@@ -56,6 +56,7 @@ describe("time grows with the length of the text, not with its square", () => {
       for (let n = 0, length = 0; length < 2_000_000; n++) length += parts[parts.push(part(n)) - 1]!.length;
       return parts.join("");
     });
-    expect(performance.now() - t).toBeLessThan(3000);
+    // chunkMarkdown gets 8 MB: 1.3 s, 7 s with the old code; the other tests run at the same time
+    expect(performance.now() - t).toBeLessThan(name === "chunkMarkdown" ? 6000 : 3000);
   }, 30_000);
 });

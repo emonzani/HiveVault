@@ -171,7 +171,7 @@
   "Azioni": "Aktionen",
   "Azioni principali": "Hauptaktionen",
   "Azzera l'autenticazione": "Authentifizierung zurücksetzen",
-  "Azzerare l'autenticazione di {displayName}? Le sue sessioni vengono chiuse e riceve un nuovo codice di attivazione.": "Authentifizierung von {displayName} zurücksetzen? Die Sitzungen werden geschlossen und es gibt einen neuen Aktivierungscode.",
+  "Azzerare l'autenticazione di {displayName}? Le sue sessioni vengono chiuse, passkey, chiavi di firma e account Mattermost collegato vengono rimossi, e riceve un nuovo codice di attivazione.": "Authentifizierung von {displayName} zurücksetzen? Die Sitzungen werden geschlossen, Passkeys, Signaturschlüssel und das verknüpfte Mattermost-Konto werden entfernt, und es gibt einen neuen Aktivierungscode.",
   "Backlink": "Backlinks",
   "Backup": "Backup",
   "Backup continuo del database": "Kontinuierliches Datenbank-Backup",

@@ -281,9 +281,8 @@ export function adminRoutes(app: FastifyInstance, auth: AuthService, vaults: Vau
     const a = requireAction(req, "admin.users");
     const p = await auth.principals.get(req.params.id);
     if (!p || p.kind !== "user") throw new AuthError("not_found", "Utente non trovato.");
-    const enrollment = await auth.totp.reset(p.id, a.principal.id);
-    await auth.sessions.revokeAllFor(p.id);
-    await audit(req, "admin.user.reset_totp", p.id);
+    const { enrollment, removed } = await auth.resetCredentials(p.id, a.principal.id);
+    await audit(req, "admin.user.reset_totp", p.id, removed);
     return { enrollment };
   });
 

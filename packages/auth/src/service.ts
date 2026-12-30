@@ -111,11 +111,12 @@ export class AuthService {
       await this.audit.writeNow({ principalId: p?.id ?? null, action: `login.${method}`, resource: name, outcome: "denied", ip: meta.ip, userAgent: meta.userAgent });
       throw new AuthError("invalid_credentials", LOGIN_FAILED);
     }
-    return this.open(p!, method, meta);
+    return this.open(p!, method, meta, lock.ownIp);
   }
 
-  private async open(p: PrincipalRow, method: LoginMethod, meta: RequestMeta): Promise<LoginResult> {
-    await this.lockout.clear(p.name);
+  /** `ownIp`: the name stays locked for the other addresses, or every login would give an attacker new attempts. */
+  private async open(p: PrincipalRow, method: LoginMethod, meta: RequestMeta, ownIp = false): Promise<LoginResult> {
+    await this.lockout.clear(p.name, ownIp ? meta.ip : null);
     const session = await this.sessions.create(p.id, method, meta);
     await this.audit.writeNow({ principalId: p.id, action: `login.${method}`, resource: p.name, ip: meta.ip, userAgent: meta.userAgent });
     return { principal: p, session };
@@ -173,6 +174,25 @@ export class AuthService {
     const p = (await this.principals.get(principalId))!;
     await this.audit.writeNow({ principalId, action: "enroll.totp", resource: p.name, ip: meta.ip, userAgent: meta.userAgent });
     return { ...(await this.open(p, "totp", meta)), recoveryCodes };
+  }
+
+  /**
+   * Administrator reset: every way to sign in as this person ends (sessions, passkeys, signing
+   * keys, authenticator, recovery codes, linked chat account), because whoever took the account
+   * may have added one of them. Returns the code of a new activation.
+   */
+  async resetCredentials(principalId: string, by: string | null): Promise<{ enrollment: { code: string; expiresAt: Date }; removed: { sessions: number; passkeys: number; publicKeys: number } }> {
+    const removed = await this.sql.begin(async (tx) => {
+      const passkeys = await tx`delete from passkeys where principal_id = ${principalId}`;
+      const keys = await tx`update public_keys set revoked_at = now() where principal_id = ${principalId} and revoked_at is null`;
+      await tx`delete from bot_links where principal_id = ${principalId}`;
+      await tx`delete from bot_link_codes where principal_id = ${principalId}`;
+      return { passkeys: passkeys.count, publicKeys: keys.count };
+    });
+    const enrollment = await this.totp.reset(principalId, by);
+    // last: a login that came in with an old credential during the reset ends too
+    const sessions = await this.sessions.revokeAllFor(principalId);
+    return { enrollment, removed: { sessions, ...removed } };
   }
 
   async logout(token: string, meta: RequestMeta = {}): Promise<void> {

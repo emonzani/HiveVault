@@ -6,7 +6,7 @@ import JSZip from "jszip";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { generateFormats, type FormatFile } from "../../../bench/corpus/formats.ts";
 import { elementText } from "../src/formats/office.ts";
-import { detectType, parseFile, ParserPool, stripQuotes, UnsupportedFormatError } from "../src/index.ts";
+import { detectType, parseFile, ParserPool, parseTimeout, stripQuotes, UnsupportedFormatError } from "../src/index.ts";
 
 let dir = "";
 let files: FormatFile[] = [];
@@ -27,6 +27,12 @@ beforeAll(async () => {
   files = await generateFormats(dir, 20);
 }, 120_000);
 afterAll(() => rm(dir, { recursive: true, force: true }));
+
+it("a small file gets less time than a large one", () => {
+  expect(parseTimeout(200_000, 120_000)).toBeLessThan(65_000);
+  expect(parseTimeout(50_000_000, 120_000)).toBe(120_000);
+  expect(parseTimeout(200_000, 5000)).toBe(5000);
+});
 
 describe("parse every file of the format corpus (20 per format)", () => {
   it("extracts the marker text and the expected children from all 260 files", async () => {

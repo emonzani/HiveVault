@@ -338,6 +338,31 @@ describe("sources after a failure or a change", () => {
     }
   });
 
+  db()("a file stopped for its time or memory is not tried again", async () => {
+    const v = await vault("ing-stop");
+    let calls = 0;
+    const slow = defineIngestTask({
+      store: store!,
+      parse: async () => {
+        calls++;
+        throw new Error('Analisi interrotta: "lento.pdf" ha superato 60 s.');
+      },
+      indexer: () => null,
+      compiler: compiler!,
+      name: `ingest-stop-${run}`,
+    });
+    const own = new TaskEngine(sql!, { pollMs: 50, concurrency: 1 }).register(slow);
+    await own.start();
+    try {
+      const { source } = await new IngestService(sql!, store!, own, slow, undefined, { compileUploads: false }).upload(v.id, Buffer.from(`x ${run}`), "lento.pdf", null, "system");
+      await settle(v.id);
+      expect((await store!.get(source!.id))!.status).toBe("failed");
+      expect(calls).toBe(1);
+    } finally {
+      await own.stop();
+    }
+  });
+
   db()("a mailbox and the attachments of its messages count for the limit of the tree", async () => {
     const v = await vault("ing-tree-mail");
     const message = (n: number) =>

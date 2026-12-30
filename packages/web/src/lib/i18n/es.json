@@ -171,7 +171,7 @@
   "Azioni": "Acciones",
   "Azioni principali": "Acciones principales",
   "Azzera l'autenticazione": "Restablecer la autenticación",
-  "Azzerare l'autenticazione di {displayName}? Le sue sessioni vengono chiuse e riceve un nuovo codice di attivazione.": "¿Restablecer la autenticación de {displayName}? Sus sesiones se cierran y recibe un nuevo código de activación.",
+  "Azzerare l'autenticazione di {displayName}? Le sue sessioni vengono chiuse, passkey, chiavi di firma e account Mattermost collegato vengono rimossi, e riceve un nuovo codice di attivazione.": "¿Restablecer la autenticación de {displayName}? Sus sesiones se cierran, se eliminan sus passkeys, sus claves de firma y la cuenta de Mattermost vinculada, y recibe un nuevo código de activación.",
   "Backlink": "Backlinks",
   "Backup": "Copia de seguridad",
   "Backup continuo del database": "Copia de seguridad continua de la base de datos",

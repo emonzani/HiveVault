@@ -10,6 +10,7 @@ import { setupTestDb } from "@cb/db/testing";
 import { MockEndpoint, ModelDispatcher, MOCK_EMBED_MODEL } from "@cb/models";
 import { ulid } from "@cb/shared";
 import { buildApp } from "../src/app.ts";
+import { MAX_PROJECTS } from "../src/routes/projects.ts";
 
 const DIMS = 16;
 const sql: Sql | undefined = await setupTestDb();
@@ -78,6 +79,17 @@ describe("project documentation", () => {
     expect(list.sections.find((s: { section: string }) => s.section === "specifiche")).toMatchObject({ version: 2, tldr: "Due requisiti." });
     const [audit] = await sql!`select data from audit_log where action = 'project.doc.write' and principal_id = ${agent.id} order by id desc limit 1`;
     expect(audit!.data).toMatchObject({ section: "specifiche", version: 2 });
+  });
+
+  db()("an account creates a limited number of projects", async () => {
+    const agent = await key(["projects"]);
+    const made = Array.from({ length: MAX_PROJECTS - 1 }, (_, i) => ({ id: `vlt_max${run}${i}`, kind: "cell", owner: `project:max-${run}-${i}`, slug: `max-${run}-${i}`, name: "M", chunks_partition: `chunks_max${run}${i}` }));
+    await sql!`insert into vaults ${sql!(made)}`;
+    await sql!`insert into vault_grants ${sql!(made.map((v) => ({ principal_id: agent.id, vault_id: v.id, permission: "write", granted_by: agent.id })))}`;
+    const create = (n: number) => agent.call("POST", "/api/projects", { slug: `oltre-${run}-${n}`, name: "P" });
+    // one place left: of two requests sent together, one gets it
+    expect((await Promise.all([create(1), create(2)])).map((r) => r.statusCode).sort()).toEqual([201, 409]);
+    expect((await create(3)).statusCode).toBe(409);
   });
 
   db()("keeps the commit a section describes until a write without one", async () => {

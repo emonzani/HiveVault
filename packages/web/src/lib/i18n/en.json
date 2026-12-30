@@ -171,7 +171,7 @@
   "Azioni": "Actions",
   "Azioni principali": "Main actions",
   "Azzera l'autenticazione": "Reset authentication",
-  "Azzerare l'autenticazione di {displayName}? Le sue sessioni vengono chiuse e riceve un nuovo codice di attivazione.": "Reset the authentication of {displayName}? Their sessions are closed and they get a new activation code.",
+  "Azzerare l'autenticazione di {displayName}? Le sue sessioni vengono chiuse, passkey, chiavi di firma e account Mattermost collegato vengono rimossi, e riceve un nuovo codice di attivazione.": "Reset the authentication of {displayName}? Their sessions are closed, their passkeys, signing keys and linked Mattermost account are removed, and they get a new activation code.",
   "Backlink": "Backlinks",
   "Backup": "Backup",
   "Backup continuo del database": "Continuous database backup",

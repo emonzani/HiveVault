@@ -38,6 +38,11 @@ export interface PasskeyInfo {
 
 const TTL_MS = 5 * 60_000;
 
+/** The list of credentials of a name always has a multiple of this many entries. */
+const SHOWN = 5;
+/** Lengths of real credential ids (platform and phone authenticators, security keys). */
+const ID_BYTES = [16, 20, 32, 32, 48, 64];
+
 export class Passkeys {
   constructor(
     private readonly sql: Sql,
@@ -110,21 +115,30 @@ export class Passkeys {
   /** Without a username: the browser offers the passkeys it has for this site. */
   async authenticationOptions(username?: string): Promise<{ challengeId: string; options: PublicKeyCredentialRequestOptionsJSON }> {
     let principalId: string | null = null;
-    let allow: { id: string; transports: AuthenticatorTransportFuture[] }[] = [];
+    let allow: { id: string }[] = [];
     if (username) {
       const name = username.trim().toLowerCase();
       const [p] = await this.sql<{ id: string }[]>`select id from principals where name = ${name}`;
       principalId = p?.id ?? null;
       if (p) {
-        const rows = await this.sql<{ id: string; transports: string[] }[]>`select id, transports from passkeys where principal_id = ${p.id}`;
-        allow = rows.map((r) => ({ id: r.id, transports: r.transports as AuthenticatorTransportFuture[] }));
+        allow = await this.sql<{ id: string }[]>`select id from passkeys where principal_id = ${p.id}`;
       }
-      // the answer is public: a name without passkeys, or without an account, gets a credential
-      // that does not exist (always the same one), so the list does not say who has an account
-      if (!allow.length) allow = [{ id: Buffer.from(this.decoy.hex(name), "hex").toString("base64url"), transports: ["internal", "hybrid"] }];
+      // the answer is public: credentials that do not exist (always the same ones for a name) fill
+      // the list, so it does not say who has an account or how many passkeys. No transports, which
+      // would tell the real ones apart, and an order that depends only on the ids.
+      const decoys = (SHOWN - (allow.length % SHOWN)) % SHOWN || (allow.length ? 0 : SHOWN);
+      allow = [...allow.map((r) => ({ id: r.id })), ...Array.from({ length: decoys }, (_, i) => ({ id: this.decoyId(name, i) }))];
+      const order = new Map(allow.map((c) => [c.id, this.decoy.hex(`order:${c.id}`)]));
+      allow.sort((a, b) => (order.get(a.id)! < order.get(b.id)! ? -1 : 1));
     }
     const options = await generateAuthenticationOptions({ rpID: this.cfg.rpId, allowCredentials: allow, userVerification: "preferred" });
     return { challengeId: await this.saveChallenge("passkey-login", principalId, options.challenge), options };
+  }
+
+  private decoyId(name: string, i: number): string {
+    const bytes = Buffer.from(this.decoy.hex(`${name}:${i}:a`) + this.decoy.hex(`${name}:${i}:b`), "hex");
+    const length = ID_BYTES[Buffer.from(this.decoy.hex(`${name}:${i}:length`), "hex")[0]! % ID_BYTES.length]!;
+    return bytes.subarray(0, length).toString("base64url");
   }
 
   async verifyAuthentication(challengeId: string, response: AuthenticationResponseJSON): Promise<{ principalId: string; passkeyId: string } | null> {

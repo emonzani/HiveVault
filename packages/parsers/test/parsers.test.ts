@@ -62,6 +62,13 @@ describe("format details", () => {
     expect(r.title).toBe("Re: rinnovo " + r.title!.split("rinnovo ")[1]);
   });
 
+  it("mailbox: tiny messages stop at the limit", async () => {
+    const head = "From a@b.it Mon Jan  1 00:00:00 2026\nSubject: x\n\n";
+    const r = await parseFile(Buffer.from(head + "From a\nx\n".repeat(300_000)), "casella.mbox");
+    expect(r.attachments).toHaveLength(200_000);
+    expect(r.warnings).toContain("archive_limit_reached");
+  });
+
   it("mailbox: one child per message, mboxrd '>From' unescaped", async () => {
     const r = await parse("mbox/casella-2.mbox");
     expect(r.attachments).toHaveLength(5);

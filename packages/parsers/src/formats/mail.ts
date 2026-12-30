@@ -113,6 +113,9 @@ export const msgParser: Parser = {
   },
 };
 
+/** Messages of one mailbox at most (MBOX and Outlook .pst). A message can be a few bytes long. */
+export const MAX_MESSAGES = 200_000;
+
 /** MBOX: every message becomes a child source (parsed by emlParser). */
 export const mboxParser: Parser = {
   id: "mbox",
@@ -121,8 +124,9 @@ export const mboxParser: Parser = {
   async parse(data, ctx) {
     const text = data.toString("latin1"); // byte-preserving: each message is re-encoded as it was
     const starts: number[] = [];
-    for (const m of text.matchAll(/^From \S+.*$/gm)) starts.push(m.index!);
-    const messages = starts.map((s, i) => {
+    for (const m of text.matchAll(/^From \S+.*$/gm)) if (starts.push(m.index!) > MAX_MESSAGES) break;
+    // one start more than the limit: only the end of the last message kept
+    const messages = starts.slice(0, MAX_MESSAGES).map((s, i) => {
       const chunk = text.slice(s, starts[i + 1] ?? text.length);
       const body = chunk.slice(chunk.indexOf("\n") + 1).replace(/^>(>*From )/gm, "$1"); // mboxrd unescaping
       return Buffer.from(body, "latin1");
@@ -133,7 +137,7 @@ export const mboxParser: Parser = {
       title: ctx.name,
       meta: { messages: messages.length },
       attachments: messages.map((m, i) => ({ name: `messaggio-${String(i + 1).padStart(5, "0")}.eml`, data: m, mime: "message/rfc822" })),
-      warnings: [],
+      warnings: starts.length > MAX_MESSAGES ? ["archive_limit_reached"] : [],
     };
   },
 };

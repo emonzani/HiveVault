@@ -4,7 +4,7 @@
  * many minutes: each case took seconds at 100 KB.
  */
 import { describe, expect, it } from "vitest";
-import { documentCodes } from "@cb/brain";
+import { chunkMarkdown, documentCodes, explicitBlocks, extractCitations, firstParagraph, parseDocument } from "@cb/brain";
 import { crosslinkBody, extractClaims } from "@cb/hive";
 import { mergePage } from "../src/extract.ts";
 import { stripSources } from "../src/retract.ts";
@@ -28,6 +28,17 @@ const FUNCTIONS: Record<string, (s: string) => unknown> = {
   mergePage: merge,
 };
 
+/** Texts whose parts are all different: a search that starts again from the top takes longer each time. */
+const NUMBERED: Record<string, (s: (part: (n: number) => string) => string) => unknown> = {
+  explicitBlocks: (s) => explicitBlocks(s((n) => `a${n} ^b${n}\n`)).map((b) => b.end - b.start).reduce((x, y) => x + y),
+  // many words of one character: the time for a chunk grew with its size for each word
+  chunkMarkdown: (s) => chunkMarkdown(`${s(() => "- ")}${s(() => "- ")}${s(() => "- ")}${s(() => "- ")}`),
+  firstParagraph: (s) => firstParagraph(s((n) => `^[${n}]\n\n`)),
+  extractCitations: (s) => extractCitations(s((n) => `^[src_${n}] `)),
+  "parseDocument, keys": (s) => parseDocument(`---\n${s((n) => `k${n}: 1\n`)}---\n`),
+  "parseDocument, commas": (s) => parseDocument(`---\na: [${s(() => ",")}\n---\n`),
+};
+
 describe("time grows with the length of the text, not with its square", () => {
   it.each(Object.keys(FUNCTIONS))("%s", (name) => {
     for (const unit of ["[[", "^[", "[[a|", "[a](", " ", "\n", "111 "]) {
@@ -36,5 +47,15 @@ describe("time grows with the length of the text, not with its square", () => {
       FUNCTIONS[name]!(text);
       expect(performance.now() - t, JSON.stringify(unit)).toBeLessThan(2000);
     }
+  }, 30_000);
+
+  it.each(Object.keys(NUMBERED))("%s, 2 MB of different parts", (name) => {
+    const t = performance.now();
+    NUMBERED[name]!((part) => {
+      const parts: string[] = [];
+      for (let n = 0, length = 0; length < 2_000_000; n++) length += parts[parts.push(part(n)) - 1]!.length;
+      return parts.join("");
+    });
+    expect(performance.now() - t).toBeLessThan(3000);
   }, 30_000);
 });

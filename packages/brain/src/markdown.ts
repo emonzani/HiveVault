@@ -8,7 +8,12 @@ import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 export interface ParsedDocument {
   frontmatter: Record<string, unknown>;
   body: string;
+  /** The page has a frontmatter that cannot be read: not valid YAML, or longer than `MAX_FRONTMATTER`. */
+  invalid?: boolean;
 }
+
+/** Characters of a frontmatter. The YAML parser needs a time that grows with the square of some texts. */
+export const MAX_FRONTMATTER = 64 * 1024;
 
 const FM = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/;
 
@@ -16,13 +21,14 @@ export function parseDocument(raw: string): ParsedDocument {
   const text = raw.replace(/^﻿/, "");
   const m = FM.exec(text);
   if (!m) return { frontmatter: {}, body: text };
+  const body = text.slice(m[0].length);
   let fm: unknown;
   try {
-    fm = parseYaml(m[1]!) ?? {};
+    if (m[1]!.length <= MAX_FRONTMATTER) fm = parseYaml(m[1]!, { logLevel: "error" }) ?? {};
   } catch {
-    fm = {};
+    // not valid YAML
   }
-  return { frontmatter: typeof fm === "object" && fm !== null && !Array.isArray(fm) ? (fm as Record<string, unknown>) : {}, body: text.slice(m[0].length) };
+  return typeof fm === "object" && fm !== null && !Array.isArray(fm) ? { frontmatter: fm as Record<string, unknown>, body } : { frontmatter: {}, body, invalid: true };
 }
 
 export function serializeDocument(frontmatter: Record<string, unknown>, body: string): string {
@@ -206,16 +212,26 @@ export interface BlockRef {
   end: number;
 }
 
+// Ids of one long paragraph each start at its beginning: without limits, the text of all the blocks
+// grows with the square of the page.
+const MAX_BLOCKS = 5000;
+const MAX_BLOCK_CHARS = 20_000;
+
 /** Explicit Obsidian block ids: a paragraph or list item ending with " ^id". */
 export function explicitBlocks(body: string): BlockRef[] {
   const masked = maskCode(body);
   const out: BlockRef[] = [];
+  let para = 0; // start of the paragraph of the current line
+  let next = body.indexOf("\n\n");
   for (const m of masked.matchAll(/(?:^|\n)([^\n]*?)\s\^([A-Za-z0-9-]+)[ \t]*(?=\n|$)/g)) {
     const lineEnd = m.index! + m[0].length;
     // the block is the paragraph that ends on this line
-    const before = body.lastIndexOf("\n\n", m.index!);
-    const start = before < 0 ? 0 : before + 2;
-    out.push({ id: `^${m[2]}`, start, end: lineEnd });
+    while (next >= 0 && next <= m.index!) {
+      para = next + 2;
+      next = body.indexOf("\n\n", next + 1);
+    }
+    out.push({ id: `^${m[2]}`, start: Math.max(para, lineEnd - MAX_BLOCK_CHARS), end: lineEnd });
+    if (out.length === MAX_BLOCKS) break;
   }
   return out;
 }
@@ -223,10 +239,12 @@ export function explicitBlocks(body: string): BlockRef[] {
 /** First paragraph of the body without headings: used as tldr when the frontmatter has none. */
 export function firstParagraph(body: string, maxChars = 280): string {
   const masked = maskCode(body);
+  let from = 0;
   for (const para of masked.split(/\n{2,}/)) {
+    const start = masked.indexOf(para, from);
+    from = start + para.length;
     const p = para.trim();
     if (!p || /^#{1,6}\s/.test(p) || /^[-*_]{3,}$/.test(p) || /^\|/.test(p) || /^\s*$/.test(p)) continue;
-    const start = masked.indexOf(para);
     // Closing brackets are optional and checked in the callback (as in extractCitations): an
     // unclosed "[[" or "^[" is kept as it is, and its run is not scanned again (linear time).
     const text = body

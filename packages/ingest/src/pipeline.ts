@@ -200,17 +200,16 @@ export function defineIngestTask(d: PipelineDeps): IngestTask {
             await d.store.update(src.id, {}, { warnings: [...r.warnings, "max_depth"] });
           } else {
             const uploader = (src.createdBy ? await d.readerOf?.(src.createdBy) : null) ?? NOBODY;
-            // archives inside archives multiply at every level: the limit is on the whole tree
+            // containers inside containers multiply at every level: the limit is on the whole tree
             const limits = d.treeLimits ?? TREE_LIMITS;
-            const tree = r.parser === "zip" ? await d.store.treeSize(src.id) : null;
+            const tree = await d.store.tree(src.id);
+            const added = { files: 0, bytes: 0 };
             for (const [i, a] of r.attachments.entries()) {
-              if (tree) {
-                tree.files++;
-                tree.bytes += a.data.length;
-                if (tree.files > limits.files || tree.bytes > limits.bytes) {
-                  await d.store.update(src.id, {}, { warnings: [...r.warnings, "tree_limit"] });
-                  break;
-                }
+              tree.files++;
+              tree.bytes += a.data.length;
+              if (tree.files > limits.files || tree.bytes > limits.bytes) {
+                await d.store.update(src.id, {}, { warnings: [...r.warnings, "tree_limit"] });
+                break;
               }
               const child = await d.store.create(
                 a.data,
@@ -226,6 +225,10 @@ export function defineIngestTask(d: PipelineDeps): IngestTask {
                 },
                 uploader,
               );
+              if (child.created) {
+                added.files++;
+                added.bytes += a.data.length;
+              }
               // also when the child exists already: a crash may have hit between create and spawn.
               // spawn is idempotent (stable request id); children of another parent are skipped.
               if (child.source && (child.created || child.source.parentId === src.id)) {
@@ -233,6 +236,7 @@ export function defineIngestTask(d: PipelineDeps): IngestTask {
                 children++;
               }
             }
+            if (added.files) await d.store.growTree(tree.root, added.files, added.bytes);
           }
         }
         const ocr = d.ocr?.();

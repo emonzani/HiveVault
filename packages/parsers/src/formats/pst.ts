@@ -12,8 +12,8 @@
 import { randomBytes } from "node:crypto";
 import { PSTFile, type PSTAttachment, type PSTFolder, type PSTMessage } from "pst-extractor";
 import type { Attachment, Parser } from "../types.ts";
+import { MAX_MESSAGES } from "./mail.ts";
 
-const MAX_MESSAGES = 200_000;
 // the same total as ZIP archives (archive.ts): the messages stay in memory until stored
 const MAX_TOTAL = 2 * 1024 ** 3;
 const MAX_ATTACHMENT = 200 * 1024 ** 2;

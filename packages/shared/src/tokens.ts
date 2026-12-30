@@ -5,7 +5,15 @@
  * The real count from llama-server (/tokenize) replaces it where precision matters.
  */
 export function estimateTokens(text: string): number {
-  if (!text) return 0;
+  return tokensFor(text.length, denseChars(text));
+}
+
+/** The estimate for a text of `length` characters, `dense` of them digits or punctuation. Both add up over the parts of a text. */
+export function tokensFor(length: number, dense: number): number {
+  return length ? Math.max(1, Math.ceil((length - dense) / 3.6 + dense / 1.5)) : 0;
+}
+
+export function denseChars(text: string): number {
   let dense = 0;
   for (let i = 0; i < text.length; i++) {
     const c = text.charCodeAt(i);
@@ -14,6 +22,5 @@ export function estimateTokens(text: string): number {
       dense++;
     }
   }
-  const plain = text.length - dense;
-  return Math.max(1, Math.ceil(plain / 3.6 + dense / 1.5));
+  return dense;
 }

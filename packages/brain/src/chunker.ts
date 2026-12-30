@@ -9,7 +9,7 @@
  *   and carry ~10% overlap from the previous chunk of the same section.
  * - Every chunk keeps its heading path (indexed with weight A) and the id of its section block.
  */
-import { estimateTokens } from "@cb/shared";
+import { denseChars, estimateTokens, tokensFor } from "@cb/shared";
 import { maskFencesSolid, sections, type Section } from "./markdown.ts";
 
 export interface ChunkOptions {
@@ -79,12 +79,14 @@ function splitLarge(u: Unit, maxTokens: number): Unit[] {
   } else if (header) parts = parts.slice(2);
   const out: Unit[] = [];
   let buf = "";
+  let dense = 0; // of `buf`: counted part by part, a part can be one character long
   let bufStart = u.start;
   let cursor = u.start + header.length;
   const flush = () => {
     const t = fence && footer ? buf.replace(/\n$/, "") : buf.trim();
     if (t.trim()) out.push({ text: header + t + footer, start: bufStart, end: bufStart + buf.length, tokens: estimateTokens(header + t + footer) });
     buf = "";
+    dense = 0;
   };
   const budget = Math.max(1, maxTokens - estimateTokens(header + footer));
   // lists and logs have no sentences: a part still too large is split by lines, then by words
@@ -95,12 +97,14 @@ function splitLarge(u: Unit, maxTokens: number): Unit[] {
   }
   for (const p of parts) {
     const pos = u.text.indexOf(p, cursor - u.start) + u.start;
-    if (buf && estimateTokens(buf + p) > budget) {
+    const more = denseChars(p);
+    if (buf && tokensFor(buf.length + p.length, dense + more) > budget) {
       flush();
       bufStart = pos;
     }
     if (!buf) bufStart = pos;
     buf += (buf && !isBlock && !/\s$/.test(buf) ? " " : "") + p;
+    dense += more;
     cursor = pos + p.length;
   }
   flush();

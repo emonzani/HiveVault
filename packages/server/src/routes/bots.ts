@@ -58,7 +58,9 @@ const same = (a: string, b: string) => {
 /** Citations ^[id] as numbered links, and the list of sources under the answer. */
 export function renderAnswer(answer: string, citations: string[], publicUrl: string): string {
   const order: string[] = [];
-  const text = answer.replace(/[ \t]*\^\[([^\]\n]+)\]/g, (_m, id: string) => {
+  // linear time on a long run of spaces or of unclosed "^[" (see `extractCitations`)
+  const text = answer.replace(/(?<![ \t])[ \t]*\^\[([^\]\n]+)(\])?/g, (m, id: string, close?: string) => {
+    if (!close) return m;
     const c = id.trim();
     if (!citations.includes(c)) return "";
     if (!order.includes(c)) order.push(c);

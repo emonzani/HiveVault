@@ -338,6 +338,30 @@ describe("sources after a failure or a change", () => {
     }
   });
 
+  db()("a mailbox and the attachments of its messages count for the limit of the tree", async () => {
+    const v = await vault("ing-tree-mail");
+    const message = (n: number) =>
+      [`From a@b.it Mon Jan  1 00:00:00 2026`, "From: a@b.it", `Subject: Messaggio ${n} ${run}`, "MIME-Version: 1.0", 'Content-Type: multipart/mixed; boundary="x"', "", "--x", "Content-Type: text/plain", "", `Corpo ${n}`,
+        ...[1, 2, 3].flatMap((k) => ["--x", `Content-Type: text/plain; name="n${n}-${k}.txt"`, `Content-Disposition: attachment; filename="n${n}-${k}.txt"`, "", `Allegato ${n} ${k} ${run}`]), "--x--", ""].join("\n");
+    const limited = defineIngestTask({ store: store!, parse: (d, n) => parseFile(d, n), indexer: () => null, compiler: compiler!, name: `ingest-tree-mail-${run}`, treeLimits: { files: 6, bytes: 1024 ** 3 } });
+    const own = new TaskEngine(sql!, { pollMs: 50, concurrency: 1 }).register(limited);
+    await own.start();
+    try {
+      const svc = new IngestService(sql!, store!, own, limited, undefined, { compileUploads: false });
+      // the mailbox, two messages, and three of their six attachments
+      await svc.upload(v.id, Buffer.from(message(1) + message(2)), "casella.mbox", null, "system");
+      await settle(v.id);
+      expect((await sql!`select 1 from sources where vault_id = ${v.id}`).length).toBe(6);
+      // a mailbox with more messages than the limit
+      const w = await vault("ing-tree-mbox");
+      await svc.upload(w.id, Buffer.from([11, 12, 13, 14, 15, 16, 17, 18].map(message).join("")), "grande.mbox", null, "system");
+      await settle(w.id);
+      expect((await sql!`select 1 from sources where vault_id = ${w.id}`).length).toBe(6);
+    } finally {
+      await own.stop();
+    }
+  });
+
   db()("chunks take the classification of the source now, not the one read when the phase began", async () => {
     const v = await vault("ing-race");
     const { source } = await service!.upload(v.id, Buffer.from(`# Gara ${run}\n\nTesto.`), "gara.md", null, "system");

@@ -279,6 +279,8 @@ export function workspaceRoutes(app: FastifyInstance, sql: Sql, auth: AuthServic
         throw new AuthError("conflict", "Questa pagina è scritta dal ciclo notturno: modifica le pagine delle celle o decidi nella coda dei curatori. Un amministratore può rettificarla subito.");
       }
       let markdown = req.body.markdown;
+      // its data would be lost, the classification too: the page would fall to the default of the vault
+      if (parseDocument(markdown).invalid) throw new AuthError("invalid_request", "Il frontmatter non è YAML valido o supera 64 KB: correggilo e salva di nuovo.");
       if (gen) markdown = keepGeneratedMarks(cur, markdown);
       else {
         const reserved = reservedMarks(markdown);

@@ -273,6 +273,20 @@ describe("web interface API", () => {
 });
 
 describe("saves at the limits", () => {
+  db()("a frontmatter that cannot be read is refused at once, and the page keeps its classification", async () => {
+    const v = await vaults!.create({ kind: "space", slug: `wsfm-${run}`, name: "Fm" });
+    const u = await user([[v.id, "write"]], 2);
+    const page = (await pages!.upsert({ vaultId: v.id, markdown: md(`Limite ${run}`, "Testo.", "classification: riservato\n") })).page;
+    // 150 KB of commas held the server for seconds, 400 KB for most of a minute
+    for (const fm of [`a: [${",".repeat(150_000)}`, "classification: [riservato"]) {
+      const t = performance.now();
+      const r = await u.call("PUT", `/api/pages/${page.id}`, { markdown: `---\n${fm}\n---\nAltro.`, baseVersion: page.version });
+      expect(r.statusCode, r.body).toBe(400);
+      expect(performance.now() - t).toBeLessThan(2000);
+    }
+    expect((await PageStore.get(sql!, page.id))!.classification).toBe(2);
+  });
+
   db()("the frontmatter id of another page is refused, and neither page changes", async () => {
     const v = await vaults!.create({ kind: "space", slug: `wsid-${run}`, name: "Id" });
     const u = await user([[v.id, "write"]]);

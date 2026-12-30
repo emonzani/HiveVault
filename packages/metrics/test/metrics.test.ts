@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, it } from "vitest";
 import type { Sql } from "@cb/db";
 import { setupTestDb } from "@cb/db/testing";
-import { MetricsRegistry, ulid } from "@cb/shared";
+import { MetricsRegistry, sleep, ulid } from "@cb/shared";
 import { MetricsService, MetricsStore, quantile } from "../src/index.ts";
 
 const sql: Sql | undefined = await setupTestDb();
@@ -119,6 +119,28 @@ describe("store", () => {
     expect([a.isLeader, b.isLeader].filter(Boolean)).toHaveLength(1);
     const res = await a.store.query({ name: `${name}_c`, agg: "sum", from: new Date(now.getTime() - 3_600_000), to: new Date(now.getTime() + 60_000), points: 1 });
     expect(res.series[0]!.points[0]![1]).toBe(2);
+    await a.stop();
+    await b.stop();
+  });
+
+  db()("a leader whose database connection was lost does not stay leader beside the new one", async () => {
+    const lockKey = 7_260_400_000 + Math.floor(Math.random() * 1_000_000);
+    const a = new MetricsService(sql!, { registry: new MetricsRegistry(), lockKey });
+    const b = new MetricsService(sql!, { registry: new MetricsRegistry(), lockKey });
+    await a.tick();
+    expect(a.isLeader).toBe(true);
+    // the lock of a bigint key: high and low 32 bits in classid and objid
+    const killed = await sql!`
+      select pg_terminate_backend(pid) from pg_locks
+      where locktype = 'advisory' and classid::bigint = ${Math.floor(lockKey / 2 ** 32)} and objid::bigint = ${lockKey % 2 ** 32}`;
+    expect(killed.length).toBe(1);
+    await sleep(200);
+    await b.tick();
+    expect(b.isLeader).toBe(true);
+    for (let i = 0; i < 3; i++) {
+      await a.tick();
+      expect(a.isLeader).toBe(false);
+    }
     await a.stop();
     await b.stop();
   });

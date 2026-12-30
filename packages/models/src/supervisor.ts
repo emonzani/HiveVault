@@ -240,17 +240,22 @@ export class LocalModelSupervisor extends EventEmitter {
     };
     child.stdout?.on("data", onData);
     child.stderr?.on("data", onData);
+    const ended = () => {
+      if (this.child !== child) return; // an old process we killed on purpose
+      this.child = undefined;
+      if (this.wanted && this.shouldRun()) this.scheduleRestart();
+      else this.setStatus("stopped");
+    };
     child.on("error", (err) => {
       this.lastError = err.message;
       this.log.error("spawn failed", { error: err.message });
+      if (child.pid === undefined) ended(); // never started (e.g. wrong path): no "exit" follows
     });
     child.on("exit", (code, signal) => {
-      if (this.child !== child) return; // an old process we killed on purpose
-      this.child = undefined;
+      if (this.child !== child) return;
       this.lastError = `process exited (code ${code ?? "-"}, signal ${signal ?? "-"})`;
       this.log.warn("process exited", { code, signal });
-      if (this.wanted && this.shouldRun()) this.scheduleRestart();
-      else this.setStatus("stopped");
+      ended();
     });
   }
 
@@ -269,7 +274,8 @@ export class LocalModelSupervisor extends EventEmitter {
   private killChild(): Promise<void> {
     const child = this.child;
     this.child = undefined;
-    if (!child || child.exitCode !== null) return Promise.resolve();
+    // without a pid the process never started, and "exit" never comes
+    if (!child || child.pid === undefined || child.exitCode !== null) return Promise.resolve();
     return new Promise((resolve) => {
       const force = setTimeout(() => child.kill("SIGKILL"), 5000);
       child.once("exit", () => {

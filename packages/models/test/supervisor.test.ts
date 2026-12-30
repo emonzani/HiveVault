@@ -92,3 +92,17 @@ describe("LocalModelSupervisor", () => {
     expect(alive).toBe(false);
   });
 });
+
+describe("missing binary", () => {
+  it("is retried with backoff, and stop() ends", async () => {
+    const s = makeSupervisor({ bin: "/no/such/llama-server", prefixArgs: [] });
+    s.start();
+    await waitFor(() => /ENOENT/.test(s.snapshot().lastError ?? ""));
+    expect(await Promise.race([s.stop().then(() => "stopped"), new Promise((r) => setTimeout(() => r("blocked"), 2000))])).toBe("stopped");
+
+    const again = makeSupervisor({ bin: "/no/such/llama-server", prefixArgs: [] });
+    again.start();
+    await waitFor(() => again.snapshot().status === "backoff", 3000);
+    expect(again.snapshot()).toMatchObject({ restarts: 1, pid: undefined });
+  });
+});

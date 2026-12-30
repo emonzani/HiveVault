@@ -1,6 +1,6 @@
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import type { Sql } from "@cb/db";
-import { ulid } from "@cb/shared";
+import { sleep, ulid } from "@cb/shared";
 import { defineTask, InterruptedEffectError, TaskEngine } from "../src/index.ts";
 import { setupTestDb } from "@cb/db/testing";
 
@@ -291,5 +291,87 @@ describe("submit with restart", () => {
     expect(await e.submit(T, {}, { ...o, restart: ["done"] })).toEqual({ id: a.id, created: true });
     expect((await e.waitFor(a.id, 10_000)).status).toBe("done");
     expect(effects).toBe(2);
+  });
+});
+
+describe("stop and cancel", () => {
+  db()("cancelling the last child wakes the waiting parent", async () => {
+    const Child = defineTask<{}, {}, null>({
+      name: `t-cchild-${run}`,
+      version: 1,
+      firstPhase: "later",
+      initial: () => ({}),
+      phases: { later: async (c) => c.sleepUntil(new Date(Date.now() + 3_600_000), "end", {}), end: async (c) => c.done(null) },
+    });
+    const Parent = defineTask<{}, {}, string>({
+      name: `t-cparent-${run}`,
+      version: 1,
+      firstPhase: "fan",
+      initial: () => ({}),
+      phases: {
+        fan: async (c) => {
+          await c.spawn(Child, "one", {});
+          return c.waitChildren("end", {});
+        },
+        end: async (c) => c.done((await c.children())[0]!.status),
+      },
+    });
+    const e = engine().register(Parent, Child);
+    await e.start();
+    const { id } = await e.submit(Parent, {});
+    await vi.waitFor(async () => expect((await e.get(id))!.status).toBe("waiting"), 5000);
+    const [kid] = await sql!<{ id: string }[]>`select id from tasks where parent_id = ${id}`;
+    await vi.waitFor(async () => expect((await e.get(kid!.id))!.status).toBe("sleeping"), 5000);
+    expect(await e.cancel(kid!.id)).toBe(true);
+    expect(await e.waitFor(id, 5000)).toMatchObject({ status: "done", result: "cancelled" });
+  });
+
+  db()("a phase interrupted by stop() does not count as a failed attempt", async () => {
+    const T = defineTask<{}, {}, null>({
+      name: `t-stop-${run}`,
+      version: 1,
+      firstPhase: "long",
+      initial: () => ({}),
+      phases: { long: async (c) => (await sleep(60_000, c.signal), c.done(null)) },
+    });
+    let id = "";
+    for (let i = 0; i < 3; i++) {
+      const e = engine().register(T);
+      id = (await e.submit(T, {}, { requestId: `stop-${run}` })).id;
+      await e.start();
+      await vi.waitFor(async () => expect((await e.get(id))!.status).toBe("running"), 5000);
+      await e.stop();
+      expect(await e.get(id)).toMatchObject({ status: "queued", attempts: 0 });
+    }
+    await sql!`delete from tasks where id = ${id}`;
+  });
+
+  db()("tasks claimed while stop() runs do not start", async () => {
+    let calls = 0;
+    const T = defineTask<{}, {}, null>({
+      name: `t-late-${run}`,
+      version: 1,
+      firstPhase: "x",
+      initial: () => ({}),
+      phases: { x: async (c) => (calls++, c.done(null)) },
+    });
+    const e = engine({ pollMs: 60_000 }).register(T);
+    await e.start();
+    const { id } = await e.submit(T, {}, { runAfter: new Date(Date.now() + 3_600_000) });
+    await sleep(200); // the claims of the start and of the submit are over
+    let stopped: Promise<void> | undefined;
+    await sql!.begin(async (tx) => {
+      await tx`update tasks set run_after = now() where id = ${id}`;
+      await tx`lock table tasks in share row exclusive mode`;
+      (e as unknown as { kick(): void }).kick(); // its claim waits for the lock
+      await sleep(200);
+      stopped = e.stop();
+      await sleep(200);
+    });
+    await stopped;
+    await sleep(300);
+    expect(calls).toBe(0);
+    expect(await e.get(id)).toMatchObject({ status: "queued", attempts: 0 });
+    await sql!`delete from tasks where id = ${id}`;
   });
 });

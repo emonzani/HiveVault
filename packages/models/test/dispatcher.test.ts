@@ -1,3 +1,4 @@
+import { getEventListeners } from "node:events";
 import { describe, expect, it } from "vitest";
 import { ModelDispatcher, MockEndpoint, mockEmbedding, NoEndpointError } from "../src/index.ts";
 
@@ -315,6 +316,27 @@ describe("requests refused by the server", () => {
     for (let i = 0; i < 3; i++) await expect(ask("troppo lungo")).rejects.toThrow("HTTP 400");
     expect(ep.calls).toBe(3);
     expect((await ask("breve")).content).toBe("ok");
+    d.stop();
+  });
+});
+
+describe("signals and endpoint test", () => {
+  const ep = (embed: () => Promise<never>) =>
+    ({ id: "e", kind: "embed", origin: "remote", url: "http://e", slots: 1, health: async () => true, identity: async () => ({ model: "m" }), embed }) as never;
+
+  it("leaves no listener on the caller's signal when a request ends", async () => {
+    const d = new ModelDispatcher({ expected: {} });
+    await d.addEndpoint(ep((async () => ({ vectors: [[1]], model: "m" })) as never));
+    const signal = new AbortController().signal;
+    for (let i = 0; i < 5; i++) await d.embed(["x"], { signal });
+    expect(getEventListeners(signal, "abort")).toHaveLength(0);
+    d.stop();
+  });
+
+  it("testEndpoint says the server is reachable when only the request fails", async () => {
+    const d = new ModelDispatcher({ expected: {} });
+    await d.addEndpoint(ep(async () => Promise.reject(new Error("HTTP 500"))));
+    expect(await d.testEndpoint("e")).toMatchObject({ ok: false, health: true, error: "HTTP 500" });
     d.stop();
   });
 });

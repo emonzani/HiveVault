@@ -92,7 +92,7 @@ export class TaskEngine {
   private unlisten: (() => Promise<void>) | undefined;
   private readonly inflight = new Set<Promise<void>>();
   private readonly controllers = new Set<AbortController>();
-  private claiming = false;
+  private claiming: Promise<void> | undefined;
   private claimAgain = false;
 
   constructor(
@@ -127,11 +127,15 @@ export class TaskEngine {
   }
 
   async cancel(id: string): Promise<boolean> {
-    const r = await this.sql`
-      update tasks set status = 'cancelled', finished_at = now(), updated_at = now(), lease_owner = null, lease_until = null
-      where id = ${id} and status not in ('done', 'failed', 'cancelled')`;
-    if (r.count) await this.event(this.sql, id, "cancelled", null, null);
-    return r.count > 0;
+    return this.sql.begin(async (tx) => {
+      const r = await tx`
+        update tasks set status = 'cancelled', finished_at = now(), updated_at = now(), lease_owner = null, lease_until = null
+        where id = ${id} and status not in ('done', 'failed', 'cancelled')`;
+      if (!r.count) return false;
+      await this.event(tx, id, "cancelled", null, null);
+      await this.wakeParentOf(tx, id);
+      return true;
+    });
   }
 
   /** Polls until the task is terminal. For tests, tools and the CLI. */
@@ -171,9 +175,11 @@ export class TaskEngine {
     clearInterval(this.reaperTimer);
     await this.unlisten?.().catch(() => {});
     for (const c of this.controllers) c.abort(new Error("engine stopping"));
+    await this.claiming; // a claim that was already on its way: its tasks go back too
     await Promise.allSettled([...this.inflight]);
+    // the claim counted an attempt: an interrupted phase did not fail, so it is taken back
     await this.sql`
-      update tasks set status = 'queued', lease_owner = null, lease_until = null, updated_at = now()
+      update tasks set status = 'queued', attempts = greatest(attempts - 1, 0), lease_owner = null, lease_until = null, updated_at = now()
       where status = 'running' and lease_owner = ${this.workerId}`;
     this.started = false;
   }
@@ -184,11 +190,10 @@ export class TaskEngine {
       this.claimAgain = true;
       return;
     }
-    this.claiming = true;
-    void this.claimLoop()
+    this.claiming = this.claimLoop()
       .catch((e) => this.log.error("claim", { error: String(e) }))
       .finally(() => {
-        this.claiming = false;
+        this.claiming = undefined;
         if (this.claimAgain) {
           this.claimAgain = false;
           this.kick();
@@ -214,7 +219,7 @@ export class TaskEngine {
             for update skip locked)
         returning t.id, t.name, t.version, t.request_id, t.parent_id, t.status, t.phase, t.input, t.state,
                   t.attempts, t.max_attempts, t.priority`;
-      if (rows.length === 0) return;
+      if (rows.length === 0 || this.stopping) return; // stop() puts these rows back in the queue
       for (const row of rows) {
         this.running++;
         const p = this.runTask(row).finally(() => {

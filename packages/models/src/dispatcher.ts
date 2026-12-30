@@ -213,8 +213,9 @@ export class ModelDispatcher {
     const s = this.slots.get(id);
     if (!s) return { ok: false, health: false, error: "endpoint non registrato" };
     const signal = AbortSignal.timeout(timeoutMs);
+    let health = false;
     try {
-      const health = await s.ep.health(signal);
+      health = await s.ep.health(signal);
       if (!health) return { ok: false, health };
       const idn = await s.ep.identity(signal);
       const t0 = performance.now();
@@ -224,7 +225,7 @@ export class ModelDispatcher {
       else await s.ep.chat!({ messages: [{ role: "user", content: "Rispondi solo: ok" }], maxTokens: 8, temperature: 0, thinking: false }, signal);
       return { ok: true, health, model: idn.model, ms: Math.round(performance.now() - t0) };
     } catch (e) {
-      return { ok: false, health: false, error: String((e as Error).message ?? e) };
+      return { ok: false, health, error: String((e as Error).message ?? e) };
     }
   }
 
@@ -320,6 +321,7 @@ export class ModelDispatcher {
 
   private enqueue<T>(kind: ModelKind, items: number, o: CallOptions, run: Job["run"]): Promise<T> {
     if (this.stopped) return Promise.reject(new Error("Dispatcher stopped"));
+    let onAbort: (() => void) | undefined;
     return new Promise<T>((resolve, reject) => {
       const job: Job = {
         kind,
@@ -336,18 +338,15 @@ export class ModelDispatcher {
       };
       if (o.signal) {
         if (o.signal.aborted) return reject(o.signal.reason);
-        o.signal.addEventListener(
-          "abort",
-          () => {
-            const q = this.queues[kind];
-            const i = q.indexOf(job);
-            if (i >= 0) {
-              q.splice(i, 1);
-              reject(o.signal!.reason);
-            }
-          },
-          { once: true },
-        );
+        onAbort = () => {
+          const q = this.queues[kind];
+          const i = q.indexOf(job);
+          if (i >= 0) {
+            q.splice(i, 1);
+            reject(o.signal!.reason);
+          }
+        };
+        o.signal.addEventListener("abort", onAbort, { once: true });
       }
       this.queues[kind].push(job);
       if (!this.usable(kind, job.pool).some((s) => !s.fallback)) this.opts.onLocalUse?.(kind);
@@ -357,6 +356,9 @@ export class ModelDispatcher {
         return reject(new NoEndpointError(kind));
       }
       this.pump(kind);
+    }).finally(() => {
+      // the signal of a task lives for all its requests: it must not keep each of them in memory
+      if (onAbort) o.signal!.removeEventListener("abort", onAbort);
     });
   }
 

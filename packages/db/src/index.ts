@@ -35,6 +35,16 @@ export function createDb(opts: DbOptions = {}): Sql {
   });
 }
 
+/**
+ * A client with one connection of its own, for state that lives in the session (advisory locks).
+ * Not `sql.reserve()`: when Postgres closes a reserved connection, postgres.js writes the next
+ * query to a null socket, which is an uncaught exception, and the query never ends. This client
+ * connects again; the caller must check that the session state is still there.
+ */
+export function dedicatedConnection(sql: Sql): Sql {
+  return postgres({ ...sql.options, max: 1, idle_timeout: null, max_lifetime: null } as never) as unknown as Sql;
+}
+
 /** True when Postgres answers within the timeout. Tests use it to skip with a clear message. */
 export async function isDbReachable(url = databaseUrl(), timeoutMs = 2000): Promise<boolean> {
   const sql = postgres(url, { max: 1, connect_timeout: Math.ceil(timeoutMs / 1000), onnotice: () => {} });

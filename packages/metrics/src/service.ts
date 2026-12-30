@@ -6,7 +6,7 @@
  * leader (Postgres advisory lock) runs the collectors, the rollups and the partition upkeep,
  * so gauges are not counted twice.
  */
-import type { Sql } from "@cb/db";
+import { dedicatedConnection, type Sql } from "@cb/db";
 import { createLogger, metrics as registry, type MetricsRegistry } from "@cb/shared";
 import { MetricsStore } from "./store.ts";
 
@@ -30,7 +30,7 @@ export class MetricsService {
   private readonly registry: MetricsRegistry;
   private collectors = new Map<string, { fn: Collector; everyMs: number; lastAt: number; gauges: Map<string, [name: string, labels: Record<string, string>]> }>();
   private timer: NodeJS.Timeout | undefined;
-  private leaderConn: Awaited<ReturnType<Sql["reserve"]>> | null = null;
+  private leaderConn: Sql | null = null;
   private leader = false;
   private lastRollupDay = 0;
   private running: Promise<void> | null = null;
@@ -71,33 +71,27 @@ export class MetricsService {
     clearInterval(this.timer);
     await this.running;
     await this.tick(); // the last partial minute
-    if (this.leaderConn) {
-      try {
-        await this.leaderConn`select pg_advisory_unlock(${this.o.lockKey ?? LOCK})`;
-      } catch {
-        /* connection gone */
-      }
-      this.leaderConn.release();
-      this.leaderConn = null;
-    }
+    await this.leaderConn?.end({ timeout: 2 }); // the lock ends with the session
+    this.leaderConn = null;
+    this.leader = false;
   }
 
+  /**
+   * Takes the lock, or checks that this session still holds it: after a lost connection the
+   * client connects again as a new session, without the lock, and another process may have it.
+   */
   private async ensureLeader(): Promise<boolean> {
+    const key = this.o.lockKey ?? LOCK;
     try {
-      if (!this.leaderConn) {
-        this.leaderConn = await this.sql.reserve();
-        const [r] = await this.leaderConn<{ ok: boolean }[]>`select pg_try_advisory_lock(${this.o.lockKey ?? LOCK}) as ok`;
-        this.leader = !!r?.ok;
-        if (!this.leader) {
-          this.leaderConn.release();
-          this.leaderConn = null;
-        }
-      } else {
-        await this.leaderConn`select 1`;
-      }
+      this.leaderConn ??= dedicatedConnection(this.sql);
+      const [r] = await this.leaderConn<{ ok: boolean }[]>`
+        select case when exists (
+          select 1 from pg_locks where locktype = 'advisory' and pid = pg_backend_pid() and granted
+            and (classid::bigint << 32 | objid::bigint) = ${key}::bigint)
+        then true else pg_try_advisory_lock(${key}::bigint) end as ok`;
+      this.leader = !!r?.ok;
     } catch {
       this.leader = false;
-      this.leaderConn = null;
     }
     return this.leader;
   }

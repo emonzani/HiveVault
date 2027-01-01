@@ -1507,5 +1507,14 @@
   "Un documento citato da questa pagina non esiste più nel suo vault. Controlla le frasi che lo citano.": "A document cited by this page no longer exists in its vault. Check the sentences that cite it.",
   "Con http:// la password e i file viaggiano in chiaro sulla rete. Usa https://.": "With http:// the password and the files travel unencrypted on the network. Use https://.",
   "Immagine non mostrata": "Image not shown",
-  "Il pannello dei dettagli non si apre per questa pagina.": "The details panel does not open for this page."
+  "Il pannello dei dettagli non si apre per questa pagina.": "The details panel does not open for this page.",
+  "Questo documento contiene frasi che sembrano comandi per un assistente. Il testo è stato acquisito come dato. Controlla da dove arriva: se è un tentativo di guidare un modello, ritira il documento.": "This document contains sentences that look like commands for an assistant. The text was ingested as data. Check where it comes from: if it is an attempt to steer a model, retract the document.",
+  "parti: {list}": "parts: {list}",
+  "chiede di ignorare le istruzioni ricevute": "asks to ignore the instructions received",
+  "si rivolge a un assistente o a un modello": "addresses an assistant or a model",
+  "chiede di nascondere qualcosa alla persona": "asks to hide something from the person",
+  "chiede le istruzioni interne dell'assistente": "asks for the internal instructions of the assistant",
+  "chiede di usare uno strumento": "asks to use a tool",
+  "contiene segni che separano i messaggi di un modello": "contains signs that separate the messages of a model",
+  "contiene testo invisibile": "contains invisible text"
 }

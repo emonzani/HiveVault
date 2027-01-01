@@ -1507,5 +1507,14 @@
   "Un documento citato da questa pagina non esiste più nel suo vault. Controlla le frasi che lo citano.": "Un documento citado por esta página ya no existe en su vault. Revisa las frases que lo citan.",
   "Con http:// la password e i file viaggiano in chiaro sulla rete. Usa https://.": "Con http:// la contraseña y los archivos viajan sin cifrar por la red. Usa https://.",
   "Immagine non mostrata": "Imagen no mostrada",
-  "Il pannello dei dettagli non si apre per questa pagina.": "El panel de detalles no se abre para esta página."
+  "Il pannello dei dettagli non si apre per questa pagina.": "El panel de detalles no se abre para esta página.",
+  "Questo documento contiene frasi che sembrano comandi per un assistente. Il testo è stato acquisito come dato. Controlla da dove arriva: se è un tentativo di guidare un modello, ritira il documento.": "Este documento contiene frases que parecen órdenes para un asistente. El texto se ha incorporado como dato. Comprueba de dónde viene: si es un intento de guiar a un modelo, retira el documento.",
+  "parti: {list}": "partes: {list}",
+  "chiede di ignorare le istruzioni ricevute": "pide ignorar las instrucciones recibidas",
+  "si rivolge a un assistente o a un modello": "se dirige a un asistente o a un modelo",
+  "chiede di nascondere qualcosa alla persona": "pide ocultar algo a la persona",
+  "chiede le istruzioni interne dell'assistente": "pide las instrucciones internas del asistente",
+  "chiede di usare uno strumento": "pide usar una herramienta",
+  "contiene segni che separano i messaggi di un modello": "contiene signos que separan los mensajes de un modelo",
+  "contiene testo invisibile": "contiene texto invisible"
 }

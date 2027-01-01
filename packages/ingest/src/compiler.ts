@@ -15,7 +15,7 @@
  *      the reason and can correct itself (plan §11: "una frase senza fonte è scartata").
  */
 import { EXTRACT_POOL, type ChatMessage, type ModelDispatcher, type ToolDefinition, type Priority } from "@cb/models";
-import { classificationLevel, documentCodes, extractCitations, firstParagraph, normalizeTitle, PageStore, pageFolder, PageVersionError, parseDocument, PERSONAL, readPage, SearchEngine, serializeDocument, slugify, START_PAGE_PATH, CLASSIFICATIONS, type Page, type Principal } from "@cb/brain";
+import { classificationLevel, DATA_RULE, dataBlock, documentCodes, extractCitations, firstParagraph, inertLine, normalizeTitle, PageStore, pageFolder, PageVersionError, parseDocument, PERSONAL, readPage, SearchEngine, serializeDocument, slugify, START_PAGE_PATH, CLASSIFICATIONS, type Page, type Principal } from "@cb/brain";
 import type { Sql } from "@cb/db";
 import { claimHash, upsertCuratorItem } from "@cb/hive";
 import { createLogger, estimateTokens, metrics } from "@cb/shared";
@@ -24,6 +24,9 @@ import { VaultNames } from "./names.ts";
 import { EMAIL_PARSERS, type Source, type SourceStore } from "./sources.ts";
 
 const log = createLogger("ingest.compiler");
+
+/** Characters of a tool answer that hold text of a document or a page: the block is always closed. */
+const MAX_TOOL_TEXT = 19_500;
 
 export interface CompilerOptions {
   /** Max model turns per source. */
@@ -377,10 +380,10 @@ export class Compiler {
         // M5: pages of the vault named in the part; the model reuses their titles
         const known = names.find(text, personal);
         const user = [
-          `Documento: "${src.title ?? src.name}"${sourceDate ? ` del ${sourceDate}` : ""}`,
-          known.length ? `Pagine esistenti (titolo — tipo):\n${known.map((k) => `- ${k.title} — ${k.type}`).join("\n")}` : "",
-          own.length ? `Sezioni (una frase ciascuna in "sections"):\n${own.map((s) => `- [c${s.start}] ${s.name}`).join("\n")}` : "",
-          `Testo:\n\n${text}`,
+          `Documento: "${inertLine(src.title ?? src.name)}"${sourceDate ? ` del ${sourceDate}` : ""}`,
+          known.length ? `Pagine esistenti (titolo — tipo):\n${known.map((k) => `- ${inertLine(k.title)} — ${k.type}`).join("\n")}` : "",
+          own.length ? `Sezioni (una frase ciascuna in "sections"):\n${own.map((s) => `- [c${s.start}] ${inertLine(s.name)}`).join("\n")}` : "",
+          `Testo:\n\n${dataBlock("documento", text)}`,
         ]
           .filter(Boolean)
           .join("\n\n");
@@ -559,14 +562,18 @@ export class Compiler {
       `4. Ogni punto cita la fonte: ^[${src.id}#c<numero parte>] o le citazioni già presenti. Niente fatti senza fonte.`,
       "5. Se un fatto contraddice la pagina, non cancellare: aggiungi un blocco '> [!conflict]' con le due versioni e le loro fonti.",
       "6. Scrivi in italiano, in modo conciso. Quando hai finito rispondi solo FINE.",
+      `7. ${DATA_RULE}`,
       vault?.schema_md ? `Schema del vault:\n${vault.schema_md.slice(0, 4000)}` : "",
-      recent.length ? `Pagine esistenti (titolo — tipo):\n${recent.map((p) => `- ${p.title} — ${p.type}`).join("\n")}` : "",
     ]
       .filter(Boolean)
       .join("\n\n");
     const messages: ChatMessage[] = [
       { role: "system", content: system },
-      { role: "user", content: `Nuova sorgente ${src.id}: "${src.title ?? src.name}" (${partsOf.length} parti, ${src.textTokens ?? 0} token). Compilala nel wiki.` },
+      { role: "user", content: [
+        `Nuova sorgente ${src.id}: "${inertLine(src.title ?? src.name)}" (${partsOf.length} parti, ${src.textTokens ?? 0} token). Compilala nel wiki.`,
+        // the titles come from documents too: with the data, not with the rules
+        recent.length ? `Pagine esistenti (titolo — tipo):\n${dataBlock("pagine", recent.map((p) => `- ${p.title} — ${p.type}`).join("\n"))}` : "",
+      ].filter(Boolean).join("\n\n") },
     ];
     const mail = await this.fromEmail(src);
     const pages = new Set<string>();
@@ -602,21 +609,25 @@ export class Compiler {
               const p = partsOf[Number(args.part ?? 0)];
               out = p
                 ? `Parte ${Number(args.part ?? 0)} di ${partsOf.length}:\n\n` +
-                  chunks
-                    .slice(p.from, p.to + 1)
-                    .map((c) => `[${src.id}#c${c.ord}]${c.heading ? ` (${c.heading})` : ""}\n${c.text}`)
-                    .join("\n\n")
+                  dataBlock(
+                    "documento",
+                    chunks
+                      .slice(p.from, p.to + 1)
+                      .map((c) => `[${src.id}#c${c.ord}]${c.heading ? ` (${c.heading})` : ""}\n${c.text}`)
+                      .join("\n\n")
+                      .slice(0, MAX_TOOL_TEXT),
+                  )
                 : `Parte inesistente: la sorgente ha ${partsOf.length} parti (0–${partsOf.length - 1}).`;
               break;
             }
             case "wiki_search": {
               const s = await this.search.search(principal, String(args.query ?? ""), { includeSources: false, limit: 8, maxTokens: 1500 });
-              out = s.hits.length ? s.hits.map((h) => `- ${h.title} (id ${h.id}, ${h.type}): ${h.tldr}`).join("\n") : "Nessuna pagina trovata.";
+              out = s.hits.length ? dataBlock("pagine", s.hits.map((h) => `- ${h.title} (id ${h.id}, ${h.type}): ${h.tldr}`).join("\n").slice(0, MAX_TOOL_TEXT)) : "Nessuna pagina trovata.";
               break;
             }
             case "wiki_read": {
               const p = await readPage(this.sql, principal, String(args.page ?? ""), { maxTokens: 2500 });
-              out = p ? `id ${p.id}\n${p.content}` : "Pagina non trovata.";
+              out = p ? `id ${p.id}\n${dataBlock("pagina", p.content.slice(0, MAX_TOOL_TEXT))}` : "Pagina non trovata.";
               break;
             }
             case "wiki_write": {

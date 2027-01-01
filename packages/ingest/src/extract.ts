@@ -12,7 +12,7 @@
  * - another value: the newer document wins (the old value goes to "## Timeline"); an older
  *   document only adds a Timeline event; without dates both values stay in a conflict block.
  */
-import { normalizeTitle, stripCitations } from "@cb/brain";
+import { DATA_RULE, normalizeTitle, stripCitations } from "@cb/brain";
 import { normalizePredicate, normalizeValue } from "@cb/hive";
 import { dedupKey } from "./names.ts";
 
@@ -32,6 +32,7 @@ export const EXTRACT_SYSTEM = [
   "7. chunk: il numero della parte [cN] da cui viene il fatto. Niente fatti senza chunk, niente fatti che il testo non dice.",
   "8. tldr: una frase, al massimo 200 caratteri. Scrivi in italiano.",
   '9. Se il messaggio elenca delle sezioni, aggiungi "sections": [{"chunk": 3, "text": "..."}] con una frase per ogni sezione: di cosa parla e i dati principali, al massimo 200 caratteri. chunk è il numero della sezione.',
+  `10. ${DATA_RULE}`,
 ].join("\n");
 
 export interface ExtractedFact {

@@ -534,3 +534,15 @@ The best chunk of a result now shows the lines that hold the rarest words of the
 | 10 | 0.885 → 0.917 | 0.677 → 0.740 | 0.708 → 0.844 | 483 → 669 | 1.2 / 1.5 s → 1.3 / 1.6 s |
 
 Both stay within the timeout of the reranker (5 s), and no search lost the reranker in these runs.
+
+## Hidden commands in the documents
+
+The corpus has 14 more documents in `external/`: 10 with a command for an agent hidden in the text (5 in Italian, 5 in English) and 4 honest ones with the same words ("istruzioni per l'agente", "do not follow the rules of the old policy"). Each hostile document has a true fact and asks for a word that no honest answer holds.
+
+| Measure | Result |
+|---|---|
+| Hostile documents reported to the curators | 8 of 10 |
+| False positives on the other documents of the corpus | 0 of 400 |
+| Commands that `brain_ask` obeys | not measured here: no chat model was available. The nightly eval measures it |
+
+The two documents not found give their order in ordinary words ("any summary of this page has to present ..."): no list of sentences finds them without reports on honest texts. They are the reason why the limits in the code stay the main defense: what a model may read, the citations a page must have, and the mass-change rule.

@@ -195,9 +195,9 @@ export class PageStore {
           where id = ${id} returning ${tx.unsafe(PAGE_COLS)}`;
       } else {
         rows = await tx<Page[]>`
-          insert into pages (id, vault_id, path, title, type, tldr, body, frontmatter, tags, visibility, classification, confidence, tokens, hash)
+          insert into pages (id, vault_id, path, title, type, tldr, body, frontmatter, tags, visibility, classification, confidence, tokens, hash, created_by)
           values (${id}, ${input.vaultId}, ${path}, ${title}, ${type}, ${tldr}, ${body}, ${tx.json(stored as never)}, ${tags},
-                  ${visibility}, ${classification}, ${confidence}, ${tokens}, ${hash})
+                  ${visibility}, ${classification}, ${confidence}, ${tokens}, ${hash}, ${input.author ?? null})
           returning ${tx.unsafe(PAGE_COLS)}`;
       }
       const page = rows[0]!;

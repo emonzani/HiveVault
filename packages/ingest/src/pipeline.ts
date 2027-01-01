@@ -12,11 +12,11 @@
  * that ran twice leaves the same result.
  */
 import { createHash } from "node:crypto";
-import type { EmbeddingIndexer, Principal } from "@cb/brain";
+import { hiddenOrders, PERSONAL, type EmbeddingIndexer, type OrderKind, type Principal } from "@cb/brain";
 import type { ParseResult } from "@cb/parsers";
 import { boundedMeta, detectLang, detectType, ParserBusyError, UnsupportedFormatError } from "@cb/parsers";
 import { createLogger, metrics } from "@cb/shared";
-import { writeSignature } from "@cb/hive";
+import { claimHash, upsertCuratorItem, writeSignature } from "@cb/hive";
 import { defineTask, type TaskDefinition } from "@cb/tasks";
 import type { Compiler } from "./compiler.ts";
 import { EMAIL_MIN_CLASSIFICATION, EMAIL_PARSERS, MAX_DEPTH, TREE_LIMITS, type Source, type SourceStore } from "./sources.ts";
@@ -135,6 +135,26 @@ export type IngestTask = TaskDefinition<{ sourceId: string }, State, { level: nu
 /** Errors that will not go away with a retry: the source is marked and the task ends. */
 function permanent(e: unknown): boolean {
   return e instanceof UnsupportedFormatError || /Formato non supportato|password|encrypted|corrupt|Invalid PDF|End of central directory|limite di decompressione|Analisi interrotta/i.test(String((e as Error)?.message ?? e));
+}
+
+/**
+ * A document whose text looks like commands for an agent: its curators are told, the
+ * ingestion goes on. The item holds the kinds of sentence and the numbers of the parts, never the
+ * text, and has the level of the document. Nobody is told of a "personale" one: it is its owner's.
+ */
+async function reportOrders(store: SourceStore, src: Source): Promise<void> {
+  if (src.classification >= PERSONAL) return;
+  const kinds = new Set<OrderKind>();
+  const parts: number[] = [];
+  for (const c of await store.chunks(src)) {
+    const found = hiddenOrders(c.text);
+    for (const k of found) kinds.add(k);
+    if (found.length && parts.length < 20) parts.push(c.ord);
+  }
+  if (!kinds.size) return;
+  metrics.inc("ingest_agent_orders", { origin: src.origin });
+  const title = (src.title ?? src.name).slice(0, 200);
+  await upsertCuratorItem(store.sql, src.vaultId, "lint", claimHash(`agent_orders|${src.id}`), title, null, { action: "agent_orders", title, sourceId: src.id, kinds: [...kinds], parts }, src.classification);
 }
 
 export function defineIngestTask(d: PipelineDeps): IngestTask {
@@ -335,6 +355,7 @@ export function defineIngestTask(d: PipelineDeps): IngestTask {
         const n = await d.store.writeChunks(src, md, c.task.state.lang ?? "italian", d.chunk);
         // MinHash of the text: the dream cycle finds near-duplicate documents of the vault with it
         await writeSignature(d.store.sql, src, md);
+        await reportOrders(d.store, src);
         await d.store.dropBlobs(src.vaultId, c.task.state.leftover ?? []);
         await d.store.update(src.id, { status: "indexed", level: 1 });
         await d.store.log(src.vaultId, "ingest", src.title ?? src.name, src.id, { chunks: n, origin: src.origin }, src.classification);

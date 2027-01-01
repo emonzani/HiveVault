@@ -67,7 +67,7 @@ async function compile(vaultId: string, classification: number, c: typeof calls)
   await expect.poll(async () => (await store!.get(r.source.id))!.status, { timeout: 20_000 }).toBe("embedded");
   calls = c;
   const result = await compiler!.compile((await store!.get(r.source.id))!);
-  return { result, src: r.source.id, system: last!.messages[0]!.content, answers: last!.messages.filter((m) => m.role === "tool").map((m) => m.content) };
+  return { result, src: r.source.id, system: `${last!.messages[0]!.content}\n${last!.messages[1]!.content}`, answers: last!.messages.filter((m) => m.role === "tool").map((m) => m.content) };
 }
 const page = (fm: string, text = "Testo del modello") => ({ markdown: `---\n${fm}\n---\n## Stato attuale\n- ${text} ^[{src}#c0]` });
 const get = async (id: string) => (await PageStore.get(sql!, id))!;

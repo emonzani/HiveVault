@@ -13,7 +13,7 @@
  * model the model steps degrade: duplicates go to the curator queue, tldr are left as they are.
  */
 import type { Sql } from "@cb/db";
-import { EmbeddingIndexer, PageStore, PageVersionError } from "@cb/brain";
+import { DATA_RULE, dataBlock, EmbeddingIndexer, PageStore, PageVersionError } from "@cb/brain";
 import { EXTRACT_POOL, type ChatRequest, type ModelDispatcher } from "@cb/models";
 import { createLogger, metrics } from "@cb/shared";
 import { defineTask, submitTask, type PhaseContext, type TaskDefinition } from "@cb/tasks";
@@ -293,8 +293,8 @@ export const STEPS: Step[] = [
         if (!same && deps.dispatcher && current(deps).useModel) {
           const r = await askJson<{ same: boolean; confidence: number }>(
             deps.dispatcher,
-            "Decidi se due pagine di un wiki aziendale parlano della stessa entità. Rispondi solo con JSON: {\"same\": true|false, \"confidence\": 0..1}.",
-            `A: «${p.a.title}» — ${p.a.tldr}\nB: «${p.b.title}» — ${p.b.tldr}`,
+            "Decidi se due pagine di un wiki aziendale parlano della stessa entità. Rispondi solo con JSON: {\"same\": true|false, \"confidence\": 0..1}. " + DATA_RULE,
+            `A:\n${dataBlock("pagina", `«${p.a.title}» — ${p.a.tldr}`)}\nB:\n${dataBlock("pagina", `«${p.b.title}» — ${p.b.tldr}`)}`,
             200,
             signal,
           );
@@ -385,8 +385,8 @@ export const STEPS: Step[] = [
         if (!page) continue;
         const res = await askJson<{ tldr: string }>(
           deps.dispatcher,
-          "Scrivi la sintesi (tldr) di una pagina di wiki aziendale: una frase in italiano, al massimo 200 caratteri, solo fatti presenti nel testo, senza citazioni. Rispondi solo con JSON: {\"tldr\": \"...\"}.",
-          `Titolo: ${page.title}\n\n${page.body.slice(0, 6000)}`,
+          "Scrivi la sintesi (tldr) di una pagina di wiki aziendale: una frase in italiano, al massimo 200 caratteri, solo fatti presenti nel testo, senza citazioni. Rispondi solo con JSON: {\"tldr\": \"...\"}. " + DATA_RULE,
+          dataBlock("pagina", page.body.slice(0, 6000), { titolo: page.title }),
           300,
           signal,
         );

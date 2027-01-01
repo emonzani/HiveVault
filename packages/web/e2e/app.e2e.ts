@@ -81,7 +81,7 @@ test("ricerca a faccette con anteprima", async ({ page }) => {
   await expect(results).toContainText(T("Beta"));
   await page.getByRole("group", { name: "Tipo di pagina" }).getByRole("button", { name: "Entità" }).click();
   await expect(results).toContainText(T("Beta"));
-  await expect(page.getByRole("complementary", { name: "Anteprima" })).toContainText("postazioni");
+  await expect(page.getByRole("complementary", { name: "Anteprima" })).toContainText(/postazioni/i);
   await box.press("Enter");
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
 });

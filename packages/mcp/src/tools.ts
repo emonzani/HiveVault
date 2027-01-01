@@ -13,6 +13,8 @@
 import type { AuditLog } from "@cb/auth";
 import {
   backlinks,
+  DATA_RULE,
+  dataBlock,
   extractCitations,
   extractWikilinks,
   isProcess,
@@ -34,6 +36,7 @@ import {
   type SearchHit,
 } from "@cb/brain";
 import type { Sql } from "@cb/db";
+import { originsOf } from "./origin.ts";
 import { upsertCuratorItem, validOn, valueHistory, type ValuePeriod } from "@cb/hive";
 import type { ModelDispatcher } from "@cb/models";
 import { estimateTokens, ulid } from "@cb/shared";
@@ -214,12 +217,12 @@ export async function brainSearchRaw(ctx: ToolContext, a: SearchArgs) {
 /** Documents uploaded in the last days are "recent" in the search results (M15). */
 const RECENT_DAYS = 7;
 
-function hitLine(h: SearchHit, i: number, recent: Set<string>, rel: Map<string, Reliability>): string {
+function hitLine(h: SearchHit, i: number, recent: Set<string>, rel: Map<string, Reliability>, origin: Map<string, string>): string {
   const kind = h.kind === "page" ? h.type : "documento";
   const r = rel.get(h.id);
   // M15: a document not compiled yet may say what no page says yet
   const pending = h.kind === "source" && h.level !== "I3" ? (recent.has(h.id) ? " · documento recente, non ancora compilato" : " · non ancora compilato") : "";
-  const head = `${i + 1}. [${h.id}] **${h.title}** — ${kind} · ${LEVEL[h.level === "I3" ? 3 : h.level === "I2" ? 2 : 1]} · ${tok(h.tokens)}${pending}${r ? ` · affidabilità ${r.level}${r.reviewDue ? " (da ricontrollare)" : r.conflicts ? " (conflitti)" : ""}` : ""}`;
+  const head = `${i + 1}. [${h.id}] **${h.title}** — ${kind} · ${LEVEL[h.level === "I3" ? 3 : h.level === "I2" ? 2 : 1]} · ${tok(h.tokens)} · origine: ${origin.get(h.id) ?? "non registrata"}${pending}${r ? ` · affidabilità ${r.level}${r.reviewDue ? " (da ricontrollare)" : r.conflicts ? " (conflitti)" : ""}` : ""}`;
   const tldr = h.tldr ? `\n   ${h.tldr.replace(/\s+/g, " ").slice(0, 240)}` : "";
   const snippets = h.chunks
     .slice(0, 2)
@@ -246,6 +249,7 @@ export async function brainSearch(ctx: ToolContext, a: SearchArgs): Promise<stri
       : [],
   );
   const pageIds = r.hits.filter((h) => h.kind === "page").map((h) => h.id);
+  const origin = await originsOf(ctx.sql, r.hits.map((h) => h.id));
   const rel = pageIds.length ? await withReader(ctx.sql, readerOf(ctx), (tx) => reliabilityOf(tx, pageIds)) : new Map<string, Reliability>();
   return [
     `${r.hits.length} risultati per «${a.query}» (${tok(r.totalTokens)} in tutto${notes.length ? `; ${notes.join("; ")}` : ""}).`,
@@ -254,7 +258,7 @@ export async function brainSearch(ctx: ToolContext, a: SearchArgs): Promise<stri
       ? [`${pending.length} ${pending.length === 1 ? "risultato è un documento" : "risultati sono documenti"} non ancora compilati: le pagine potrebbero non dire ancora quello che dicono. Leggili con brain_read prima di rispondere che un'informazione manca.`]
       : []),
     ``,
-    ...r.hits.map((h, i) => hitLine(h, i, recent, rel)),
+    ...r.hits.map((h, i) => hitLine(h, i, recent, rel, origin)),
   ].join("\n");
 }
 
@@ -288,7 +292,7 @@ export async function brainRead(ctx: ToolContext, a: ReadArgs): Promise<string> 
     ? `\n\n---\nProcedura in ${steps.length} passi: ${steps.map((s) => `${s.n}. ${s.title}${s.inputs.length ? ` (input: ${s.inputs.map((x) => x.target).join(", ")})` : ""}`).join("; ")}.\nPer eseguire un passo leggi brain_read con step=<numero>: restituisce il passo e solo i suoi input, entro il budget.`
     : "";
   return [
-    `[${r.id}] ${r.type} · ${CLASS[r.classification]} · versione ${r.version} · aggiornata ${new Date(r.updatedAt).toISOString().slice(0, 10)} · pagina intera ${tok(r.tokens)} · qui ${tok(r.contentTokens)} · ${r.backlinks} backlink`,
+    `[${r.id}] ${r.type} · ${CLASS[r.classification]} · versione ${r.version} · aggiornata ${new Date(r.updatedAt).toISOString().slice(0, 10)} · pagina intera ${tok(r.tokens)} · qui ${tok(r.contentTokens)} · ${r.backlinks} backlink · origine: ${(await originsOf(ctx.sql, [r.id])).get(r.id) ?? "non registrata"}`,
     ...(rel ? [`Affidabilità: ${reliabilityLine(rel).replace(/^affidabilità /, "")}.${rel.reviewDue ? " Una persona deve ricontrollare la pagina: verifica i punti che usi con brain_source." : ""}`] : []),
     `Cita come ^[${r.id}#sezione].`,
     ...(newer.length
@@ -345,7 +349,7 @@ async function readStep(ctx: ToolContext, p: Principal, id: string, n: number, b
   }
   const next = steps[steps.indexOf(st) + 1]; // in page order: the numbers can have a gap
   return [
-    `[${page.id}] procedura «${page.title}» · ${CLASS[page.classification]} · passo ${n} di ${steps.length} · qui ${tok(used)}`,
+    `[${page.id}] procedura «${page.title}» · ${CLASS[page.classification]} · origine: ${(await originsOf(ctx.sql, [page.id])).get(page.id) ?? "non registrata"} · passo ${n} di ${steps.length} · qui ${tok(used)}`,
     `Cita il passo come ^[${page.id}#${st.sectionId}] e gli input con il loro id.`,
     ``,
     stepText,
@@ -467,7 +471,7 @@ async function readSource(ctx: ToolContext, p: Principal, id: string, budget: nu
   }
   audit(ctx, "source.read", id, { classification: s.classification, tokens: used, chunks: out.length });
   return [
-    `[${s.id}] documento «${s.title ?? s.name}» · ${CLASS[s.classification]} · ${LEVEL[s.level] ?? "I0"} · ${out.length} di ${chunks.length} parti · ${tok(used)}`,
+    `[${s.id}] documento «${s.title ?? s.name}» · ${CLASS[s.classification]} · ${LEVEL[s.level] ?? "I0"} · ${out.length} di ${chunks.length} parti · ${tok(used)} · origine: ${(await originsOf(ctx.sql, [s.id])).get(s.id) ?? "non registrata"}`,
     s.compiledPage ? `Pagina compilata: [${s.compiledPage}] (preferiscila).` : `Non compilato: testo estratto dal documento.`,
     ``,
     ...out,
@@ -635,8 +639,8 @@ export async function brainSource(ctx: ToolContext, a: { ref: string; context?: 
   const ord = Number(m[2] ?? m[3] ?? 0);
   const ctxN = Math.min(Math.max(a.context ?? 0, 0), 3);
   const r = await withReader(ctx.sql, p, async (tx) => {
-    const [s] = await tx<{ name: string; title: string | null; classification: number; path: string | null; origin: string }[]>`
-      select name, title, classification, path, origin from sources where vault_id = any(${p.vaults}) and id = ${src}`;
+    const [s] = await tx<{ name: string; title: string | null; classification: number }[]>`
+      select name, title, classification from sources where vault_id = any(${p.vaults}) and id = ${src}`;
     if (!s) return null;
     const chunks = await tx<{ ord: number; heading: string | null; text: string; tokens: number }[]>`
       select ord, heading, text, tokens from chunks where vault_id = any(${p.vaults}) and source_id = ${src}
@@ -646,7 +650,7 @@ export async function brainSource(ctx: ToolContext, a: { ref: string; context?: 
   if (!r || !r.chunks.some((c) => c.ord === ord)) throw new ToolError(`Fonte «${ref}» non trovata o non accessibile.`);
   audit(ctx, "source.read", `${src}:${ord}`, { classification: r.s.classification });
   return [
-    `Fonte ^[${src}#c${ord}] · documento «${r.s.title ?? r.s.name}» (${r.s.origin}) · ${CLASS[r.s.classification]}. Testo estratto; il file originale resta sul server.`,
+    `Fonte ^[${src}#c${ord}] · documento «${r.s.title ?? r.s.name}» · origine: ${(await originsOf(ctx.sql, [src])).get(src) ?? "non registrata"} · ${CLASS[r.s.classification]}. Testo estratto; il file originale resta sul server.`,
     ``,
     ...r.chunks.map((c) => `${c.ord === ord ? "▶ " : ""}Parte ${c.ord}${c.heading ? ` · ${c.heading}` : ""}:\n${c.text.trim()}`),
   ].join("\n\n");
@@ -684,7 +688,7 @@ async function gatherContext(ctx: ToolContext, queries: string[], vaults: string
         const page = await readPage(ctx.sql, p, h.id, { maxTokens: Math.min(1200, budget - used), query: focus });
         if (!page) continue;
         audit(ctx, "page.read", page.id, { classification: page.classification, tokens: page.contentTokens, ...tag });
-        blocks.push(`<pagina id="${page.id}">\n${page.content}\n</pagina>`);
+        blocks.push(dataBlock("pagina", page.content, { id: page.id }));
         ids.add(page.id);
         used += page.contentTokens;
       } else {
@@ -692,7 +696,7 @@ async function gatherContext(ctx: ToolContext, queries: string[], vaults: string
           const cite = c.id.replace(/:(\d+)$/, "#c$1");
           const [row] = await withReader(ctx.sql, p, (tx) => tx<{ text: string; tokens: number }[]>`select text, tokens from chunks where vault_id = any(${p.vaults}) and id = ${c.id}`);
           if (!row) continue;
-          blocks.push(`<fonte id="${cite}" documento="${h.title}">\n${row.text}\n</fonte>`);
+          blocks.push(dataBlock("fonte", row.text, { id: cite, documento: h.title }));
           ids.add(cite);
           ids.add(h.id);
           used += row.tokens;
@@ -735,7 +739,7 @@ async function ask(ctx: ToolContext, a: { question: string; vaults?: string[]; m
           role: "system",
           content:
             "Rispondi alla domanda solo con le informazioni fornite tra i tag. Ogni fatto cita la sua fonte con ^[id] usando gli id dei tag (pagina o fonte). " +
-            "Se le fonti riportano valori diversi per la stessa informazione, dillo e indica il valore più recente. Se la risposta non c'è, scrivi che la memoria non lo sa. Rispondi in italiano, in modo breve.",
+            "Se le fonti riportano valori diversi per la stessa informazione, dillo e indica il valore più recente. Se la risposta non c'è, scrivi che la memoria non lo sa. Rispondi in italiano, in modo breve. " + DATA_RULE,
         },
         { role: "user", content: `${blocks.join("\n\n")}\n\nDomanda: ${a.question}` },
       ],
@@ -830,7 +834,7 @@ async function verify(ctx: ToolContext, a: { claim: string; vaults?: string[]; m
             "Verdetti: «supportata» (le fonti la confermano tutta), «in parte» (ne confermano solo una parte o con valori diversi in parte), " +
             "«contraddetta» (le fonti dicono altro, per esempio un valore o una data diversi), «non verificabile» (le fonti non ne parlano). " +
             "Se fonti diverse non sono d'accordo, vale la più recente e il verdetto lo dice. " +
-            'Rispondi solo con JSON: {"verdetto": "...", "motivo": "una o due frasi in italiano", "a_favore": ["id"], "contro": ["id"]}, con gli id dei tag.',
+            'Rispondi solo con JSON: {"verdetto": "...", "motivo": "una o due frasi in italiano", "a_favore": ["id"], "contro": ["id"]}, con gli id dei tag. ' + DATA_RULE,
         },
         { role: "user", content: `${blocks.join("\n\n")}\n\nAffermazione: ${a.claim}` },
       ],

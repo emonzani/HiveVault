@@ -12,3 +12,4 @@ export { exportVault, importVault, obsidianFileName, type ExportResult, type Imp
 export * from "./browse.ts";
 export * from "./checkpoints.ts";
 export * from "./reliability.ts";
+export * from "./untrusted.ts";

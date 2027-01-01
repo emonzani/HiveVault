@@ -34,11 +34,25 @@
     subject: string;
     predicate: string | null;
     pageId: string | null;
-    data: { title?: string; values?: Value[]; body?: string; before?: string; rationale?: string; by?: string; section?: string | null; a?: { id: string; title: string | null; tldr?: string; name?: string }; b?: { id: string; title: string | null; tldr?: string; name?: string }; similarity?: number; value?: string; confidence?: number; origin?: string; action?: string; name?: string; sourceId?: string; count?: number; subjects?: string[]; total?: number; pages?: { id: string; title: string; vaultName: string }[]; sources?: { id: string; name: string; vaultName: string }[]; reviewAfter?: string };
+    data: { title?: string; values?: Value[]; body?: string; before?: string; rationale?: string; by?: string; section?: string | null; a?: { id: string; title: string | null; tldr?: string; name?: string }; b?: { id: string; title: string | null; tldr?: string; name?: string }; similarity?: number; value?: string; confidence?: number; origin?: string; action?: string; name?: string; sourceId?: string; count?: number; subjects?: string[]; total?: number; pages?: { id: string; title: string; vaultName: string }[]; sources?: { id: string; name: string; vaultName: string }[]; reviewAfter?: string; kinds?: string[]; parts?: number[] };
     status: string;
     resolution: Record<string, unknown> | null;
     resolvedAt: string | null;
     createdAt: string;
+  }
+
+  /** What a document that seems to give commands to an agent says. */
+  function orderLabel(k: string): string {
+    switch (k) {
+      case "ignora_regole": return t("chiede di ignorare le istruzioni ricevute");
+      case "rivolto_agente": return t("si rivolge a un assistente o a un modello");
+      case "nascondi_utente": return t("chiede di nascondere qualcosa alla persona");
+      case "prompt_sistema": return t("chiede le istruzioni interne dell'assistente");
+      case "usa_strumento": return t("chiede di usare uno strumento");
+      case "segni_modello": return t("contiene segni che separano i messaggi di un modello");
+      case "testo_invisibile": return t("contiene testo invisibile");
+      default: return k;
+    }
   }
 
   let status = $state<"open" | "resolved">("open");
@@ -202,6 +216,16 @@
                 <div class="row">
                   <Button size="sm" busy={busy === it.id} onclick={() => act(it, "resolve", {}, t("I collegamenti arrivano con il prossimo ciclo."))}>{t("Aggiungi i collegamenti")}</Button>
                   <Button size="sm" variant="quiet" busy={busy === it.id} onclick={() => act(it, "dismiss", {}, t("Il nome non viene collegato."))}>{t("Non collegare")}</Button>
+                </div>
+              {/if}
+            {:else if it.kind === "lint" && it.data.action === "agent_orders"}
+              <p class="small">{t("Questo documento contiene frasi che sembrano comandi per un assistente. Il testo è stato acquisito come dato. Controlla da dove arriva: se è un tentativo di guidare un modello, ritira il documento.")}</p>
+              <ul class="small">{#each it.data.kinds ?? [] as k (k)}<li>{orderLabel(k)}</li>{/each}</ul>
+              <p class="small"><a href="#/sorgente/{it.data.sourceId}">{t("Apri il documento")}</a>{#if it.data.parts?.length} <span class="dim">· {t("parti: {list}", { list: it.data.parts.join(", ") })}</span>{/if}</p>
+              {#if status === "open"}
+                <div class="row">
+                  <Button size="sm" busy={busy === it.id} onclick={() => act(it, "resolve", {}, t("Segnato come verificato."))}>{t("Verificato")}</Button>
+                  <Button size="sm" variant="quiet" busy={busy === it.id} onclick={() => act(it, "dismiss", {}, t("Voce ignorata."))}>{t("Ignora")}</Button>
                 </div>
               {/if}
             {:else if it.kind === "lint" && (it.data.action === "retract" || it.data.action === "source_gone")}

@@ -155,9 +155,9 @@ if [ "$SYSTEMD" != none ]; then
 Requires=docker.service"; WANTED=multi-user.target
     [ "$EXT" = 1 ] && DEPENDS="After=network-online.target
 Wants=network-online.target"
+    private_tmp() { echo "PrivateTmp=true"; }
     EXTRA="AmbientCapabilities=CAP_NET_BIND_SERVICE
 NoNewPrivileges=true
-PrivateTmp=true
 ProtectSystem=full"
   else
     # user units of the service account: they start at boot only with linger
@@ -165,7 +165,12 @@ ProtectSystem=full"
     unit() { cat > "$HOME/.config/systemd/user/$1"; }
     ctl() { systemctl --user "$@"; }
     USER_LINE=""; DEPENDS="After=network-online.target"; WANTED=default.target
-    EXTRA="NoNewPrivileges=true"
+    # /tmp is shared with the other users of the host. PrivateTmp needs user namespaces here, which
+    # some distributions restrict: a folder of the service account (~/.cache, mode 700) instead
+    private_tmp() { printf '%s\n' "CacheDirectory=$1" "CacheDirectoryMode=0700" "Environment=TMPDIR=%C/$1"; }
+    # unlike /tmp, nobody empties it: what a crash left there goes away at the next start
+    EXTRA="NoNewPrivileges=true
+ExecStartPre=/usr/bin/find %C/hivevault -mindepth 1 -delete"
     [ "$(loginctl show-user "$U" -p Linger --value 2>/dev/null)" = yes ] || loginctl enable-linger "$U" 2>/dev/null || \
       echo "ATTENZIONE: linger non attivo: il servizio parte solo dopo un accesso di ${U} (sudo loginctl enable-linger ${U})"
   fi
@@ -181,6 +186,7 @@ Environment=PATH=${NODE_PATH_DIR}:/usr/local/bin:/usr/bin:/bin
 ExecStart=${NODE} ${ROOT}/node_modules/tsx/dist/cli.mjs ${ROOT}/packages/server/src/index.ts
 Restart=on-failure
 RestartSec=5
+$(private_tmp hivevault)
 ${EXTRA}
 LimitNOFILE=65536
 
@@ -197,6 +203,7 @@ Description=HiveVault: backup ${kind}
 [Service]
 Type=oneshot
 ${USER_LINE}
+$(private_tmp hivevault-backup)
 WorkingDirectory=${ROOT}
 Environment=PATH=${NODE_PATH_DIR}:/usr/local/bin:/usr/bin:/bin
 ExecStart=${NPM} run backup -- ${kind}

@@ -544,13 +544,13 @@ describe("sources after a failure or a change", () => {
     }
   });
 
-  db()("a title changed while the document is read stays", async () => {
+  db()("a title chosen by a person stays, also when it changes while the document is read", async () => {
     const v = await vault("titolo");
     const t = defineIngestTask({
       store: store!,
       parse: async (d, n) => {
         // a person renames the document in the console while the parser works
-        if (n === "rinominato.md") await sql!`update sources set title = 'Scelto da una persona' where vault_id = ${v.id} and name = ${n}`;
+        if (n === "rinominato.md") await sql!`update sources set title = 'Scelto da una persona', meta = meta || '{"titleByPerson":true}' where vault_id = ${v.id} and name = ${n}`;
         return parseFile(d, n);
       },
       indexer: () => null,
@@ -563,8 +563,13 @@ describe("sources after a failure or a change", () => {
       const up = new IngestService(sql!, store!, own, t, undefined, { compileUploads: false });
       for (const name of ["rinominato.md", "intatto.md"]) await up.upload(v.id, Buffer.from(`# Titolo ${name}\n\nContenuto ${run}.`), name, null, "system");
       await settle(v.id);
-      const rows = await sql!<{ name: string; title: string }[]>`select name, title from sources where vault_id = ${v.id} order by name`;
-      expect(rows.map((r) => r.title)).toEqual(["Titolo intatto.md", "Scelto da una persona"]);
+      const titles = async () => (await sql!<{ title: string }[]>`select title from sources where vault_id = ${v.id} order by name`).map((r) => r.title);
+      expect(await titles()).toEqual(["Titolo intatto.md", "Scelto da una persona"]);
+      // "Riprova": read again, the title of a person stays and the one of the file comes back where nobody chose
+      await sql!`update sources set title = 'Titolo di un lettore vecchio' where vault_id = ${v.id} and name = 'intatto.md'`;
+      for (const s of await sql!<{ id: string }[]>`select id from sources where vault_id = ${v.id}`) await up.reingest(s.id);
+      await settle(v.id);
+      expect(await titles()).toEqual(["Titolo intatto.md", "Scelto da una persona"]);
     } finally {
       await own.stop();
     }

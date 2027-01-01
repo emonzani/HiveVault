@@ -232,8 +232,8 @@ export function defineIngestTask(d: PipelineDeps): IngestTask {
           },
           { ...(boundedMeta(r.meta) as Record<string, unknown>), warnings: r.warnings, lang: r.lang },
         );
-        // a title that a person changed while the parser worked stays
-        if (r.title) await d.store.sql`update sources set title = ${r.title.slice(0, 300)} where id = ${src.id} and title is not distinct from ${src.title}`;
+        // a title that a person chose stays (the console sets the mark), at the first reading and at "Riprova"
+        if (r.title) await d.store.sql`update sources set title = ${r.title.slice(0, 300)} where id = ${src.id} and not (meta ? 'titleByPerson')`;
         await d.store.keepBlob(src.vaultId, extracted.sha256, r.markdown);
         // attachments, archive members, mailbox messages: child sources with their own task
         let children = 0;

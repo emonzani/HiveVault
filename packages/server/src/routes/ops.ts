@@ -368,7 +368,8 @@ export function opsRoutes(app: FastifyInstance, d: OpsDeps): void {
       await sql.begin(async (tx) => {
         if (title !== undefined) {
           const t = title?.trim() || null;
-          await tx`update sources set title = ${t}, updated_at = now() where id = ${src.id}`;
+          // the mark keeps the title when the document is read again; an empty title gives it back to the file
+          await tx`update sources set title = ${t}, meta = (meta - 'titleByPerson') || ${tx.json(t ? { titleByPerson: true } : {})}, updated_at = now() where id = ${src.id}`;
           changes.title = { from: src.title, to: t };
         }
         if (classification !== undefined && classification !== src.classification) {

@@ -246,6 +246,11 @@ describe("ops API", () => {
     );
     expect((await sql!`select classification from chunks where source_id = ${child}`)[0]).toEqual({ classification: 2 });
     expect((await sql!`select classification, version from pages where id = ${page.page.id}`)[0]).toEqual({ classification: 2, version: 2 });
+    // the reading knows that a person chose the title, until the person empties it
+    const chosen = async () => (await sql!`select title, meta->'titleByPerson' as chosen from sources where id = ${parent}`)[0];
+    expect(await chosen()).toEqual({ title: `Contratti ${run}`, chosen: true });
+    await admin.call("PATCH", `/api/admin/sources/${parent}`, { title: " " });
+    expect(await chosen()).toEqual({ title: null, chosen: null });
     // somebody saves the page while its level is raised: their text stays, the page is raised
     const upsert = pages!.upsert.bind(pages!);
     const busy = await upsert({ vaultId: v.id, markdown: `---\ntitle: Contesa ${run}\nclassification: interno\n---\nPrima.` });

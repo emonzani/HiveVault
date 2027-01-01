@@ -182,17 +182,30 @@ export class AuthService {
    * may have added one of them. Returns the code of a new activation.
    */
   async resetCredentials(principalId: string, by: string | null): Promise<{ enrollment: { code: string; expiresAt: Date }; removed: { sessions: number; passkeys: number; publicKeys: number } }> {
-    const removed = await this.sql.begin(async (tx) => {
+    const first = await this.removeAccess(principalId);
+    const enrollment = await this.totp.reset(principalId, by);
+    // again: a login that came in with an old credential during the reset ends too, with what it added
+    const late = await this.removeAccess(principalId);
+    return {
+      enrollment,
+      removed: { sessions: first.sessions + late.sessions, passkeys: first.passkeys + late.passkeys, publicKeys: first.publicKeys + late.publicKeys },
+    };
+  }
+
+  /**
+   * The sessions first: a request of one of them that is adding a credential (`requireLiveSession`)
+   * ends before the next statements, which see what it added; later ones are refused.
+   * The codes of the chat account before its links, for the same reason (routes/bots.ts).
+   */
+  private removeAccess(principalId: string): Promise<{ sessions: number; passkeys: number; publicKeys: number }> {
+    return this.sql.begin(async (tx) => {
+      const sessions = await tx`update sessions set revoked_at = now() where principal_id = ${principalId} and revoked_at is null`;
       const passkeys = await tx`delete from passkeys where principal_id = ${principalId}`;
       const keys = await tx`update public_keys set revoked_at = now() where principal_id = ${principalId} and revoked_at is null`;
-      await tx`delete from bot_links where principal_id = ${principalId}`;
       await tx`delete from bot_link_codes where principal_id = ${principalId}`;
-      return { passkeys: passkeys.count, publicKeys: keys.count };
+      await tx`delete from bot_links where principal_id = ${principalId}`;
+      return { sessions: sessions.count, passkeys: passkeys.count, publicKeys: keys.count };
     });
-    const enrollment = await this.totp.reset(principalId, by);
-    // last: a login that came in with an old credential during the reset ends too
-    const sessions = await this.sessions.revokeAllFor(principalId);
-    return { enrollment, removed: { sessions, ...removed } };
   }
 
   async logout(token: string, meta: RequestMeta = {}): Promise<void> {

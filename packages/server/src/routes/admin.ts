@@ -317,9 +317,9 @@ export function adminRoutes(app: FastifyInstance, auth: AuthService, vaults: Vau
     "/api/admin/principals/:id/public-keys",
     { schema: { body: { type: "object", required: ["pem"], properties: { pem: str(8000), name: str(80) }, additionalProperties: false } } },
     async (req, reply) => {
-      requireAction(req, "admin.users");
+      const a = requireAction(req, "admin.users");
       if (!(await auth.principals.get(req.params.id))) throw new AuthError("not_found", "Account non trovato.");
-      const k = await auth.signature.addKey(req.params.id, req.body.pem, req.body.name);
+      const k = await auth.signature.addKey(req.params.id, req.body.pem, req.body.name, a.session?.id);
       await audit(req, "admin.key.add", req.params.id, { keyId: k.id, kind: k.kind, fingerprint: k.fingerprint });
       return reply.status(201).send(k);
     },

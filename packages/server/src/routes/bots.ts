@@ -15,7 +15,7 @@
  */
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { FastifyInstance } from "fastify";
-import { base32Encode, isUsable, type AuthService } from "@cb/auth";
+import { base32Encode, isUsable, requireLiveSession, type AuthService } from "@cb/auth";
 import type { PageStore, SearchEngine } from "@cb/brain";
 import type { Sql } from "@cb/db";
 import { brainAskRaw, ToolError } from "@cb/mcp";
@@ -97,6 +97,7 @@ export function botRoutes(app: FastifyInstance, d: BotDeps): void {
     const code = base32Encode(randomBytes(5)); // 8 characters, 40 bits, valid for minutes
     const expiresAt = new Date(Date.now() + LINK_CODE_MINUTES * 60_000);
     await d.sql.begin(async (tx) => {
+      if (a.session) await requireLiveSession(tx, a.session.id);
       await tx`delete from bot_link_codes where principal_id = ${a.principal.id} or expires_at < now()`;
       await tx`insert into bot_link_codes (code_hash, provider, principal_id, expires_at) values (${hashCode(code)}, 'mattermost', ${a.principal.id}, ${expiresAt})`;
     });
@@ -145,17 +146,20 @@ export function botRoutes(app: FastifyInstance, d: BotDeps): void {
       // `/memoria collega <codice>`: links this Mattermost account to the person who made the code
       const link = /^collega\s+(\S{4,32})$/i.exec(question);
       if (link) {
-        const [code] = await d.sql<{ principalId: string }[]>`
-          delete from bot_link_codes where code_hash = ${hashCode(link[1]!)} and provider = 'mattermost' and expires_at > now()
-          returning principal_id as "principalId"`;
+        // one transaction: a reset of the account waits for the code, then removes the link too
+        const code = await d.sql.begin(async (tx) => {
+          const [c] = await tx<{ principalId: string }[]>`
+            delete from bot_link_codes where code_hash = ${hashCode(link[1]!)} and provider = 'mattermost' and expires_at > now()
+            returning principal_id as "principalId"`;
+          if (!c) return null;
+          await tx`delete from bot_links where provider = 'mattermost' and (external_id = ${userId} or principal_id = ${c.principalId})`;
+          await tx`insert into bot_links (provider, external_id, principal_id, external_name) values ('mattermost', ${userId}, ${c.principalId}, ${(b.user_name ?? "").slice(0, 64) || null})`;
+          return c;
+        });
         if (!code) {
           d.auth.audit.write({ principalId: null, action: "bot.link", resource: "mattermost", outcome: "denied", ip: req.ip, data: { mattermostUser: userId } });
           return ephemeral("Il codice non è valido o è scaduto. Crea un codice nuovo in «Il mio account».");
         }
-        await d.sql.begin(async (tx) => {
-          await tx`delete from bot_links where provider = 'mattermost' and (external_id = ${userId} or principal_id = ${code.principalId})`;
-          await tx`insert into bot_links (provider, external_id, principal_id, external_name) values ('mattermost', ${userId}, ${code.principalId}, ${(b.user_name ?? "").slice(0, 64) || null})`;
-        });
         await d.auth.audit.writeNow({ principalId: code.principalId, action: "bot.link", resource: "mattermost", ip: req.ip, data: { mattermostUser: userId } });
         return ephemeral("Account collegato. Ora scrivi `/memoria` e una domanda.");
       }

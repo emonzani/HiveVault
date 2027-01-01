@@ -117,6 +117,15 @@ export function installHttp(app: FastifyInstance, auth: AuthService, o: HttpOpti
     return payload;
   });
 
+  // The caller decides when the body ends: a session closed meanwhile (reset, suspension, logout)
+  // does not act any more. Uploads read their body in the handler, and add no credential.
+  app.addHook("preHandler", async (req) => {
+    if (req.auth?.session && hasBody(req) && !(await auth.sessions.isLive(req.auth.session.id))) {
+      req.auth = null;
+      throw new AuthError("unauthenticated", "Accesso richiesto.");
+    }
+  });
+
   app.addHook("onRequest", async (req, reply) => {
     // A body that never ends keeps its memory: the connection is closed after a while
     if (hasBody(req) && !req.headers["content-type"]?.startsWith("multipart/")) {

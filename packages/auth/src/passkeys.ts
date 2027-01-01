@@ -18,6 +18,7 @@ import type { Sql } from "@cb/db";
 import { newId } from "@cb/shared";
 import type { KeyedHash } from "./crypto.ts";
 import { AuthError } from "./errors.ts";
+import { requireLiveSession } from "./sessions.ts";
 
 export interface WebAuthnConfig {
   rpId: string;
@@ -81,7 +82,8 @@ export class Passkeys {
     return { challengeId: await this.saveChallenge("passkey-register", principal.id, options.challenge), options };
   }
 
-  async verifyRegistration(principalId: string, challengeId: string, response: RegistrationResponseJSON, name = "Passkey"): Promise<PasskeyInfo> {
+  /** `session`: id of the session that asks for it; it must still be open when the passkey is stored. */
+  async verifyRegistration(principalId: string, challengeId: string, response: RegistrationResponseJSON, name = "Passkey", session?: string): Promise<PasskeyInfo> {
     const ch = await this.consumeChallenge(challengeId, "passkey-register");
     if (!ch || ch.principalId !== principalId) throw new AuthError("expired", "Richiesta scaduta: avvia di nuovo la registrazione della passkey.");
     let v;
@@ -99,13 +101,16 @@ export class Passkeys {
     if (!v.verified) throw new AuthError("invalid_request", "La passkey non è stata accettata dal server.");
     const { credential, credentialDeviceType, credentialBackedUp } = v.registrationInfo;
     try {
-      const [row] = await this.sql<PasskeyInfo[]>`
-        insert into passkeys (id, principal_id, public_key, counter, transports, device_type, backed_up, name)
-        values (${credential.id}, ${principalId}, ${Buffer.from(credential.publicKey)}, ${credential.counter},
-                ${credential.transports ?? []}, ${credentialDeviceType}, ${credentialBackedUp}, ${name})
-        returning id, principal_id as "principalId", name, device_type as "deviceType", backed_up as "backedUp",
-                  created_at as "createdAt", last_used_at as "lastUsedAt"`;
-      return row!;
+      return await this.sql.begin(async (tx) => {
+        if (session) await requireLiveSession(tx, session);
+        const [row] = await tx<PasskeyInfo[]>`
+          insert into passkeys (id, principal_id, public_key, counter, transports, device_type, backed_up, name)
+          values (${credential.id}, ${principalId}, ${Buffer.from(credential.publicKey)}, ${credential.counter},
+                  ${credential.transports ?? []}, ${credentialDeviceType}, ${credentialBackedUp}, ${name})
+          returning id, principal_id as "principalId", name, device_type as "deviceType", backed_up as "backedUp",
+                    created_at as "createdAt", last_used_at as "lastUsedAt"`;
+        return row!;
+      });
     } catch (e) {
       if ((e as { code?: string }).code === "23505") throw new AuthError("conflict", "Questa passkey è già registrata.");
       throw e;

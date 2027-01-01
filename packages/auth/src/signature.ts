@@ -19,6 +19,7 @@ import type { Sql } from "@cb/db";
 import { newId } from "@cb/shared";
 import { randomToken, sha256hex } from "./crypto.ts";
 import { AuthError } from "./errors.ts";
+import { requireLiveSession } from "./sessions.ts";
 
 export const SIGNATURE_PREFIX = "cb-auth-v2";
 /** Message of older clients, without the origin: recognized only to tell them to update. */
@@ -113,7 +114,8 @@ export class SignatureLogin {
     this.origins = [...new Set(origins.map(originOrNull).filter((o): o is string => o !== null))];
   }
 
-  async addKey(principalId: string, pem: string, name = "Chiave"): Promise<PublicKeyInfo> {
+  /** `session`: id of the session that asks for it; it must still be open when the key is stored. */
+  async addKey(principalId: string, pem: string, name = "Chiave", session?: string): Promise<PublicKeyInfo> {
     let kind: PublicKeyInfo["kind"];
     let spki: Buffer;
     let notAfter: Date | null = null;
@@ -135,12 +137,15 @@ export class SignatureLogin {
       throw new AuthError("invalid_request", "Chiave o certificato non leggibile (formato PEM).");
     }
     try {
-      const [row] = await this.sql<PublicKeyInfo[]>`
-        insert into public_keys (id, principal_id, kind, pem, fingerprint, not_after, name)
-        values (${newId("key")}, ${principalId}, ${kind}, ${pem.trim()}, ${sha256hex(spki)}, ${notAfter}, ${name})
-        returning id, principal_id as "principalId", kind, fingerprint, name, not_after as "notAfter", revoked_at as "revokedAt",
-                  created_at as "createdAt", last_used_at as "lastUsedAt"`;
-      return row!;
+      return await this.sql.begin(async (tx) => {
+        if (session) await requireLiveSession(tx, session);
+        const [row] = await tx<PublicKeyInfo[]>`
+          insert into public_keys (id, principal_id, kind, pem, fingerprint, not_after, name)
+          values (${newId("key")}, ${principalId}, ${kind}, ${pem.trim()}, ${sha256hex(spki)}, ${notAfter}, ${name})
+          returning id, principal_id as "principalId", kind, fingerprint, name, not_after as "notAfter", revoked_at as "revokedAt",
+                    created_at as "createdAt", last_used_at as "lastUsedAt"`;
+        return row!;
+      });
     } catch (e) {
       if ((e as { code?: string }).code === "23505") throw new AuthError("conflict", "Questa chiave è già registrata.");
       throw e;

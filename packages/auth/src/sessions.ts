@@ -5,8 +5,9 @@
  *   absolute — the session ends `maxMs` after login, whatever the activity.
  * Every session has its own CSRF token for the double-submit check of state-changing calls.
  */
-import type { Sql } from "@cb/db";
+import type { Sql, TransactionSql } from "@cb/db";
 import { randomToken, sha256hex } from "./crypto.ts";
+import { AuthError } from "./errors.ts";
 import { isUsable, principalCols, type PrincipalRow } from "./principals.ts";
 
 export interface SessionOptions {
@@ -27,6 +28,16 @@ export interface SessionInfo {
 }
 
 export type LoginMethod = "totp" | "recovery" | "passkey" | "signature";
+
+/**
+ * In the transaction that adds a way to sign in: the session that asks for it has not ended since the
+ * request was accepted. The lock on its row makes a revocation wait for this transaction, so a reset
+ * (which revokes the sessions first) finds the new credential, or the credential is not added.
+ */
+export async function requireLiveSession(tx: TransactionSql, id: string): Promise<void> {
+  const [s] = await tx`select 1 from sessions where id = ${id} and revoked_at is null and expires_at > now() for share`;
+  if (!s) throw new AuthError("unauthenticated", "Accesso richiesto.");
+}
 
 export class Sessions {
   readonly idleMs: number;
@@ -71,6 +82,12 @@ export class Sessions {
       session: { ...s, createdAt: new Date(s.createdAt), lastSeenAt: new Date(s.lastSeenAt), expiresAt: new Date(s.expiresAt) },
       principal,
     };
+  }
+
+  /** False when the session ended after `resolve` accepted it. */
+  async isLive(id: string): Promise<boolean> {
+    const [s] = await this.sql`select 1 from sessions where id = ${id} and revoked_at is null and expires_at > now()`;
+    return !!s;
   }
 
   async revoke(id: string): Promise<boolean> {

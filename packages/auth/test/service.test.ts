@@ -6,7 +6,7 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import type { Sql } from "@cb/db";
 import { setupTestDb } from "@cb/db/testing";
 import { ulid } from "@cb/shared";
-import { Access, apiCap, AuthError, AuthService, base32Decode, ipAllowed, sha256hex, signLogin, totp } from "../src/index.ts";
+import { Access, apiCap, AuthError, AuthService, base32Decode, ipAllowed, requireLiveSession, sha256hex, signLogin, totp } from "../src/index.ts";
 import { SoftAuthenticator } from "./soft-authenticator.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -330,6 +330,34 @@ describe("passkeys", () => {
     expect((await auth!.signature.listKeys(p.id)).every((k) => k.revokedAt)).toBe(true);
     expect(await sql!`select 1 from bot_links where principal_id = ${p.id}`).toHaveLength(0);
     expect((await auth!.totp.startEnrollment(r.enrollment.code)).username).toBe(p.name);
+  });
+
+  db()("a session ended by a reset adds no credential, also when the two run together", async () => {
+    const { p, secret } = await enrolledUser();
+    const pem = () => generateKeyPairSync("ed25519").publicKey.export({ type: "spki", format: "pem" }).toString();
+    const { session } = await auth!.loginTotp(p.name, totp(secret, Date.now() + 30_000));
+    const id = sha256hex(session.token);
+    await auth!.signature.addKey(p.id, pem(), "Prima", id);
+    const device = new SoftAuthenticator(ORIGIN, "localhost");
+    const reg = await auth!.passkeys.registrationOptions(p);
+
+    // the registration checked its session and did not store the key yet: the reset waits for it
+    let reset: ReturnType<AuthService["resetCredentials"]> | undefined;
+    let done = false;
+    await sql!.begin(async (tx) => {
+      await requireLiveSession(tx, id);
+      reset = auth!.resetCredentials(p.id, null).finally(() => (done = true));
+      await new Promise((r) => setTimeout(r, 300));
+      expect(done).toBe(false);
+      await tx`insert into public_keys (id, principal_id, kind, pem, fingerprint) values (${`key_race_${run}`}, ${p.id}, 'ed25519', ${pem()}, ${`race-${run}`})`;
+    });
+    expect((await reset!).removed).toEqual({ sessions: 2, passkeys: 0, publicKeys: 2 });
+
+    // after the reset the session is refused, whatever was prepared before
+    await expect(auth!.signature.addKey(p.id, pem(), "Dopo", id)).rejects.toMatchObject({ code: "unauthenticated" });
+    await expect(auth!.passkeys.verifyRegistration(p.id, reg.challengeId, device.register(reg.options), "Dopo", id)).rejects.toMatchObject({ code: "unauthenticated" });
+    expect((await auth!.signature.listKeys(p.id)).filter((k) => !k.revokedAt)).toEqual([]);
+    expect(await auth!.passkeys.list(p.id)).toEqual([]);
   });
 
   db()("registers a passkey and logs in with it, with and without username", async () => {

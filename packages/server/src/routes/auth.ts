@@ -142,7 +142,7 @@ export function authRoutes(app: FastifyInstance, auth: AuthService, secure: bool
     { schema: { body: { type: "object", required: ["challengeId", "response"], properties: { challengeId: str(64), response: { type: "object" }, name: str(80) } } } },
     async (req) => {
       const a = requireUser(req);
-      const pk = await auth.passkeys.verifyRegistration(a.principal.id, req.body.challengeId, req.body.response, req.body.name);
+      const pk = await auth.passkeys.verifyRegistration(a.principal.id, req.body.challengeId, req.body.response, req.body.name, a.session?.id);
       await auth.audit.writeNow({ principalId: a.principal.id, action: "me.passkey.add", resource: pk.id, ...meta(req) });
       return pk;
     },
@@ -160,7 +160,7 @@ export function authRoutes(app: FastifyInstance, auth: AuthService, secure: bool
     { schema: { body: { type: "object", required: ["pem"], properties: { pem: str(8000), name: str(80) }, additionalProperties: false } } },
     async (req) => {
       const a = requireUser(req);
-      const k = await auth.signature.addKey(a.principal.id, req.body.pem, req.body.name);
+      const k = await auth.signature.addKey(a.principal.id, req.body.pem, req.body.name, a.session?.id);
       await auth.audit.writeNow({ principalId: a.principal.id, action: "me.key.add", resource: k.id, ...meta(req), data: { kind: k.kind, fingerprint: k.fingerprint } });
       return k;
     },

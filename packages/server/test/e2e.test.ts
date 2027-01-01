@@ -1,4 +1,5 @@
 import { generateKeyPairSync, randomBytes } from "node:crypto";
+import net, { type AddressInfo } from "node:net";
 import { afterAll, describe, expect, it } from "vitest";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import type { Sql } from "@cb/db";
@@ -150,6 +151,28 @@ describe("login methods over HTTP", () => {
     expect(login.statusCode).toBe(200);
     expect(login.json().token).toHaveLength(43); // for clients without a cookie jar (CLI, edge)
     expect((await c.call("GET", "/api/auth/me")).json().principal.id).toBe(id);
+  });
+
+  db()("a request whose body ends after a reset of the account adds no credential", async () => {
+    const admin = await newAdmin();
+    const created = await admin.call("POST", "/api/admin/users", { username: `trattenuto-${run}`, displayName: "Nome Trattenuto" });
+    const id = created.json().principal.id as string;
+    const { c } = await activate(created.json().enrollment.code);
+    if (!app!.server.listening) await app!.listen({ host: "127.0.0.1", port: 0 });
+    const body = JSON.stringify({ pem: generateKeyPairSync("ed25519").publicKey.export({ type: "spki", format: "pem" }) });
+    // the headers are accepted with the session still valid; the body waits for the reset
+    let answer = "";
+    const s = net.connect((app!.server.address() as AddressInfo).port, "127.0.0.1");
+    const closed = new Promise<void>((resolve) => s.on("close", () => resolve()));
+    s.on("data", (d) => (answer += d));
+    s.write(`POST /api/me/public-keys HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nCookie: cb_session=${c.cookies.cb_session}; cb_csrf=${c.csrf}\r\nX-CB-CSRF: ${c.csrf}\r\nContent-Type: application/json\r\nContent-Length: ${body.length}\r\n\r\n${body.slice(0, 10)}`);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(answer).toBe("");
+    expect((await admin.call("POST", `/api/admin/principals/${id}/reset-totp`)).statusCode).toBe(200);
+    s.write(body.slice(10));
+    await closed;
+    expect(answer).toMatch(/^HTTP\/1\.1 401 /);
+    expect((await auth!.signature.listKeys(id)).filter((k) => !k.revokedAt)).toEqual([]);
   });
 
   db()("recovery code login over HTTP", async () => {

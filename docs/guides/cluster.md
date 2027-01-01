@@ -119,7 +119,7 @@ Updates use `scripts/deploy.sh` for each VM, one VM at a time. With `EXTERNAL_DB
 Build the image:
 
 ```bash
-docker build -t hivevault/server .
+docker build --pull -t hivevault/server .
 ```
 
 The image reads its configuration from environment variables only. It has no secrets. Each container needs:

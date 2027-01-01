@@ -77,6 +77,11 @@ function splitLarge(u: Unit, maxTokens: number): Unit[] {
     footer = "\n" + fence;
     parts = parts.slice(1, -1);
   } else if (header) parts = parts.slice(2);
+  // every part repeats the header: one that takes more than half of a part stays in the text, once
+  if (estimateTokens(header + footer) > maxTokens / 2) {
+    parts = u.text.split(/(?<=\n)/);
+    header = footer = "";
+  }
   const out: Unit[] = [];
   let buf = "";
   let dense = 0; // of `buf`: counted part by part, a part can be one character long

@@ -106,7 +106,7 @@ Every core engineering claim is backed by reproducible benchmarks in [`docs/spik
 Want to experience HiveVault right now — complete with pre-populated cells, a Hive space with live conflicts, a dark/light Obsidian-style UI, and an API key ready for your AI agent?
 
 ### Prerequisites
-- **Node.js 22.19+**
+- **Node.js 22.24+** (or 24.24+)
 - **Docker** (runs PostgreSQL 17 + pgvector)
 - *(Optional)* `llama-server` + GGUF embedding/reranker models in `data/models/` (`LOCAL_MODELS_ENABLED=true`, `LOCAL_LLAMA_BIN`) — not required to explore the demo!
 

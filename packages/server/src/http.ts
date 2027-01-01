@@ -14,6 +14,14 @@ export const CSRF_COOKIE = "cb_csrf";
 export const sameSecret = (a: string, b: string) => timingSafeEqual(createHash("sha256").update(a).digest(), createHash("sha256").update(b).digest());
 export const CSRF_HEADER = "x-cb-csrf";
 
+/** Time to send a whole body. Uploads (multipart) have only the request timeout of the server. */
+export const BODY_TIMEOUT_MS = 60_000;
+/** Characters of a body that the server reads from a caller without credentials. */
+const PUBLIC_BODY_LIMIT = 64 * 1024;
+/** Routes that read a body before they know the caller: logins, and the bot (its token is in the form). */
+const readsAnonymousBody = (route: string) => route.startsWith("/api/auth/") || route === "/api/bots/mattermost";
+const hasBody = (req: FastifyRequest) => req.headers["transfer-encoding"] !== undefined || Number(req.headers["content-length"] ?? 0) > 0;
+
 declare module "fastify" {
   interface FastifyRequest {
     auth: Authenticated | null;
@@ -76,6 +84,7 @@ export interface HttpOptions {
   loginRateLimitPerMin: number;
   secureCookies: boolean;
   hsts: boolean;
+  bodyTimeoutMs: number;
   /** Serve the web app: unknown GET paths outside /api return index.html. */
   spa?: boolean;
   /** Bearer token of the Prometheus scraper: accepted only at GET /metrics. */
@@ -87,6 +96,10 @@ export interface HttpOptions {
 export function installHttp(app: FastifyInstance, auth: AuthService, o: HttpOptions): void {
   const limiter = new RateLimiter(o.rateCounter);
   app.decorateRequest("auth", null);
+
+  app.addHook("onRoute", (r) => {
+    if (readsAnonymousBody(r.url)) r.bodyLimit ??= PUBLIC_BODY_LIMIT;
+  });
 
   // Security headers on every response
   app.addHook("onSend", async (_req, reply, payload) => {
@@ -105,6 +118,18 @@ export function installHttp(app: FastifyInstance, auth: AuthService, o: HttpOpti
   });
 
   app.addHook("onRequest", async (req, reply) => {
+    // A body that never ends keeps its memory: the connection is closed after a while
+    if (hasBody(req) && !req.headers["content-type"]?.startsWith("multipart/")) {
+      const timer = setTimeout(() => {
+        if (req.raw.complete === false) req.raw.destroy();
+      }, o.bodyTimeoutMs).unref();
+      req.raw.once("close", () => clearTimeout(timer));
+    }
+    // Compressed requests are not accepted (see app.ts)
+    const encoding = req.headers["content-encoding"];
+    if (encoding && encoding.toLowerCase() !== "identity") {
+      return reply.status(415).send({ error: { code: "invalid_request", message: "Le richieste compresse non sono accettate." } });
+    }
     // Login routes share a strict per-IP bucket against brute force. /api/auth/me and
     // /api/auth/logout act on an existing session: they count per principal like the rest,
     // or many users behind one NAT exhaust the login bucket by loading the app.
@@ -129,7 +154,13 @@ export function installHttp(app: FastifyInstance, auth: AuthService, o: HttpOpti
       throw new AuthError("locked", "Troppe richieste: attendi qualche secondo.", rl.retryAfterS * 1000);
     }
 
-    // 3. CSRF: state-changing calls authenticated by cookie must echo the session's token
+    // 3. a caller without credentials: refused before its body is read, not in the handler
+    if (!req.auth && hasBody(req) && !readsAnonymousBody(path)) {
+      if (!path) return reply.status(404).send({ error: { code: "not_found", message: "Risorsa non trovata." } });
+      throw new AuthError("unauthenticated", "Accesso richiesto.");
+    }
+
+    // 4. CSRF: state-changing calls authenticated by cookie must echo the session's token
     // Login routes do not act on the current session (SameSite=Strict covers login CSRF);
     // logout does, so it stays protected (it is not in isLogin).
     const csrfExempt = isLogin;

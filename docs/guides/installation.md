@@ -23,7 +23,7 @@ Before using the system with real data, the company completes its checklist (§4
 | CPU | 8 cores | More cores speed up document parsing and local models |
 | RAM | 32 GB | 64 GB for several million pages (development plan, §2.5) |
 | Disk | 20 GB free + 3× the size of documents | Use the formula in the development plan, §2.5 |
-| Node.js | 22.19 or newer | |
+| Node.js | 22.24 or newer, or 24.24 or newer | Older versions have known security defects. `install.sh` refuses them |
 | Docker | Engine 24 or newer, with the `compose` plugin | The service user must belong to the `docker` group |
 | Network | HTTP access to the model hosts | No Internet access needed after installation |
 | Models | At least one embedding model and one rerank model (§6) | The chat model is optional |
@@ -45,7 +45,7 @@ Run these commands as a user with `sudo`.
    sudo apt-get install -y ca-certificates curl git
    curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
    sudo apt-get install -y nodejs
-   node -v    # must be v22.19 or newer
+   node -v    # must be v22.24 or newer
    ```
 
 2. Install Docker Engine with the `compose` plugin. Follow the official guide for your distribution: <https://docs.docker.com/engine/install/>. Then verify:

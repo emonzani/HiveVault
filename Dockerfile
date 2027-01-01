@@ -4,7 +4,7 @@
 # no secret and no .env. The server applies the database migrations when it starts (an advisory
 # lock lets one node at a time do it), so no separate migration job is needed.
 #
-#   docker build -t hivevault/server .
+#   docker build --pull -t hivevault/server .
 #   docker run --env-file cluster.env -p 3700:3700 -v brain-data:/data hivevault/server
 
 FROM node:22-bookworm-slim AS build
@@ -26,7 +26,8 @@ ENV NODE_ENV=production \
 WORKDIR /app
 # tsx runs the TypeScript sources: the development dependencies stay in the image
 COPY --from=build --chown=node:node /app /app
-RUN mkdir -p /data && chown node:node /data
+# an old base image in the local cache does not pass: build again with --pull
+RUN node scripts/check-node.mjs && mkdir -p /data && chown node:node /data
 USER node
 # exports and temporary files; with BLOB_STORE=fs also the original documents (then a shared volume)
 VOLUME /data

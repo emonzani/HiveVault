@@ -13,7 +13,7 @@
 # every local user can read the arguments of a process). An existing .env must have EXTERNAL_DB=true.
 #
 # What it does:
-#  1. checks Node.js >= 22.19, Docker with compose, free disk
+#  1. checks Node.js (scripts/check-node.mjs), Docker with compose, free disk
 #  2. writes .env with random secrets (database, backup passphrase, metrics token)
 #  3. installs the dependencies, builds the web app, starts PostgreSQL, applies the migrations
 #  4. creates the pgBackRest stanza and the first full backup
@@ -49,8 +49,8 @@ fail() { printf '\033[31mERRORE: %s\033[0m\n' "$*" >&2; exit 1; }
 # --------------------------------------------------------------------------- 1. checks
 say "Controlli"
 [ "$(id -u)" -ne 0 ] || fail "non eseguire lo script come root: usa l'utente del servizio"
-command -v node >/dev/null || fail "Node.js non trovato (serve la versione 22.19 o successiva)"
-node -e 'const [a,b]=process.versions.node.split(".").map(Number); process.exit(a>22||(a===22&&b>=19)?0:1)' || fail "Node.js $(node -v): serve la 22.19 o successiva"
+command -v node >/dev/null || fail "Node.js non trovato (serve la versione 22.24 o successiva)"
+node scripts/check-node.mjs || fail "aggiorna Node.js $(node -v) e riprova"
 if [ -f .env ] && grep -qE '^EXTERNAL_DB=true' .env; then EXT=1
 elif [ -f .env ] && [ "$EXT" = 1 ]; then fail ".env esiste senza EXTERNAL_DB=true: aggiungilo (e DATABASE_URL del database esterno) o togli --external-db"
 fi

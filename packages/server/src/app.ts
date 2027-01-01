@@ -11,7 +11,7 @@ import type { Sql } from "@cb/db";
 import type { ConnectorService, ImportService, IngestService } from "@cb/ingest";
 import { readFileSync } from "node:fs";
 import type { RateCounter } from "@cb/cluster";
-import { installHttp, requireUser } from "./http.ts";
+import { BODY_TIMEOUT_MS, installHttp, requireUser } from "./http.ts";
 import { adminRoutes } from "./routes/admin.ts";
 import { authRoutes } from "./routes/auth.ts";
 import { brainRoutes } from "./routes/brain.ts";
@@ -60,6 +60,8 @@ export interface AppDeps {
   rateCounter?: RateCounter;
   /** Addresses (IP or CIDR) of the reverse proxies in front of the server (TRUST_PROXY); empty = no proxy. */
   trustProxy?: string[];
+  /** Time for the body of a request that is not an upload (tests shorten it). */
+  bodyTimeoutMs?: number;
   logger?: boolean;
   https?: { cert: Buffer; key: Buffer } | null;
   /** Built web app (packages/web/dist): served at / with a fallback to index.html. */
@@ -73,16 +75,22 @@ export async function buildApp(d: AppDeps): Promise<FastifyInstance> {
     // only the listed proxies: req.ip is the rightmost X-Forwarded-For address that is not one of them
     trustProxy: d.trustProxy?.length ? d.trustProxy : false,
     bodyLimit: 2 * 1024 * 1024,
+    // the last limit, for uploads on a slow line; other bodies have BODY_TIMEOUT_MS. No
+    // connectionTimeout: it also cuts a connection that waits for an answer of the chat model
+    requestTimeout: 60 * 60_000,
     ...(d.https ? { https: d.https } : {}),
     ajv: { customOptions: { removeAdditional: false, coerceTypes: "array", allErrors: false } },
   });
   await app.register(cookie);
   // brotli/gzip for the app files and the JSON answers (the event stream is hijacked: never buffered)
-  await app.register(compress, { global: true, threshold: 1024, encodings: ["br", "gzip"] });
+  // Only answers: without globalDecompression false, the plugin also decodes the requests, and a
+  // stranger reaches the decoders of Node.js before the login (CVE-2026-111497)
+  await app.register(compress, { global: true, globalDecompression: false, threshold: 1024, encodings: ["br", "gzip"] });
   await app.register(multipart);
   const spa = !!d.webDir && existsSync(path.join(d.webDir, "index.html"));
   installHttp(app, d.auth, {
     spa,
+    bodyTimeoutMs: d.bodyTimeoutMs ?? BODY_TIMEOUT_MS,
     rateLimitPerMin: d.rateLimitPerMin ?? 600,
     loginRateLimitPerMin: d.loginRateLimitPerMin ?? 20,
     ...(d.rateCounter ? { rateCounter: d.rateCounter } : {}),

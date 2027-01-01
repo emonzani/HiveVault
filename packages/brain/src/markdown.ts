@@ -56,19 +56,49 @@ export function slugify(s: string): string {
 // Masking: code fences and inline code are replaced by spaces of the same length, so that
 // offsets stay valid and nothing inside code is taken for a link, heading or block id.
 // ---------------------------------------------------------------------------
-/** A fence of four or more marks closes only with as many: the block can hold "```" lines. */
-const FENCE = /^(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^\1[^\n]*$|$(?![\s\S]))/gm;
+/**
+ * Replaces every fenced block (up to the end of the body when it is not closed). A fence of four
+ * or more marks closes only with as many: the block can hold "```" lines. Line by line instead
+ * of a regex: a backtracking regex needs quadratic time on a long run of marks.
+ */
+function replaceFences(body: string, mask: (block: string) => string): string {
+  let out = "";
+  let copied = 0;
+  let marks = ""; // of the open block
+  let open = 0;
+  for (let at = 0; at < body.length; ) {
+    const nl = body.indexOf("\n", at);
+    const lineEnd = nl < 0 ? body.length : nl;
+    if (marks) {
+      if (body.startsWith(marks, at)) {
+        out += body.slice(copied, open) + mask(body.slice(open, lineEnd));
+        copied = lineEnd;
+        marks = "";
+      }
+    } else if (nl >= 0 && (body[at] === "`" || body[at] === "~")) {
+      let end = at + 1;
+      while (body[end] === body[at]) end++;
+      if (end - at >= 3) {
+        marks = body.slice(at, end);
+        open = at;
+      }
+    }
+    at = lineEnd + 1;
+  }
+  if (marks) return out + body.slice(copied, open) + mask(body.slice(open));
+  return out + body.slice(copied);
+}
 
 /**
  * Fenced blocks as one solid run of "x" (newlines included), same length as the body: the
  * chunker finds paragraph breaks on it, and a code block has none of its own.
  */
 export function maskFencesSolid(body: string): string {
-  return body.replace(FENCE, (m) => "x".repeat(m.length));
+  return replaceFences(body, (m) => "x".repeat(m.length));
 }
 
 export function maskCode(body: string): string {
-  let out = body.replace(FENCE, (m) => m.replace(/[^\n]/g, " "));
+  let out = replaceFences(body, (m) => m.replace(/[^\n]/g, " "));
   out = out.replace(/`[^`\n]+`/g, (m) => " ".repeat(m.length));
   return out;
 }
@@ -158,6 +188,13 @@ function headingTitle(text: string): string {
   return text.slice(0, end).trim();
 }
 
+// Every section carries the titles above it: without limits, one long title is copied into all of
+// them and the memory grows with the square of the text. A heading past the limit is plain text.
+const MAX_SECTIONS = 20_000;
+const MAX_PATH_TITLE = 200;
+// \p{Cs}: half of a character cut in two
+const pathTitle = (title: string) => (title.length > MAX_PATH_TITLE ? `${title.slice(0, MAX_PATH_TITLE - 1).replace(/\p{Cs}$/u, "").trimEnd()}…` : title);
+
 export function sections(body: string): Section[] {
   const masked = maskCode(body);
   const heads: { level: number; title: string; lineStart: number; contentStart: number }[] = [];
@@ -172,6 +209,7 @@ export function sections(body: string): Section[] {
       lineStart: m.index!,
       contentStart: lineEnd < 0 ? body.length : lineEnd + 1,
     });
+    if (heads.length === MAX_SECTIONS) break;
   }
   const out: Section[] = [];
   const used = new Map<string, number>();
@@ -191,7 +229,7 @@ export function sections(body: string): Section[] {
   const stack: { level: number; title: string }[] = [];
   heads.forEach((h, i) => {
     while (stack.length && stack.at(-1)!.level >= h.level) stack.pop();
-    stack.push({ level: h.level, title: h.title });
+    stack.push({ level: h.level, title: pathTitle(h.title) });
     // a section ends where the next heading of any level starts
     const end = heads[i + 1]?.lineStart ?? body.length;
     out.push({

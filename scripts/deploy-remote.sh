@@ -139,6 +139,8 @@ case "$MODE" in
     # 1. build the new release while the old one serves
     say "Dipendenze e build di $ID (la versione $prev resta in servizio)"
     cd "$new"
+    # a warning, not a stop: the fixes of this release must reach a server with an old Node.js too
+    node scripts/check-node.mjs || echo "ATTENZIONE: aggiorna Node.js sul server, poi riavvia hivevault."
     npm ci --no-audit --no-fund
     npm run web:build
 

@@ -11,7 +11,7 @@ import { createHash } from "node:crypto";
 import type { Sql, TransactionSql } from "@cb/db";
 import { estimateTokens, newId } from "@cb/shared";
 import { classificationLevel, isPersonalOwner, PERSONAL, PersonalClassificationError, visibilityLevel } from "./access.ts";
-import { chunkMarkdown, type ChunkOptions } from "./chunker.ts";
+import { chunkMarkdownAsync, type ChunkOptions } from "./chunker.ts";
 import { explicitBlocks, extractWikilinks, firstParagraph, normalizeTitle, parseDocument, sections, serializeDocument, slugify } from "./markdown.ts";
 import { bumpVersion } from "./vaults.ts";
 
@@ -74,6 +74,10 @@ export function pageCols(alias = ""): string {
 const PAGE_COLS = pageCols();
 
 const DERIVED_KEYS = ["path", "tokens", "updated", "version"];
+/** One line: a title or an alias with a line break would add lines to every page that copies it. */
+const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
+/** Characters of a title. */
+export const MAX_TITLE = 300;
 const pageKind = (type: string) => type.split("/")[0]!;
 /**
  * The page a link `l` goes to: the page with that name in the vault. When a compiled page and
@@ -118,19 +122,17 @@ export class PageStore {
     const fm = { ...doc.frontmatter };
     const body = doc.body.replace(/\r\n/g, "\n");
     const h1 = /^#\s+(.+)$/m.exec(body)?.[1]?.trim();
-    const title = String(fm.title ?? h1 ?? input.path?.split("/").pop()?.replace(/\.md$/, "") ?? "").trim();
+    const title = oneLine(String(fm.title ?? h1 ?? input.path?.split("/").pop()?.replace(/\.md$/, "") ?? "")).slice(0, MAX_TITLE).trim();
     if (!title) throw new Error("a page needs a title (frontmatter title, a # heading or a path)");
-    const type = String(fm.type ?? "note");
-    const aliases = asStringArray(fm.aliases);
+    const type = oneLine(String(fm.type ?? "note"));
+    const aliases = asStringArray(fm.aliases).map(oneLine);
     const tags = asStringArray(fm.tags);
-    const tldr = String(fm.tldr ?? firstParagraph(body));
+    const tldr = oneLine(String(fm.tldr ?? firstParagraph(body)));
 
     return this.sql.begin(async (tx) => {
       const [vault] = await tx<{ defaultClassification: number; owner: string | null }[]>`
         select default_classification as "defaultClassification", owner from vaults where id = ${input.vaultId} for update`;
       if (!vault) throw new Error(`vault ${input.vaultId} not found`);
-      const classification = classificationLevel(fm.classification, vault.defaultClassification);
-      if (classification === PERSONAL && !isPersonalOwner(vault.owner)) throw new PersonalClassificationError();
       const visibility = visibilityLevel(fm.visibility, 2);
       const confidence = typeof fm.confidence === "number" ? fm.confidence : null;
 
@@ -154,6 +156,10 @@ export class PageStore {
       if (input.ifVersion !== undefined && existing?.version !== input.ifVersion) {
         throw new PageVersionError(`page ${input.id ?? path} is not at version ${input.ifVersion}`);
       }
+      // a page that does not name its level follows the vault, but never goes below the one it has:
+      // the default of the vault can be lowered after it was written
+      const classification = classificationLevel(fm.classification, Math.max(vault.defaultClassification, existing?.classification ?? 0));
+      if (classification === PERSONAL && !isPersonalOwner(vault.owner)) throw new PersonalClassificationError();
       const id = existing?.id ?? wantedId ?? newId(TYPE_PREFIX[type.split("/")[0]!] ?? "pag");
 
       const stored: Record<string, unknown> = { ...fm, id, title, type };
@@ -252,7 +258,7 @@ export class PageStore {
       delete from chunks where vault_id = ${page.vaultId} and page_id = ${page.id}
       returning hash, embedding::text as embedding, embedding_model`;
     const kept = new Map(old.filter((o) => o.embedding).map((o) => [o.hash, o]));
-    const chunks = chunkMarkdown(body, this.chunkOptions);
+    const chunks = await chunkMarkdownAsync(body, this.chunkOptions);
     if (chunks.length === 0) return 0;
     const rows = chunks.map((c) => {
       const hash = createHash("sha256").update(c.text).digest("hex");

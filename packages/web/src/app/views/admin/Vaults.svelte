@@ -250,9 +250,9 @@
   async function restoreCheckpoint(c: Checkpoint) {
     const v = current!;
     if (!confirm(t("Riportare «{name}» com'era al punto «{name2}» ({createdAt})? Le pagine nuove vanno via, quelle cambiate tornano come allora. Lo stato attuale viene salvato prima, così puoi tornare indietro.", { name: v.name, name2: c.name, createdAt: when(c.createdAt) }))) return;
-    const r = await act("cp-" + c.id, () => api.post<{ restored: number; removed: number; unchanged: number; skipped: string[] }>(`/api/admin/checkpoints/${c.id}/restore`));
+    const r = await act("cp-" + c.id, () => api.post<{ restored: number; removed: number; unchanged: number; skipped: string[]; levelKept: number }>(`/api/admin/checkpoints/${c.id}/restore`));
     if (r) {
-      ui.toast(t("Ripristino fatto: {restored} pagine riportate indietro, {removed} tolte, {unchanged} uguali{x}.", { restored: r.restored, removed: r.removed, unchanged: r.unchanged, x: r.skipped.length ? t(", {n} non riportate ({join})", { n: r.skipped.length, join: r.skipped.slice(0, 3).join(", ") }) : "" }), r.skipped.length ? "info" : "ok");
+      ui.toast(t("Ripristino fatto: {restored} pagine riportate indietro, {removed} tolte, {unchanged} uguali{x}.", { restored: r.restored, removed: r.removed, unchanged: r.unchanged, x: r.skipped.length ? t(", {n} non riportate ({join})", { n: r.skipped.length, join: r.skipped.slice(0, 3).join(", ") }) : "" }) + (r.levelKept ? " " + t("{n} pagine mantengono la classificazione più alta che hanno ora.", { n: r.levelKept }) : ""), r.skipped.length ? "info" : "ok");
       await Promise.all([load(), loadCheckpoints(v.id)]);
     }
   }

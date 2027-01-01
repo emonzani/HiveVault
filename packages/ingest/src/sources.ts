@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Readable } from "node:stream";
 import type { BlobStore } from "@cb/blobs";
-import { bumpVersion, chunkMarkdown, isPersonalOwner, PERSONAL, PersonalClassificationError, withReader, type ChunkOptions, type Principal } from "@cb/brain";
+import { bumpVersion, chunkMarkdownAsync, isPersonalOwner, PERSONAL, PersonalClassificationError, withReader, type ChunkOptions, type Principal } from "@cb/brain";
 import type { Sql, TransactionSql } from "@cb/db";
 import { estimateTokens, newId } from "@cb/shared";
 
@@ -247,7 +247,7 @@ export class SourceStore {
    * would serialize all concurrent ingestions of a vault for the whole chunk write.
    */
   async writeChunks(src: Source, markdown: string, lang: string, opts: ChunkOptions = {}): Promise<number> {
-    const chunks = chunkMarkdown(markdown, opts);
+    const chunks = await chunkMarkdownAsync(markdown, opts);
     const n = await this.sql.begin(async (tx) => {
       // the classification of now, not the one the caller read: it can be raised meanwhile. The
       // lock makes a change wait, and then find these chunks

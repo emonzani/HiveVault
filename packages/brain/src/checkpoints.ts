@@ -9,6 +9,7 @@
  */
 import type { Sql } from "@cb/db";
 import { newId } from "@cb/shared";
+import { CLASSIFICATIONS, classificationLevel } from "./access.ts";
 import { PageStore } from "./pages.ts";
 
 /** Share of a vault an automatic change may remove or rewrite without asking. */
@@ -38,6 +39,8 @@ export interface RestoreResult {
   unchanged: number;
   /** Pages that could not come back (e.g. another page has their path now). */
   skipped: string[];
+  /** Pages that keep a level higher than the one they had in the checkpoint. */
+  levelKept: number;
 }
 
 const COLS = `id, vault_id as "vaultId", name, kind, pages, created_by as "createdBy", created_at as "createdAt"`;
@@ -70,8 +73,8 @@ export class CheckpointStore {
       await tx`insert into vault_checkpoints (id, vault_id, name, kind, created_by) values (${id}, ${vaultId}, ${name.slice(0, 200)}, ${kind}, ${o.by ?? null})`;
       const [r] = await tx<{ n: number }[]>`
         with ins as (
-          insert into vault_checkpoint_pages (checkpoint_id, page_id, path, version, hash, frontmatter, body)
-          select ${id}, id, path, version, hash, frontmatter, body from pages where vault_id = ${vaultId} and ${tx.unsafe(NOT_HIVE)}
+          insert into vault_checkpoint_pages (checkpoint_id, page_id, path, version, hash, frontmatter, body, classification)
+          select ${id}, id, path, version, hash, frontmatter, body, classification from pages where vault_id = ${vaultId} and ${tx.unsafe(NOT_HIVE)}
           returning 1)
         select count(*)::int as n from ins`;
       await tx`update vault_checkpoints set pages = ${r!.n} where id = ${id}`;
@@ -91,20 +94,21 @@ export class CheckpointStore {
   /**
    * Brings every page of the vault back to the checkpoint: changed pages get their old text (a
    * new version, the history stays), pages created later go, removed pages come back with their
-   * old id. Links resolve again by id and title.
+   * old id. Links resolve again by id and title. A page whose classification was raised after the
+   * checkpoint keeps the higher level.
    */
   async restore(id: string, by: string | null): Promise<RestoreResult> {
     const cp = await this.get(id);
     if (!cp) throw new Error("checkpoint not found");
     // read before the undo checkpoint: `create` prunes the oldest automatic one, which can be this
-    const saved = await this.sql<{ pageId: string; path: string; hash: string; frontmatter: Record<string, unknown>; body: string }[]>`
-      select page_id as "pageId", path, hash, frontmatter, body from vault_checkpoint_pages where checkpoint_id = ${id}`;
+    const saved = await this.sql<{ pageId: string; path: string; hash: string; frontmatter: Record<string, unknown>; body: string; classification: number | null }[]>`
+      select page_id as "pageId", path, hash, frontmatter, body, classification from vault_checkpoint_pages where checkpoint_id = ${id}`;
     if (saved.length !== cp.pages) throw new Error("checkpoint is incomplete or was deleted: nothing was restored");
     const undo = await this.create(cp.vaultId, `Prima del ripristino di «${cp.name}»`, { by, kind: "auto" });
-    const current = await this.sql<{ id: string; path: string; hash: string }[]>`
-      select id, path, hash from pages where vault_id = ${cp.vaultId} and ${this.sql.unsafe(NOT_HIVE)}`;
+    const current = await this.sql<{ id: string; path: string; hash: string; classification: number }[]>`
+      select id, path, hash, classification from pages where vault_id = ${cp.vaultId} and ${this.sql.unsafe(NOT_HIVE)}`;
     const keep = new Set(saved.map((s) => s.pageId));
-    const res: RestoreResult = { undo: undo.id, restored: 0, removed: 0, unchanged: 0, skipped: [] };
+    const res: RestoreResult = { undo: undo.id, restored: 0, removed: 0, unchanged: 0, skipped: [], levelKept: 0 };
     // first the pages created after the checkpoint: their paths may be needed again
     for (const c of current) {
       if (keep.has(c.id)) continue;
@@ -124,9 +128,13 @@ export class CheckpointStore {
         res.unchanged++;
         continue;
       }
+      const then = Math.max(classificationLevel(s.frontmatter.classification, 0), s.classification ?? 0);
+      const level = Math.max(then, now?.classification ?? 0);
+      const frontmatter = level > classificationLevel(s.frontmatter.classification, 0) ? { ...s.frontmatter, classification: CLASSIFICATIONS[level] } : s.frontmatter;
       try {
-        await this.pages.upsert({ vaultId: cp.vaultId, id: s.pageId, path: s.path, frontmatter: s.frontmatter, body: s.body, author: `restore:${by ?? "system"}` });
+        await this.pages.upsert({ vaultId: cp.vaultId, id: s.pageId, path: s.path, frontmatter, body: s.body, author: `restore:${by ?? "system"}` });
         res.restored++;
+        if (level > then) res.levelKept++;
       } catch {
         res.skipped.push(s.path);
       }

@@ -64,12 +64,17 @@ function inputsOf(text: string): string | null {
 export function parseProcess(body: string): ProcessStep[] {
   const secs = sections(body);
   const steps: ProcessStep[] = [];
+  // where the step of each section ends: the next heading of level 1 or 2
+  const ends = new Array<number>(secs.length);
+  for (let i = secs.length - 1, end = body.length; i >= 0; i--) {
+    ends[i] = end;
+    if (secs[i]!.level >= 1 && secs[i]!.level <= 2) end = secs[i]!.headingStart;
+  }
   secs.forEach((s, i) => {
     if (s.level !== 2) return;
     const m = STEP.exec(s.title.trim());
     if (!m) return;
-    const next = secs.slice(i + 1).find((x) => x.level >= 1 && x.level <= 2);
-    const text = body.slice(s.headingStart, next ? next.headingStart : body.length).trimEnd();
+    const text = body.slice(s.headingStart, ends[i]).trimEnd();
     const inputLine = inputsOf(text);
     const value = (re: RegExp) => re.exec(text)?.[1]?.trim() || null;
     steps.push({

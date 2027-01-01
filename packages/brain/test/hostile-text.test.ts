@@ -1,8 +1,11 @@
 // Texts written to stop the server: one of these arrives with an email or a page, and they are
 // read in the main process. Time and output must grow with the text, not with its square.
 import { describe, expect, it } from "vitest";
-import { chunkMarkdown } from "../src/chunker.ts";
+import { chunkMarkdown, chunkMarkdownAsync } from "../src/chunker.ts";
 import { maskCode, maskFencesSolid, sections } from "../src/markdown.ts";
+import type { Page } from "../src/pages.ts";
+import { parseProcess } from "../src/process.ts";
+import { cut } from "../src/read.ts";
 
 const size = (chunks: { text: string; heading: string }[]) => chunks.reduce((n, c) => n + c.text.length + c.heading.length, 0);
 
@@ -65,5 +68,31 @@ describe("hostile texts", () => {
     expect(secs.length).toBe(20_000);
     expect(secs.at(-1)!.end).toBe(body.length);
     expect(chunkMarkdown(body).at(-1)!.text).toContain("testo24999");
+  });
+
+  it("reads a page with a very long timeline, and a process with many steps, in linear time", () => {
+    const page = (body: string) => ({ id: "p", vaultId: "v", title: "P", type: "note", tldr: "", body, classification: 1, version: 1, updatedAt: new Date(), tokens: 0 }) as unknown as Page;
+    const t = performance.now();
+    const r = cut(page(`## Cronologia\n${"a\n".repeat(200_000)}`), { maxTokens: 50_000 });
+    expect(r.truncated).toBe(true);
+    expect(r.contentTokens).toBeLessThanOrEqual(50_010);
+    const steps = parseProcess(Array.from({ length: 19_000 }, (_, i) => `## ${i % 999}. Passo\n\n- Output: o${i}\n`).join("\n"));
+    expect(steps.length).toBe(19_000);
+    expect(steps[5]!.output).toBe("o5");
+    expect(performance.now() - t).toBeLessThan(3000);
+  });
+
+  it("leaves the event loop free while it cuts a long text, with the same result", async () => {
+    const body = "a b c d e f g h ".repeat(250_000);
+    let longest = 0;
+    let last = performance.now();
+    const timer = setInterval(() => {
+      longest = Math.max(longest, performance.now() - last);
+      last = performance.now();
+    }, 5);
+    const chunks = await chunkMarkdownAsync(body);
+    clearInterval(timer);
+    expect(longest).toBeLessThan(1000);
+    expect(chunks).toEqual(chunkMarkdown(body));
   });
 });

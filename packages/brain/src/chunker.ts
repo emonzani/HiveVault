@@ -9,7 +9,7 @@
  *   and carry ~10% overlap from the previous chunk of the same section.
  * - Every chunk keeps its heading path (indexed with weight A) and the id of its section block.
  */
-import { denseChars, estimateTokens, tokensFor } from "@cb/shared";
+import { breathe, denseChars, drain, estimateTokens, tokensFor } from "@cb/shared";
 import { maskFencesSolid, sections, type Section } from "./markdown.ts";
 
 export interface ChunkOptions {
@@ -39,7 +39,7 @@ interface Unit {
 
 export const HEADING_SEPARATOR = " › ";
 
-function units(body: string, masked: string, from: number, to: number, maxTokens: number): Unit[] {
+function* units(body: string, masked: string, from: number, to: number, maxTokens: number): Generator<void, Unit[]> {
   const out: Unit[] = [];
   const seg = masked.slice(from, to);
   // Paragraph boundaries on the masked text: blank lines inside code fences do not split.
@@ -60,10 +60,25 @@ function units(body: string, masked: string, from: number, to: number, maxTokens
   push(last, seg.length);
   // Merge consecutive list items / table rows split by blank lines? Markdown lists with blank
   // lines are "loose lists": keep them as separate units, they read well alone.
-  return out.flatMap((u) => (u.tokens > maxTokens ? splitLarge(u, maxTokens) : [u]));
+  const fitting: Unit[] = [];
+  for (const u of out) {
+    if (u.tokens <= maxTokens) fitting.push(u);
+    else for (const x of yield* splitLarge(u, maxTokens)) fitting.push(x);
+    yield;
+  }
+  return fitting;
 }
 
-function splitLarge(u: Unit, maxTokens: number): Unit[] {
+/** A text by lines, and the lines larger than `budget` by words: one part at a time, there can be millions. */
+function* finer(text: string, budget: number): Generator<string> {
+  if (estimateTokens(text) <= budget) return void (yield text);
+  for (const [line] of text.matchAll(/[^\n]*\n|[^\n]+$/g)) {
+    if (estimateTokens(line) <= budget) yield line;
+    else for (const [word] of line.matchAll(/^\s+|\S+\s*/g)) yield word;
+  }
+}
+
+function* splitLarge(u: Unit, maxTokens: number): Generator<void, Unit[]> {
   const isBlock = /^(```|~~~|\|)/.test(u.text);
   // code and tables: by lines; prose: by sentences
   let parts = isBlock ? u.text.split(/(?<=\n)/) : u.text.split(/(?<=[.!?;:])\s+(?=[A-ZÀ-Ý0-9"«(\[])/u);
@@ -95,12 +110,15 @@ function splitLarge(u: Unit, maxTokens: number): Unit[] {
   };
   const budget = Math.max(1, maxTokens - estimateTokens(header + footer));
   // lists and logs have no sentences: a part still too large is split by lines, then by words
-  if (!isBlock) {
-    const finer = (p: string, seps: RegExp[]): string[] =>
-      seps.length && estimateTokens(p) > budget ? p.split(seps[0]!).flatMap((x) => finer(x, seps.slice(1))) : [p];
-    parts = parts.flatMap((p) => finer(p, [/(?<=\n)/, /(?<=\s)(?=\S)/]));
-  }
-  for (const p of parts) {
+  const pieces = function* () {
+    for (const p of parts) {
+      if (isBlock) yield p;
+      else yield* finer(p, budget);
+    }
+  };
+  let n = 0;
+  for (const p of pieces()) {
+    if (++n % 5000 === 0) yield;
     const pos = u.text.indexOf(p, cursor - u.start) + u.start;
     const more = denseChars(p);
     if (buf && tokensFor(buf.length + p.length, dense + more) > budget) {
@@ -116,7 +134,12 @@ function splitLarge(u: Unit, maxTokens: number): Unit[] {
   return out;
 }
 
-export function chunkMarkdown(body: string, opts: ChunkOptions = {}): Chunk[] {
+export const chunkMarkdown = (body: string, opts: ChunkOptions = {}): Chunk[] => drain(chunking(body, opts));
+
+/** The same, leaving the event loop free while it cuts a long text. */
+export const chunkMarkdownAsync = (body: string, opts: ChunkOptions = {}): Promise<Chunk[]> => breathe(chunking(body, opts));
+
+function* chunking(body: string, opts: ChunkOptions): Generator<void, Chunk[]> {
   const target = opts.targetTokens ?? 500;
   const max = opts.maxTokens ?? 800;
   const min = opts.minTokens ?? 60;
@@ -157,7 +180,7 @@ export function chunkMarkdown(body: string, opts: ChunkOptions = {}): Chunk[] {
   };
 
   for (const sec of secs) {
-    const us = units(body, masked, sec.start, sec.end, max);
+    const us = yield* units(body, masked, sec.start, sec.end, max);
     if (us.length === 0) continue;
     // Major sections (H1/H2) always start a new chunk; small deeper sections can join.
     const sameMajor = cur && sec.level > 2 && cur.sec.headingPath[0] === sec.headingPath[0] && (cur.sec.level > 2 || cur.sec.headingPath.length < sec.headingPath.length);

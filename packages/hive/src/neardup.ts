@@ -9,6 +9,7 @@
  *   Pairs never cross vaults, and "personale" sources are never paired (invariant 19).
  */
 import type { Sql } from "@cb/db";
+import { breathe, drain } from "@cb/shared";
 
 /** Hash functions of a signature. */
 export const MINHASH_SIZE = 64;
@@ -17,6 +18,8 @@ export const BANDS = 16;
 const ROWS = MINHASH_SIZE / BANDS;
 /** Words in a shingle. */
 const SHINGLE = 5;
+/** Characters of a part of the text read at once. */
+const PART = 100_000;
 /** Fewer words than this: no signature (a short note is not a "version" of another). */
 export const MIN_WORDS = 50;
 /** Estimated Jaccard similarity from which a pair goes to the curator. */
@@ -53,13 +56,29 @@ export function words(text: string): string[] {
     .filter(Boolean);
 }
 
+/** The words of a long text, a part at a time: each part ends at a space or a new line. */
+function* allWords(text: string): Generator<void, string[]> {
+  const out: string[] = [];
+  for (let from = 0; from < text.length; ) {
+    let to = from + PART;
+    while (to < text.length && to < from + 2 * PART && !/\s/.test(text[to]!)) to++;
+    for (const w of words(text.slice(from, to))) out.push(w);
+    from = to;
+    yield;
+  }
+  return out;
+}
+
 /** MinHash signature of a text, or null with fewer than MIN_WORDS words. */
-export function minhash(text: string): { signature: number[]; words: number } | null {
-  const w = words(text);
+export const minhash = (text: string) => drain(signing(text));
+
+function* signing(text: string): Generator<void, { signature: number[]; words: number } | null> {
+  const w = yield* allWords(text);
   if (w.length < MIN_WORDS) return null;
   const sig = new Array<number>(MINHASH_SIZE).fill(MERSENNE);
   const seen = new Set<number>();
   for (let i = 0; i + SHINGLE <= w.length; i++) {
+    if (i % 5000 === 0) yield;
     const h = fnv(w.slice(i, i + SHINGLE).join(" ")) % MERSENNE;
     if (seen.has(h)) continue;
     seen.add(h);
@@ -90,7 +109,8 @@ export function similarity(a: number[], b: number[]): number {
 
 /** Stores (or removes, for a short text) the signature and bands of a source. */
 export async function writeSignature(sql: Sql, src: { id: string; vaultId: string }, text: string): Promise<boolean> {
-  const m = minhash(text);
+  // a document can have 20 million characters: the server answers meanwhile
+  const m = await breathe(signing(text));
   await sql.begin(async (tx) => {
     await tx`delete from source_bands where source_id = ${src.id}`;
     if (!m) {

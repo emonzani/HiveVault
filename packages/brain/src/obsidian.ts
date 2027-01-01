@@ -179,6 +179,8 @@ export interface ImportResult {
   unresolvedLinks: number;
   /** Files left out: "personale" pages, or files that would overwrite one. */
   skipped: number;
+  /** Pages that keep a level higher than the one in the file. */
+  levelKept: number;
 }
 
 /** Imports every Markdown file of a folder (an Obsidian vault or an export) into a vault. */
@@ -191,9 +193,12 @@ export async function importVault(sql: Sql, store: PageStore, vaultId: string, d
     return nested.flat();
   }
   const files = (await walk(dir)).filter((f) => f.toLowerCase().endsWith(".md")).sort();
-  const res: ImportResult = { pages: 0, created: 0, updated: 0, unchanged: 0, unresolvedLinks: 0, skipped: 0 };
+  const res: ImportResult = { pages: 0, created: 0, updated: 0, unchanged: 0, unresolvedLinks: 0, skipped: 0, levelKept: 0 };
   // an import never creates, overwrites or reads "personale" pages: it is an administrator's tool
-  const personal = await sql<{ id: string; path: string }[]>`select id, path from pages where vault_id = ${vaultId} and classification = ${PERSONAL}`;
+  const present = await sql<{ id: string; path: string; classification: number }[]>`select id, path, classification from pages where vault_id = ${vaultId}`;
+  const personal = present.filter((p) => p.classification === PERSONAL);
+  const levelById = new Map(present.map((p) => [p.id, p.classification]));
+  const levelByPath = new Map(present.map((p) => [p.path, p.classification]));
   const personalIds = new Set(personal.map((p) => p.id));
   const personalPaths = new Set(personal.map((p) => p.path));
   for (const f of files) {
@@ -213,6 +218,12 @@ export async function importVault(sql: Sql, store: PageStore, vaultId: string, d
     if (classificationLevel(fm.classification, -1) === PERSONAL || personalPaths.has(rel) || (typeof fm.id === "string" && personalIds.has(fm.id))) {
       res.skipped++;
       continue;
+    }
+    // an older export does not lower a page whose level was raised since
+    const now = (typeof fm.id === "string" ? levelById.get(fm.id) : undefined) ?? levelByPath.get(rel) ?? 0;
+    if (classificationLevel(fm.classification, now) < now) {
+      fm.classification = CLASSIFICATIONS[now];
+      res.levelKept++;
     }
     const r = await store.upsert({ vaultId, frontmatter: fm, body: doc.body, path: rel, author });
     res.pages++;

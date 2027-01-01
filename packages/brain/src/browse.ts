@@ -352,6 +352,8 @@ export async function graph(sql: Sql, p: Principal, o: { vaults?: string[]; fold
           select src_page as "from", dst_page as "to", min(kind) as kind from links
           where vault_id = any(${vaults}) and dst_page is not null and src_page <> dst_page
             and (src_page = any(${ids}) or dst_page = any(${ids}))
+            -- the policy of links looks at the page they start from: the other end must be readable too
+            and exists (select 1 from pages d where d.id = dst_page)
           group by 1, 2
           limit 20000`
       : [];

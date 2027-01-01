@@ -6,7 +6,7 @@
  * Sections left out are listed with their token cost, so the caller can ask for them by id.
  */
 import type { Sql, TransactionSql } from "@cb/db";
-import { estimateTokens } from "@cb/shared";
+import { denseChars, estimateTokens, tokensFor } from "@cb/shared";
 import { withReader, type Principal } from "./access.ts";
 import { explicitBlocks, sections } from "./markdown.ts";
 import { PageStore, type Page } from "./pages.ts";
@@ -119,7 +119,9 @@ export function cut(page: Page, opts: ReadOptions, backlinks = 0): ReadResult {
   if (opts.sections?.length) {
     const want = new Set(opts.sections.map((x) => x.toLowerCase()));
     // an anchor "^id" asks for the section that holds the block
-    const blocks = explicitBlocks(body).filter((b) => want.has(b.id.toLowerCase()));
+    // the first block of each id, as a link resolves it
+    const all = [...want].some((x) => x.startsWith("^")) ? explicitBlocks(body) : [];
+    const blocks = [...want].map((id) => all.find((b) => b.id.toLowerCase() === id)).filter((b) => b !== undefined);
     let under = 0; // level of the wanted section the loop is in: its subsections belong to it
     pieces.forEach((pc, i) => {
       if (under && pc.s.level > under) return void take(i);
@@ -148,13 +150,17 @@ export function cut(page: Page, opts: ReadOptions, backlinks = 0): ReadResult {
     const tl = pieces.findIndex((pc) => TIMELINE.test(pc.s.title));
     if (tl >= 0 && !take(tl)) {
       const lines = pieces[tl]!.text.split("\n");
-      let acc = lines[0]!; // the heading
-      for (const line of lines.slice(1)) {
-        const t = estimateTokens(acc + "\n" + line);
-        if (used + t > budget) break;
-        acc += "\n" + line;
+      let n = 1; // the heading
+      let length = lines[0]!.length;
+      let dense = denseChars(lines[0]!);
+      // the estimate adds up line by line: a section can have hundreds of thousands of them
+      for (; n < lines.length; n++) {
+        length += 1 + lines[n]!.length;
+        dense += denseChars(lines[n]!);
+        if (used + tokensFor(length, dense) > budget) break;
       }
-      if (acc !== lines[0]) {
+      if (n > 1) {
+        const acc = lines.slice(0, n).join("\n");
         partial.set(tl, acc + "\n…");
         used += estimateTokens(acc);
       }

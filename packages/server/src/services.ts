@@ -15,6 +15,7 @@ import { TaskEngine } from "@cb/tasks";
 import type { ServerConfig } from "./config.ts";
 import { defineDigestTask, smtpMailer, type Mailer } from "./digest.ts";
 import { registerCollectors } from "./ops/collectors.ts";
+import { PinnedQuestions } from "./pinned.ts";
 import { ModelsAdmin } from "./ops/models.ts";
 import { Settings } from "./ops/settings.ts";
 
@@ -45,6 +46,8 @@ export interface Services {
   embedModel: string;
   /** An SMTP server is configured: people can turn the weekly digest on. */
   digestAvailable: boolean;
+  /** Questions people keep, with the answers the night updates. */
+  pinned: PinnedQuestions;
   settings: Settings;
   metrics: MetricsService;
   modelsAdmin: ModelsAdmin;
@@ -196,9 +199,17 @@ export async function createServices(cfg: ServerConfig, o: { models?: boolean; w
     mailer = await smtpMailer({ url: cfg.smtp.url, from: cfg.smtp.from, ...(cfg.smtp.user ? { user: cfg.smtp.user, password: cfg.smtp.password } : {}) });
   }
   const digestTask = defineDigestTask({ sql: workerSql, readerOf: (id) => auth!.access.readerOf(id), mailer: () => mailer, publicUrl: cfg.publicUrl, day: cfg.digest.day, hour: cfg.digest.hour });
+  const pinned = new PinnedQuestions({
+    sql: workerSql,
+    search,
+    dispatcher: models.dispatcher,
+    readerOf: (id) => auth!.access.readerOf(id),
+    audit: auth.audit,
+    night: () => settings.get("dream"),
+  });
   const engine = new TaskEngine(workerSql, { concurrency: cfg.ingestWorkers }).register(
-    ingestTask, importTask, dreamTask, reembedTask, connectorTask, digestTask,
-    ...(cfg.dream.enabled ? [dreamScheduler] : []), ...(cfg.linkIntervalMinutes > 0 ? [linkTask] : []), ...(cfg.idleCompile ? [idleTask] : []),
+    ingestTask, importTask, dreamTask, reembedTask, connectorTask, digestTask, pinned.answerTask,
+    ...(cfg.dream.enabled ? [dreamScheduler, pinned.nightTask] : []), ...(cfg.linkIntervalMinutes > 0 ? [linkTask] : []), ...(cfg.idleCompile ? [idleTask] : []),
   );
   const imports = new ImportService(workerSql, engine, importTask, cfg.importRoots, (id) => ingest.remove(id));
   // a connector host: only while it resolves to a private address, unless the operator listed it (invariant 12);
@@ -228,6 +239,7 @@ export async function createServices(cfg: ServerConfig, o: { models?: boolean; w
     // the tasks below never end by themselves: one that failed starts again with the server
     // one scheduler for the whole installation: it sleeps until every night window
     if (cfg.dream.enabled) await engine.submit(dreamScheduler, {}, { requestId: "dream-scheduler", restart: ["failed"], priority: 5 });
+    if (cfg.dream.enabled) await engine.submit(pinned.nightTask, {}, { requestId: "pinned-night", restart: ["failed"], priority: 5 });
     // links of the pages written during the day: minutes after a compilation, not the next night
     if (cfg.linkIntervalMinutes > 0) await engine.submit(linkTask, {}, { requestId: "links", restart: ["failed"], priority: 4 });
     if (cfg.idleCompile) await engine.submit(idleTask, {}, { requestId: "idle-compile", restart: ["failed"], priority: 4 });
@@ -257,6 +269,7 @@ export async function createServices(cfg: ServerConfig, o: { models?: boolean; w
     embedModel: modelsCfg.embed.modelId,
     digestAvailable: !!mailer,
     curator: new Curator(workerSql, pages),
+    pinned,
     settings,
     metrics: metricsService,
     modelsAdmin,

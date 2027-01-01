@@ -53,6 +53,8 @@
     dream: t("Ciclo notturno"),
     "dream-scheduler": t("Pianificatore notturno"),
     "weekly-digest": t("Riepilogo settimanale"),
+    "pinned-answer": t("Risposta a una domanda fissata"),
+    "pinned-night": t("Aggiornamento delle domande fissate"),
   };
 
   let status = $state("");

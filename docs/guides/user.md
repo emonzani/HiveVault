@@ -131,4 +131,13 @@ If you are a curator of a space, the **Curator queue** shows:
 
 **My account** shows your sessions, passkeys, and signing keys. Close any session you do not recognize.
 
+**Pinned questions** (left sidebar): keep a question that you ask often, for example "What is the status of the contract with Alfa?".
+
+- The local model answers with the pages and documents that you can read. Each sentence links its source. "Personal" content is never used.
+- Every night the server compares the sources. It answers again only when a cited source changed, or when there is something new about the same subject.
+- **Superata** (out of date) marks a sentence whose source changed after the answer.
+- A sentence is hidden when its source is withdrawn, or when you can no longer read it.
+- You can keep 20 questions. You can choose the vaults to search for each one.
+- The weekly digest names the questions whose answer changed.
+
 **Weekly digest**: when the server has a mail server, you can receive one email a week with the pages that changed in the vaults you read. The email contains only the titles of "public" and "internal" pages, with a link. Other changed pages are only counted. Your account needs an email address: an administrator sets it. The option is off until you turn it on.

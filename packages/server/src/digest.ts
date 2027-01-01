@@ -4,7 +4,8 @@
  *
  * What leaves the server: titles and vault names of pages up to "interno" (classification 1),
  * the same ceiling as the cloud agent (invariant 16), and a link into the web app. Pages above
- * "interno" are only counted. The page list is read with the person's own reader (`withReader`,
+ * "interno" are only counted. A pinned question whose answer changed is named under the same rule,
+ * never with its answer. The page list is read with the person's own reader (`withReader`,
  * invariant 8), so a page the person cannot read never shows.
  *
  * The task runs every hour; in the hour of the week set by DIGEST_DAY / DIGEST_HOUR it sends the
@@ -16,6 +17,7 @@ import { withReader } from "@cb/brain";
 import type { Sql } from "@cb/db";
 import { createLogger } from "@cb/shared";
 import { defineTask } from "@cb/tasks";
+import { changedAnswers } from "./pinned.ts";
 
 const log = createLogger("digest");
 
@@ -36,6 +38,8 @@ export interface Digest {
   hidden: number;
   /** Pages up to "interno" beyond the list limit. */
   more: number;
+  /** Pinned questions whose answer changed (the question only when its sources are up to "interno"). */
+  answers?: { shown: string[]; hidden: number };
 }
 
 export async function buildDigest(sql: Sql, reader: Principal, since: Date, o: { maxItems?: number } = {}): Promise<Digest> {
@@ -66,11 +70,20 @@ export function renderDigest(d: Digest, o: { name: string; publicUrl: string; si
     for (const p of pages) lines.push(`- ${p.created ? "nuova: " : ""}${p.title.replace(/\s+/g, " ").slice(0, 200)}`, `  ${o.publicUrl}/#/p/${encodeURIComponent(p.id)}`);
     lines.push("");
   }
+  const asked = d.answers ?? { shown: [], hidden: 0 };
+  if (asked.shown.length + asked.hidden) {
+    lines.push("Domande fissate con una risposta cambiata");
+    for (const a of asked.shown) lines.push(`- ${a.replace(/\s+/g, " ").slice(0, 200)}`);
+    if (asked.hidden) lines.push(`- ${asked.hidden} su fonti riservate: il testo non è nell'email.`);
+    lines.push(`  ${o.publicUrl}/#/domande`, "");
+  }
   if (d.more) lines.push(`Altre ${d.more} pagine cambiate: le trovi nella memoria aziendale.`);
   if (d.hidden) lines.push(`${d.hidden} pagine riservate cambiate: i titoli non sono nell'email.`);
   lines.push("", `Per non ricevere più questo riepilogo: ${o.publicUrl}/#/account`);
   const n = d.pages.length + d.more + d.hidden;
-  return { subject: `Memoria aziendale: ${n} ${n === 1 ? "pagina cambiata" : "pagine cambiate"} questa settimana`, text: lines.join("\n") };
+  const m = asked.shown.length + asked.hidden;
+  const what = [n || !m ? `${n} ${n === 1 ? "pagina cambiata" : "pagine cambiate"}` : "", m ? `${m} ${m === 1 ? "risposta cambiata" : "risposte cambiate"}` : ""].filter(Boolean).join(" e ");
+  return { subject: `Memoria aziendale: ${what} questa settimana`, text: lines.join("\n") };
 }
 
 export interface Mailer {
@@ -153,8 +166,9 @@ export function defineDigestTask(d: DigestDeps) {
             const reader = await d.readerOf(p.id);
             if (!reader) continue;
             const since = p.since ?? new Date(t.getTime() - 7 * 86_400_000);
-            const digest = await buildDigest(d.sql, reader, since);
-            const total = digest.pages.length + digest.hidden;
+            const answers = await changedAnswers(d.sql, reader, since, DIGEST_MAX_CLASSIFICATION);
+            const digest = { ...(await buildDigest(d.sql, reader, since)), answers };
+            const total = digest.pages.length + digest.hidden + answers.shown.length + answers.hidden;
             try {
               // nothing changed: no email, the week still counts as done
               if (total) {

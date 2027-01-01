@@ -62,6 +62,8 @@ function defaultTitle(v: View): string {
       return t("Coda dei curatori");
     case "dream":
       return t("Ciclo notturno");
+    case "questions":
+      return t("Domande fissate");
     case "admin":
       return t("Console · {x}", { x: ADMIN_SECTIONS.find((s) => s.id === v.section)?.label ?? v.section });
     case "dashboard":
@@ -93,6 +95,8 @@ export function viewToHash(v: View): string {
       return "#/curatori";
     case "dream":
       return "#/notte";
+    case "questions":
+      return "#/domande";
     case "admin":
       return `#/admin/${v.section}${v.id ? `/${encodeURIComponent(v.id)}` : ""}`;
     case "dashboard":
@@ -136,6 +140,8 @@ export function hashToView(hash: string): View | null {
       return { kind: "curator" };
     case "notte":
       return { kind: "dream" };
+    case "domande":
+      return { kind: "questions" };
     case "admin":
       return { kind: "admin", section: (SECTION_IDS.has(parts[1] ?? "") ? parts[1] : "utenti") as AdminSection, ...(parts[2] ? { id: parts[2] } : {}) };
     case "dashboard":

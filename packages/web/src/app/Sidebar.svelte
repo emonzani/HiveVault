@@ -166,6 +166,9 @@
     <a class="nav" class:active={ws.tab.view.kind === "dream"} href="#/notte" onclick={(e) => (e.preventDefault(), ws.open({ kind: "dream" }, target(e)))}>
       <Icon name="moon" size={15} /><span>{t("Ciclo notturno")}</span>
     </a>
+    <a class="nav" class:active={ws.tab.view.kind === "questions"} href="#/domande" onclick={(e) => (e.preventDefault(), ws.open({ kind: "questions" }, target(e)))}>
+      <Icon name="refresh" size={15} /><span>{t("Domande fissate")}</span>
+    </a>
 
     {#if ui.favorites.length}
       <p class="eyebrow sec">{t("Preferiti")}</p>

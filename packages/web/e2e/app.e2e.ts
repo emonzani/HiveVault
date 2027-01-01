@@ -393,6 +393,29 @@ test.describe("lingua del browser", () => {
   });
 });
 
+test("domande fissate: risposta con fonti, frase superata, nuova domanda e rimozione", async ({ page }, info) => {
+  await page.goto("/#/domande");
+  await ready(page);
+  const card = page.getByRole("list", { name: "Domande fissate" }).locator("li.q").filter({ hasText: `Quante postazioni ha Beta ${seed.run}?` });
+  await expect(card.getByText(`Beta ${seed.run} ha 120 postazioni.`)).toBeVisible();
+  await expect(card.getByText("Superata")).toHaveCount(1);
+  const { default: AxeBuilder } = await import("@axe-core/playwright");
+  const axe = await new AxeBuilder({ page }).include(".qv").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+  expect(axe.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
+
+  const mine = `Domanda ${info.project.name} ${seed.run}?`;
+  await page.getByLabel("Domanda", { exact: true }).fill(mine);
+  await page.getByRole("button", { name: "Fissa la domanda" }).click();
+  const added = page.locator("li.q").filter({ hasText: mine });
+  await expect(added).toBeVisible();
+  page.once("dialog", (d) => void d.accept());
+  await added.getByRole("button", { name: /^Togli la domanda/ }).click();
+  await expect(added).toHaveCount(0);
+
+  await card.getByRole("link", { name: T("Beta") }).first().click();
+  await expect(page.getByRole("heading", { level: 1, name: T("Beta") })).toBeVisible();
+});
+
 test("sorgente lunga: un doppio clic su «Mostra altre parti» non ripete le parti", async ({ page }) => {
   const id = "src_lunga";
   const part = (ord: number) => ({ id: `${id}:${ord}`, ord, heading: null, text: `Parte numero ${ord}`, tokens: 3 });

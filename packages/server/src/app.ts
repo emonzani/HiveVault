@@ -24,6 +24,8 @@ import { sourceRoutes } from "./routes/sources.ts";
 import { workspaceRoutes } from "./routes/workspace.ts";
 import { botRoutes, type BotDeps } from "./routes/bots.ts";
 import { projectRoutes } from "./routes/projects.ts";
+import { pinnedRoutes } from "./routes/pinned.ts";
+import type { PinnedQuestions } from "./pinned.ts";
 
 const LLMS_TXT = (() => {
   try {
@@ -44,6 +46,8 @@ export interface AppDeps {
   ingest?: IngestService;
   imports?: ImportService;
   connectors?: ConnectorService;
+  /** Optional: questions people keep, with the answers the night updates. */
+  pinned?: PinnedQuestions;
   /** Optional: curator queue, feeds, dream reports. */
   hive?: HiveDeps;
   /** Optional: MCP server for the cloud agent at /mcp. */
@@ -109,6 +113,7 @@ export async function buildApp(d: AppDeps): Promise<FastifyInstance> {
   brainRoutes(app, d.sql, d.auth, d.search, d.ingest);
   workspaceRoutes(app, d.sql, d.auth, { digestAvailable: d.digestAvailable ?? false });
   projectRoutes(app, d.sql, d.auth, d.vaults, d.ingest);
+  if (d.pinned) pinnedRoutes(app, d.auth, d.pinned);
   if (d.hive) hiveRoutes(app, d.sql, d.auth, d.hive);
   if (d.mcp) mcpRoutes(app, { sql: d.sql, auth: d.auth, search: d.search, ...(d.ingest ? { ingest: d.ingest } : {}), ...d.mcp });
   if (d.bots && d.mcp) botRoutes(app, { sql: d.sql, auth: d.auth, search: d.search, pages: d.mcp.pages, ...(d.mcp.dispatcher ? { dispatcher: d.mcp.dispatcher } : {}), ...d.bots });

@@ -95,6 +95,12 @@ await upsertCuratorItem(s.sql, space.id, "proposal", `prop-${run}`, `gamma ${run
 }, 1);
 await s.sql`update curator_items set page_id = ${gammaId.id} where fingerprint = ${`prop-${run}`}`;
 await s.auth.access.grant(main.id, space.id, "admin", null);
+// a pinned question with an answer: one source is the page as it is, the other changed after it
+await s.sql`insert into pinned_questions (id, principal_id, question, status, answered_at, checked_at) values (${`pin_${run}`}, ${main.id}, ${`Quante postazioni ha Beta ${run}?`}, 'answered', now(), now())`;
+for (const [seq, text, version] of [[0, `Beta ${run} ha 120 postazioni.`, beta.page.version], [1, `Beta ${run} ha 90 postazioni.`, 0]] as const) {
+  await s.sql`insert into pinned_sentences (question_id, seq, text) values (${`pin_${run}`}, ${seq}, ${text})`;
+  await s.sql`insert into pinned_cites (question_id, seq, ord, ref, version) values (${`pin_${run}`}, ${seq}, 0, ${beta.page.id}, ${String(version)})`;
+}
 // "Da rivedere": one link with little text per theme, uploaded by the main user
 for (const t of THEMES) {
   const { source } = await s.ingest.store.create(Buffer.from(`<html><body>Pagina ${t} ${run}</body></html>`), {

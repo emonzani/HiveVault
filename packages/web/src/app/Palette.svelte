@@ -56,6 +56,7 @@
       { id: "agent", label: t("Cosa ha letto l'agente cloud"), run: (w) => ws.open({ kind: "agent" }, w) },
       { id: "curator", label: t("Coda dei curatori"), run: (w) => ws.open({ kind: "curator" }, w) },
       { id: "dream", label: t("Ciclo notturno: rapporti"), run: (w) => ws.open({ kind: "dream" }, w) },
+      { id: "questions", label: t("Domande fissate"), run: (w) => ws.open({ kind: "questions" }, w) },
       { id: "split", label: ws.panes.length === 2 ? t("Unisci i pannelli") : t("Dividi il pannello"), keys: t("Ctrl \\"), run: () => ws.toggleSplit() },
       { id: "newtab", label: t("Nuova scheda"), keys: t("Alt T"), run: () => ws.newTab() },
       { id: "left", label: ui.leftOpen ? t("Nascondi la barra laterale") : t("Mostra la barra laterale"), keys: t("Ctrl B"), run: () => (ui.leftOpen = !ui.leftOpen) },

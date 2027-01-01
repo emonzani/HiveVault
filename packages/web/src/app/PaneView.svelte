@@ -12,6 +12,7 @@
   import HomeView from "./views/HomeView.svelte";
   import InboxView from "./views/InboxView.svelte";
   import PageView from "./views/PageView.svelte";
+  import QuestionsView from "./views/QuestionsView.svelte";
   import SearchView from "./views/SearchView.svelte";
   import SourceView from "./views/SourceView.svelte";
   import { t } from "../lib/i18n.ts";
@@ -99,6 +100,8 @@
           <CuratorView />
         {:else if v.kind === "dream"}
           <DreamView />
+        {:else if v.kind === "questions"}
+          <QuestionsView />
         {:else if v.kind === "admin"}
           {#await loadAdmin()}<span class="skeleton pad"></span>{:then { default: AdminView }}<AdminView tabId={tab.id} section={v.section} id={v.id} />{/await}
         {:else if v.kind === "dashboard"}

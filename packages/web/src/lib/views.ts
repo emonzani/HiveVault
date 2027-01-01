@@ -14,6 +14,7 @@ export type View =
   | { kind: "account" }
   | { kind: "curator" }
   | { kind: "dream" }
+  | { kind: "questions" }
   | { kind: "admin"; section: AdminSection; id?: string }
   | { kind: "dashboard"; id: string };
 

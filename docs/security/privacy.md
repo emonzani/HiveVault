@@ -41,7 +41,7 @@ This document is not legal advice. The company's Data Protection Officer (DPO) o
 - Parsers, embeddings, reranking, OCR, and compilation use local models only.
 - Every outbound connection passes through the egress guard: only allowlisted hosts are reachable.
 - Model hosts (`LLAMA_SERVER_URL`, `REMOTE_EMBED_URLS`, `REMOTE_RERANK_URLS`, `OCR_URLS`, `DOCLING_URLS`) receive document text and are always allowed. The software ships with no default model host: the installer configures them, and they must be company-owned hosts.
-- The weekly digest (`SMTP_URL`, off for every person until that person turns it on) sends to the person's own address the titles of changed "public" and "internal" pages that the person may read, the vault names, and links. It sends no page text. Changed pages above "internal" are only counted.
+- The weekly digest (`SMTP_URL`, off for every person until that person turns it on) sends to the person's own address the titles of changed "public" and "internal" pages that the person may read, the vault names, and links. It sends no page text. Changed pages above "internal" are only counted. It also names the person's pinned questions whose answer changed, when all their sources are "internal" or lower. It never sends the answer.
 - The cloud agent reads via MCP only the compiled text of "public" and "internal" pages. The MCP server never serves any higher classification, regardless of the API account's clearance (`MCP_MAX_CLASSIFICATION`).
 
 ### 3.2 Classification levels
@@ -101,6 +101,7 @@ This document is not legal advice. The company's Data Protection Officer (DPO) o
 | Audit read events (`page.read`, `source.read`, `source.download`, `search`, MCP reads) | 30 days | Console → Settings → Privacy, or `AUDIT_READ_RETENTION_DAYS` |
 | Failed login attempts (username, IP) | 24 hours | Nightly cleanup |
 | Completed tasks | 30 days | `TASK_RETENTION_DAYS` |
+| Pinned questions and their answers | Until the person removes them, or the account is deleted. The text of a sentence is erased when its source page or document is deleted | — |
 | Sessions | Until expiry (12 hours idle, 7 days max) | `SESSION_IDLE_MINUTES`, `SESSION_MAX_HOURS` |
 | Database backups (pgBackRest) | 2 weekly full backups plus WAL between them: deleted data stays in backups for at most ~3 weeks | `repo1-retention-full=2` in `docker/postgres/pgbackrest.conf` |
 | Original files in `data/blobs/` | Until document deletion; in filesystem copies per company backup policy | Company backup tool |

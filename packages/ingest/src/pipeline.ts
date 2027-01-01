@@ -225,7 +225,6 @@ export function defineIngestTask(d: PipelineDeps): IngestTask {
           {
             mime: r.mime,
             parser_version: `${r.parser}@${r.parserVersion}`,
-            title: (r.title ?? src.title ?? null)?.slice(0, 300) ?? null,
             extracted_sha: extracted.sha256,
             text_tokens: Math.ceil(r.markdown.length / 3.6),
             status: "parsed",
@@ -233,6 +232,8 @@ export function defineIngestTask(d: PipelineDeps): IngestTask {
           },
           { ...(boundedMeta(r.meta) as Record<string, unknown>), warnings: r.warnings, lang: r.lang },
         );
+        // a title that a person changed while the parser worked stays
+        if (r.title) await d.store.sql`update sources set title = ${r.title.slice(0, 300)} where id = ${src.id} and title is not distinct from ${src.title}`;
         await d.store.keepBlob(src.vaultId, extracted.sha256, r.markdown);
         // attachments, archive members, mailbox messages: child sources with their own task
         let children = 0;

@@ -544,6 +544,32 @@ describe("sources after a failure or a change", () => {
     }
   });
 
+  db()("a title changed while the document is read stays", async () => {
+    const v = await vault("titolo");
+    const t = defineIngestTask({
+      store: store!,
+      parse: async (d, n) => {
+        // a person renames the document in the console while the parser works
+        if (n === "rinominato.md") await sql!`update sources set title = 'Scelto da una persona' where vault_id = ${v.id} and name = ${n}`;
+        return parseFile(d, n);
+      },
+      indexer: () => null,
+      compiler: compiler!,
+      name: `ingest-title-${run}`,
+    });
+    const own = new TaskEngine(sql!, { pollMs: 50, concurrency: 1 }).register(t);
+    await own.start();
+    try {
+      const up = new IngestService(sql!, store!, own, t, undefined, { compileUploads: false });
+      for (const name of ["rinominato.md", "intatto.md"]) await up.upload(v.id, Buffer.from(`# Titolo ${name}\n\nContenuto ${run}.`), name, null, "system");
+      await settle(v.id);
+      const rows = await sql!<{ name: string; title: string }[]>`select name, title from sources where vault_id = ${v.id} order by name`;
+      expect(rows.map((r) => r.title)).toEqual(["Titolo intatto.md", "Scelto da una persona"]);
+    } finally {
+      await own.stop();
+    }
+  });
+
   db()("chunks take the classification of the source now, not the one read when the phase began", async () => {
     const v = await vault("ing-race");
     const { source } = await service!.upload(v.id, Buffer.from(`# Gara ${run}\n\nTesto.`), "gara.md", null, "system");

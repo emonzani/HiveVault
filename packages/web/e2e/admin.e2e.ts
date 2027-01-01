@@ -42,7 +42,8 @@ test("console: account API con chiave mostrata una volta, permesso cercato per a
   // the same grant seen from the vault
   await page.getByRole("tab", { name: "Per vault" }).click();
   await page.getByLabel("Cerca un vault").fill(`Progetti E2E ${seed.run}`);
-  await page.getByRole("list", { name: "Vault" }).getByRole("button", { name: new RegExp(`Progetti E2E ${seed.run}`) }).first().click();
+  // exact: the side bar has the list "Vault dell'alveare"
+  await page.getByRole("list", { name: "Vault", exact: true }).getByRole("button", { name: new RegExp(`Progetti E2E ${seed.run}`) }).click();
   await expect(page.getByLabel(`Permesso su ${name}`, { exact: true })).toHaveValue("read");
 
   // settings: the notice text is saved and comes back
@@ -254,7 +255,9 @@ test("accessibilità WCAG 2.1 AA di console e dashboard (axe)", async ({ page })
 });
 
 test("console: i punti di ripristino di un vault non compaiono in un altro vault aperto nel frattempo", async ({ page }) => {
-  const other = page.getByRole("button", { name: /^Cella di Nome CognomeEEE/ });
+  // the side bar can show the same vaults
+  const main = page.getByRole("main");
+  const other = main.getByRole("button", { name: /^Cella di Nome CognomeEEE/ });
   await page.route(`**/api/admin/vaults/${seed.vaultId}/checkpoints`, async (r) => {
     await new Promise((done) => setTimeout(done, 1200)); // the answer comes after the change of vault
     await r.fulfill({ json: [{ id: "cp_a", vaultId: seed.vaultId, name: "Punto del primo vault", kind: "manual", pages: 1, createdBy: null, createdAt: new Date().toISOString() }] });
@@ -263,7 +266,7 @@ test("console: i punti di ripristino di un vault non compaiono in un altro vault
   await ready(page);
   await expect(other.first()).toBeVisible();
   const late = page.waitForResponse((r) => r.url().includes(`/${seed.vaultId}/checkpoints`));
-  await page.getByRole("button", { name: `Progetti E2E ${seed.run}` }).click();
+  await main.getByRole("button", { name: `Progetti E2E ${seed.run}` }).click();
   await other.first().click();
   await expect(page.getByRole("heading", { level: 2, name: /^Cella di Nome CognomeEEE/ })).toBeVisible();
   await late;

@@ -231,6 +231,19 @@ A compilation waiting on the chat model (single concurrency slot) stays "Waiting
 
 The **audit log** cannot be edited or deleted from the console: a mutable log is not valid evidence.
 
+### Why a page is not in the results
+
+Open **Console → Search diagnosis**. Write the question and the page that you expected (title, id, or address). Choose the search to examine: the search page, or the agent.
+
+The result shows:
+
+1. The position of the page in each branch (all the words, some of the words, vectors, proper names, titles), or the reason why it is missing there.
+2. The score after the fusion, the factors, and the position before and after the reranker.
+3. If the limit of results, the token budget, or a filter removed the page.
+4. The models that did not answer, and the number of parts of the page that have a vector.
+
+The diagnosis uses your permissions. A page that you cannot read gives the same answer as a page that does not exist. This includes "personal" pages of other people.
+
 ## 9. Settings
 
 | Setting | Effect |

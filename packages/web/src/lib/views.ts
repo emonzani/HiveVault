@@ -19,7 +19,7 @@ export type View =
   | { kind: "dashboard"; id: string };
 
 /** Sections of the administration console (#/admin/<section>). */
-export type AdminSection = "utenti" | "team" | "api" | "vault" | "permessi" | "sorgenti" | "import" | "connettori" | "task" | "modelli" | "audit" | "impostazioni" | "backup";
+export type AdminSection = "utenti" | "team" | "api" | "vault" | "permessi" | "sorgenti" | "import" | "connettori" | "task" | "diagnosi" | "modelli" | "audit" | "impostazioni" | "backup";
 export const ADMIN_SECTIONS: { id: AdminSection; label: string; icon: string }[] = [
   { id: "utenti", label: t("Utenti"), icon: "user" },
   { id: "team", label: t("Team"), icon: "user" },
@@ -30,6 +30,7 @@ export const ADMIN_SECTIONS: { id: AdminSection; label: string; icon: string }[]
   { id: "import", label: t("Import massivi"), icon: "upload" },
   { id: "connettori", label: t("Connettori"), icon: "link" },
   { id: "task", label: t("Task"), icon: "task" },
+  { id: "diagnosi", label: t("Diagnosi ricerca"), icon: "search" },
   { id: "modelli", label: t("Modelli"), icon: "cpu" },
   { id: "audit", label: t("Audit"), icon: "history" },
   { id: "impostazioni", label: t("Impostazioni"), icon: "settings" },

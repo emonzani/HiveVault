@@ -12,6 +12,7 @@
   import Imports from "./Imports.svelte";
   import Models from "./Models.svelte";
   import Principals from "./Principals.svelte";
+  import SearchDiagnosis from "./SearchDiagnosis.svelte";
   import SettingsSection from "./SettingsSection.svelte";
   import Sources from "./Sources.svelte";
   import Tasks from "./Tasks.svelte";
@@ -66,6 +67,8 @@
           <Connectors />
         {:else if section === "task"}
           <Tasks selected={id} />
+        {:else if section === "diagnosi"}
+          <SearchDiagnosis />
         {:else if section === "modelli"}
           <Models />
         {:else if section === "audit"}

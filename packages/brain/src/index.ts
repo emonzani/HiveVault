@@ -7,6 +7,7 @@ export * from "./process.ts";
 export * from "./vaults.ts";
 export * from "./embeddings.ts";
 export * from "./search.ts";
+export type { Branch, BranchName, Diagnosis, Outcome, Reason } from "./diagnose.ts";
 export { ftsText } from "./words.ts";
 export * from "./read.ts";
 export { exportVault, importVault, obsidianFileName, type ExportResult, type ImportResult } from "./obsidian.ts";

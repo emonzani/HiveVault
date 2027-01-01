@@ -8,7 +8,7 @@ import { Access, AuthError, type AuthService } from "@cb/auth";
 import { neighbors, readPage, type SearchEngine } from "@cb/brain";
 import type { Sql } from "@cb/db";
 import type { IngestService } from "@cb/ingest";
-import { meta, requireAuth } from "../http.ts";
+import { meta, requireAction, requireAuth, requireUser } from "../http.ts";
 
 const str = (max = 200) => ({ type: "string", minLength: 1, maxLength: max }) as const;
 
@@ -61,6 +61,35 @@ export function brainRoutes(app: FastifyInstance, sql: Sql, auth: AuthService, s
           data: { query: query.slice(0, 200), hits: r.hits.map((h) => ({ id: h.id, classification: h.classification })) },
         });
       }
+      return r;
+    },
+  );
+
+  /**
+   * Why a question does not find a page, for administrators. The rights are the ones of the
+   * caller: a page they do not read, "personale" included, gets the answer of a page that does not exist.
+   */
+  app.post<{ Body: { query: string; target: string; as: "app" | "agent"; vaults?: string[] } }>(
+    "/api/admin/search/diagnose",
+    {
+      schema: {
+        body: {
+          type: "object",
+          required: ["query", "target", "as"],
+          properties: { query: str(1000), target: str(300), as: { enum: ["app", "agent"] }, vaults: { type: "array", maxItems: 200, items: str(64) } },
+          additionalProperties: false,
+        },
+      },
+    },
+    async (req) => {
+      requireUser(req);
+      const a = requireAction(req, "admin.ops");
+      const { query, target, as, vaults } = req.body;
+      // the options of the search page and of brain_search
+      const o = as === "app" ? { limit: 50 } : { limit: 8, maxTokens: 2000, rerank: true };
+      const r = await search.diagnose(Access.toReader(a.ctx), query, target.trim(), { ...o, ...(vaults?.length ? { vaults } : {}) });
+      auth.audit.write({ principalId: a.principal.id, action: "search.diagnose", resource: r?.target.id ?? null, ...meta(req) });
+      if (!r) throw new AuthError("not_found", "Pagina non trovata.");
       return r;
     },
   );

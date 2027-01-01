@@ -21,6 +21,8 @@ import { vectorLiteral } from "./embeddings.ts";
 import { normalizeTitle } from "./markdown.ts";
 import { namesInQuery } from "./names.ts";
 import { ftsText, looseWords } from "./words.ts";
+import { explainBranches, FACTS_SQL, RANKS_SQL, outcomeOf, type Diagnosis, type Facts, type Ranks } from "./diagnose.ts";
+import { PageStore } from "./pages.ts";
 import { binExpr, vecExpr, type Vault } from "./vaults.ts";
 
 export type Level = "I1" | "I2" | "I3";
@@ -122,7 +124,7 @@ interface Row {
 const log = createLogger("brain.search");
 const RRF_K = 60;
 /** The full-text branch asks for all the words of the query. With fewer chunks than this, some of the words are enough. */
-const FEW_STRICT = 5;
+export const FEW_STRICT = 5;
 /** Characters of the best chunk given to the reranker and shown; the other chunks show 240. */
 const BEST_PASSAGE = 480;
 /** Chunks examined by the search for some of the words: a word is used while the sum of their chunks stays below. */
@@ -131,6 +133,34 @@ const LOOSE_CHUNKS = 2000;
 const LOOSE_MIN_WEIGHT = 0.35;
 /** Score factor of a hit that writes a proper name of the query (lookup questions name their subject). */
 const NAME_BOOST = 1.5;
+/** Score factors of a compiled page, and of a hit whose title is like the query. */
+const PAGE_BOOST = 1.15;
+const TITLE_BOOST = 1.1;
+
+/** Last part of the search query: the chunks with their page or document. */
+const ROWS_SQL = `select r.vault_id, r.id, r.page_id, r.source_id, r.heading, r.block_id, r.text,
+             (r.score + coalesce(t.s, 0) * 0.05)::float8 as score, r.has_vec,
+             coalesce(p.title, s.name) as title, coalesce(p.type, 'source/' || s.mime) as type,
+             coalesce(p.tldr, '') as tldr, coalesce(p.tokens, 0) as tokens,
+             coalesce(p.classification, s.classification) as classification,
+             (t.s is not null) as title_hit, r.name_hit
+      from ranked r
+      left join pages p on p.id = r.page_id
+      left join sources s on s.id = r.source_id
+      left join titles t on t.vault_id = r.vault_id and t.page_id = r.page_id
+      where (p.id is not null or s.id is not null)
+        and ($9::text[] is null or (p.id is not null and p.type like any($9)))
+        and ($10 or r.page_id is not null)
+      union all
+      -- pages that match only by title (no chunk in the top candidates)
+      select t.vault_id, p.id || ':title', p.id, null, '', null, p.tldr,
+             (t.s * 0.05)::float8 as score, false, p.title, p.type, p.tldr, p.tokens, p.classification, true, false
+      from titles t join pages p on p.id = t.page_id
+      where not exists (select 1 from ranked r where r.page_id = t.page_id)
+        and ($9::text[] is null or p.type like any($9))
+      -- group() adds the chunks of a page in this order: without it the score of a page
+      -- would depend on the plan
+      order by score desc, id`;
 
 export class SearchEngine {
   private readonly cache = new Map<string, { at: number; result: SearchResult }>();
@@ -170,11 +200,7 @@ export class SearchEngine {
     const tEmbed = performance.now();
     if (vectorVaults.length && this.dispatcher) {
       try {
-        const r = await this.dispatcher.embed([(this.o.queryPrefix ?? "") + q], {
-          priority: 0,
-          signal: AbortSignal.timeout(this.o.embedTimeoutMs ?? 3000),
-        });
-        qvec = vectorLiteral(r.vectors[0]!);
+        qvec = await this.embedQuery(q);
       } catch (err) {
         degraded.push("vector");
         log.warn("query embedding unavailable: full-text only", { error: String((err as Error).message ?? err) });
@@ -201,22 +227,42 @@ export class SearchEngine {
     if (opts.rerank && hits.length > 1 && this.dispatcher) {
       const tRerank = performance.now();
       try {
-        const n = Math.max(2, opts.rerankTop ?? 20);
-        const top = hits.slice(0, n);
-        const r = await this.dispatcher.rerank(q, top.map((h) => `${h.title}\n${h.chunks[0]?.snippet.replace(/[«»]/g, "") ?? h.tldr}`), {
-          priority: 0,
-          signal: AbortSignal.timeout(this.o.rerankTimeoutMs ?? 5000),
-        });
-        top.forEach((h, i) => (h.score = r.scores[i]!));
-        hits = [...top.sort((a, b) => b.score - a.score), ...hits.slice(n)];
+        hits = await this.reranked(hits, q, opts);
         metrics.observe("search_ms", performance.now() - tRerank, { branch: "rerank" });
       } catch {
         degraded.push("rerank");
       }
     }
 
-    // Token budget: whole hits, best first; at least one hit is always returned.
-    const budget = opts.maxTokens ?? 4000;
+    const { out, used } = this.withinBudget(hits, limit, opts.maxTokens ?? 4000);
+    const result: SearchResult = { query: q, hits: out, totalTokens: used, degraded, tookMs: performance.now() - t0, cached: false };
+    metrics.inc("search_requests", { cache: "miss", result: out.length ? "hits" : "empty" });
+    metrics.observe("search_ms", result.tookMs, { branch: "total" });
+    for (const d of degraded) metrics.inc("search_degraded", { branch: d });
+    // a fallback result is not kept: the model can be back at the next request
+    if (!degraded.length) this.remember(key, result);
+    return result;
+  }
+
+  private async embedQuery(q: string): Promise<string> {
+    const r = await this.dispatcher!.embed([(this.o.queryPrefix ?? "") + q], { priority: 0, signal: AbortSignal.timeout(this.o.embedTimeoutMs ?? 3000) });
+    return vectorLiteral(r.vectors[0]!);
+  }
+
+  /** The first hits in the order of the reranker, then the others. */
+  private async reranked(hits: SearchHit[], q: string, opts: SearchOptions): Promise<SearchHit[]> {
+    const n = Math.max(2, opts.rerankTop ?? 20);
+    const top = hits.slice(0, n);
+    const r = await this.dispatcher!.rerank(q, top.map((h) => `${h.title}\n${h.chunks[0]?.snippet.replace(/[«»]/g, "") ?? h.tldr}`), {
+      priority: 0,
+      signal: AbortSignal.timeout(this.o.rerankTimeoutMs ?? 5000),
+    });
+    top.forEach((h, i) => (h.score = r.scores[i]!));
+    return [...top.sort((a, b) => b.score - a.score), ...hits.slice(n)];
+  }
+
+  /** Token budget: whole hits, best first; at least one hit is always returned. */
+  private withinBudget(hits: SearchHit[], limit: number, budget: number): { out: SearchHit[]; used: number } {
     const out: SearchHit[] = [];
     let used = 0;
     for (const h of hits.slice(0, limit)) {
@@ -225,13 +271,98 @@ export class SearchEngine {
       out.push(h);
       used += cost;
     }
-    const result: SearchResult = { query: q, hits: out, totalTokens: used, degraded, tookMs: performance.now() - t0, cached: false };
-    metrics.inc("search_requests", { cache: "miss", result: out.length ? "hits" : "empty" });
-    metrics.observe("search_ms", result.tookMs, { branch: "total" });
-    for (const d of degraded) metrics.inc("search_degraded", { branch: d });
-    // a fallback result is not kept: the model can be back at the next request
-    if (!degraded.length) this.remember(key, result);
-    return result;
+    return { out, used };
+  }
+
+  /**
+   * Why a page (or a document) is, or is not, among the results of a question: the same
+   * steps as `search`, without the cache and the metrics, and the place of the target after each one.
+   * undefined when the principal does not read the target: a hidden page and a page that does not
+   * exist give the same answer, before any other work.
+   */
+  async diagnose(p: Principal, query: string, target: string, opts: SearchOptions = {}): Promise<Diagnosis | undefined> {
+    const q = query.trim();
+    const found = await withReader(this.sql, p, async (tx) => {
+      const page = (await PageStore.get(tx, target)) ?? (await PageStore.resolve(tx, p.vaults, target))[0];
+      if (page) return { id: page.id, kind: "page" as const, title: page.title, type: page.type, vaultId: page.vaultId };
+      const [s] = await tx<{ id: string; title: string; vaultId: string; mime: string }[]>`select id, coalesce(title, name) as title, vault_id as "vaultId", mime from sources where id = ${target}`;
+      return s && { id: s.id, kind: "source" as const, title: s.title, type: `source/${s.mime}`, vaultId: s.vaultId };
+    });
+    if (!found) return undefined;
+    const vaults = (opts.vaults ? opts.vaults.filter((v) => p.vaults.includes(v)) : p.vaults).slice().sort();
+    const limit = opts.limit ?? 10;
+    const includeSources = opts.includeSources ?? !opts.types;
+    const filter = !vaults.includes(found.vaultId)
+      ? ("vault_filter" as const)
+      : found.kind === "source" && !includeSources
+        ? ("source_filter" as const)
+        : opts.types && !opts.types.some((t) => found.type.startsWith(t))
+          ? ("type_filter" as const)
+          : null;
+    const info = await this.vaultIndexes([...new Set([...vaults, found.vaultId])]);
+    const degraded: string[] = [];
+    let qvec: string | null = null;
+    if (q && vaults.some((v) => info.get(v)?.vectorIndex !== "none")) {
+      if (this.dispatcher) qvec = await this.embedQuery(q).catch(() => null);
+      if (!qvec) degraded.push("vector");
+    }
+    const a = {
+      q, qvec, vaults, limit, includeSources,
+      binVaults: qvec ? vaults.filter((v) => info.get(v)?.vectorIndex === "binary") : [],
+      fullVaults: qvec ? vaults.filter((v) => info.get(v)?.vectorIndex === "full") : [],
+      cand: opts.candidates ?? 200,
+      typePrefixes: opts.types?.map((t) => `${t}%`) ?? null,
+    };
+    const names = namesInQuery(q);
+    const words = looseWords(q);
+    const r = await withReader(this.sql, { ...p, vaults: [...new Set([...vaults, found.vaultId])] }, async (tx) => ({
+      rows: vaults.length ? await this.query(tx, a) : [],
+      ranks: vaults.length ? ((await this.query(tx, a, { target: found.id })) as unknown as Ranks[])[0]! : null,
+      facts: (
+        await tx.unsafe<Facts[]>(FACTS_SQL(this.o.dims), [found.vaultId, found.id, ftsText(q), names, words.length ? words : [ftsText(q)], qvec, normalizeModelName(this.o.embedModel), normalizeTitle(q)] as never[])
+      )[0]!,
+    }));
+
+    let hits = this.group(r.rows, q);
+    const at = (list: SearchHit[]) => list.findIndex((h) => h.id === found.id) + 1 || null;
+    const hit = hits.find((h) => h.id === found.id);
+    const before = at(hits);
+    const factors = hit
+      ? [
+          ...(hit.kind === "page" ? [{ name: "page" as const, value: PAGE_BOOST }] : []),
+          ...(hit.matchedTitle ? [{ name: "title" as const, value: TITLE_BOOST }] : []),
+          ...(hit.matchedName ? [{ name: "name" as const, value: NAME_BOOST }] : []),
+        ]
+      : [];
+    const score = hit ? hit.score : null;
+    let after: number | null = null;
+    const rerankTop = Math.max(2, opts.rerankTop ?? 20);
+    if (opts.rerank && hits.length > 1) {
+      try {
+        if (!this.dispatcher) throw new Error("no reranker");
+        hits = await this.reranked(hits, q, opts);
+        after = at(hits);
+      } catch {
+        degraded.push("rerank");
+      }
+    }
+    const { out } = this.withinBudget(hits, limit, opts.maxTokens ?? 4000);
+    // outside the chosen vaults no branch looked at it: its places would mean nothing
+    const branches = filter === "vault_filter" ? [] : explainBranches({
+      kind: found.kind, ranks: r.ranks, facts: r.facts, names, looseWords: words, candidates: a.cand, hasVector: qvec !== null,
+      indexed: info.get(found.vaultId)?.vectorIndex !== "none", minSimilarity: this.o.minVectorSimilarity ?? 0, few: FEW_STRICT,
+    });
+    return {
+      target: { id: found.id, kind: found.kind, title: found.title, vaultId: found.vaultId },
+      outcome: outcomeOf({ filter, returned: out.some((h) => h.id === found.id), before, position: after ?? before, limit, anyBranch: branches.some((b) => b.position !== null) }),
+      position: after ?? before,
+      limit,
+      branches,
+      fusion: { part: r.ranks?.part ?? null, parts: r.ranks?.parts ?? 0, kept: Math.max(limit * 8, 50), score, base: score === null ? null : score / factors.reduce((x, f) => x * f.value, 1), factors },
+      rerank: { before, after, top: rerankTop, asked: !!opts.rerank, applied: after !== null && before !== null && before <= rerankTop },
+      vectors: { parts: r.facts.parts, ready: r.facts.vectors, otherModel: r.facts.foreign_vectors },
+      degraded,
+    };
   }
 
   private remember(key: string, result: SearchResult): void {
@@ -261,7 +392,7 @@ export class SearchEngine {
     const binVaults = qvec ? vaults.filter((v) => info.get(v)?.vectorIndex === "binary") : [];
     const fullVaults = qvec ? vaults.filter((v) => info.get(v)?.vectorIndex === "full") : [];
     const rows = await withReader(this.sql, { ...p, vaults }, (tx) =>
-      this.query(tx, { q: query.trim(), qvec, vaults, binVaults, fullVaults, cand: opts.candidates ?? 200, typePrefixes: opts.types?.map((t) => `${t}%`) ?? null, includeSources: opts.includeSources ?? !opts.types, limit: opts.limit ?? 10 }, true),
+      this.query(tx, { q: query.trim(), qvec, vaults, binVaults, fullVaults, cand: opts.candidates ?? 200, typePrefixes: opts.types?.map((t) => `${t}%`) ?? null, includeSources: opts.includeSources ?? !opts.types, limit: opts.limit ?? 10 }, "explain"),
     );
     return (rows as unknown as Record<string, string>[]).map((r) => r["QUERY PLAN"]!);
   }
@@ -269,7 +400,8 @@ export class SearchEngine {
   private async query(
     tx: TransactionSql,
     a: { q: string; qvec: string | null; vaults: string[]; binVaults: string[]; fullVaults: string[]; cand: number; typePrefixes: string[] | null; includeSources: boolean; limit: number },
-    explain = false,
+    /** The plan of the query, or the places of one page or document in each branch, instead of the rows. */
+    mode: "rows" | "explain" | { target: string } = "rows",
   ): Promise<Row[]> {
     const D = this.o.dims;
     // The compilation of a query with this many partitions takes ~0.5 s, more than the search itself
@@ -402,30 +534,8 @@ export class SearchEngine {
         order by f.score desc, f.id
         limit $8
       )
-      select r.vault_id, r.id, r.page_id, r.source_id, r.heading, r.block_id, r.text,
-             (r.score + coalesce(t.s, 0) * 0.05)::float8 as score, r.has_vec,
-             coalesce(p.title, s.name) as title, coalesce(p.type, 'source/' || s.mime) as type,
-             coalesce(p.tldr, '') as tldr, coalesce(p.tokens, 0) as tokens,
-             coalesce(p.classification, s.classification) as classification,
-             (t.s is not null) as title_hit, r.name_hit
-      from ranked r
-      left join pages p on p.id = r.page_id
-      left join sources s on s.id = r.source_id
-      left join titles t on t.vault_id = r.vault_id and t.page_id = r.page_id
-      where (p.id is not null or s.id is not null)
-        and ($9::text[] is null or (p.id is not null and p.type like any($9)))
-        and ($10 or r.page_id is not null)
-      union all
-      -- pages that match only by title (no chunk in the top candidates)
-      select t.vault_id, p.id || ':title', p.id, null, '', null, p.tldr,
-             (t.s * 0.05)::float8 as score, false, p.title, p.type, p.tldr, p.tokens, p.classification, true, false
-      from titles t join pages p on p.id = t.page_id
-      where not exists (select 1 from ranked r where r.page_id = t.page_id)
-        and ($9::text[] is null or p.type like any($9))
-      -- group() adds the chunks of a page in this order: without it the score of a page
-      -- would depend on the plan
-      order by score desc, id`;
-    return tx.unsafe<Row[]>((explain ? "explain (analyze, costs off, summary on) " : "") + sqlText, [
+      ${typeof mode === "object" ? RANKS_SQL(`$${14 + names.length + words.length}`) : ROWS_SQL}`;
+    return tx.unsafe<Row[]>((mode === "explain" ? "explain (analyze, costs off, summary on) " : "") + sqlText, [
       ftsText(a.q),
       a.qvec,
       a.vaults,
@@ -443,6 +553,7 @@ export class SearchEngine {
       normalizeModelName(this.o.embedModel),
       ...names,
       ...words,
+      ...(typeof mode === "object" ? [mode.target] : []),
     ] as never[]);
     // Not prepared on purpose: Postgres switches prepared statements to a generic plan, and the
     // generic plan of this partitioned query was 2-3x slower in the phase 1 benchmark.
@@ -490,8 +601,8 @@ export class SearchEngine {
       h.chunks = h.chunks.slice(0, 3).map((c, i) => ({ ...c, snippet: mark(passage(c.snippet, terms, i ? 240 : BEST_PASSAGE), [...terms.keys()]) }));
       if (h.chunks[0]?.blockId) h.cite = `${h.id}#${h.chunks[0].blockId}`;
       // Compiled pages are the preferred answer; raw sources remain the evidence.
-      if (h.kind === "page") h.score *= 1.15;
-      if (h.matchedTitle) h.score *= 1.1;
+      if (h.kind === "page") h.score *= PAGE_BOOST;
+      if (h.matchedTitle) h.score *= TITLE_BOOST;
       if (h.matchedName) h.score *= NAME_BOOST;
     }
     return [...byKey.values()].sort((a, b) => b.score - a.score);

@@ -170,6 +170,7 @@ test("console: ogni sezione si apre senza errori", async ({ page }) => {
     ["import", "Import massivi"],
     ["connettori", "Connettori"],
     ["task", "Task"],
+    ["diagnosi", "Diagnosi ricerca"],
     ["modelli", "Modelli"],
     ["audit", "Audit"],
     ["backup", "Backup", "Backup e ripristino"],
@@ -182,6 +183,24 @@ test("console: ogni sezione si apre senza errori", async ({ page }) => {
     await expect(page.getByRole("heading", { level: 1, name: title ?? label })).toBeVisible();
     await expect(page.locator(".content .notice.error")).toHaveCount(0);
   }
+});
+
+test("console: diagnosi della ricerca per una pagina attesa", async ({ page, consoleErrors }) => {
+  await page.goto("/#/admin/diagnosi");
+  await ready(page);
+  await page.getByLabel("Domanda", { exact: true }).fill(`postazioni Beta ${seed.run}`);
+  await page.getByLabel(/^Pagina attesa/).fill(`Beta ${seed.run}`);
+  await page.getByRole("button", { name: "Analizza" }).click();
+  await expect(page.getByText(/La ricerca la restituisce in posizione \d+\./)).toBeVisible();
+  await expect(page.getByRole("row", { name: /^Tutte le parole/ })).toContainText(/\d+ di \d+/);
+  const { default: AxeBuilder } = await import("@axe-core/playwright");
+  const axe = await new AxeBuilder({ page }).include(".content").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+  expect(axe.violations.map((v) => v.id)).toEqual([]);
+  await page.getByLabel(/^Pagina attesa/).fill("pagina che non esiste");
+  await page.getByRole("button", { name: "Analizza" }).click();
+  await expect(page.getByText("Pagina non trovata.")).toBeVisible();
+  // the browser writes the 404 of the expected answer in its console
+  expect(consoleErrors.splice(0).filter((m) => !/status of 404/.test(m))).toEqual([]);
 });
 
 test("dashboard: dieci pannelli, vista tabella, layout spostato con la tastiera e salvato", async ({ page }) => {

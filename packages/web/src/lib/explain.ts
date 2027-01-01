@@ -27,6 +27,8 @@ export const EXPLAIN_ADMIN: Record<string, string> = {
     t("L'audit è il diario del server: scrive chi ha fatto cosa e quando. Nessuno lo può cancellare o cambiare, nemmeno tu: per questo ci si può fidare di quello che dice."),
   impostazioni:
     t("Qui decidi le regole di tutto il server. Il ciclo notturno è come mettere in ordine la cameretta mentre tutti dormono: tu scegli a che ora comincia, a che ora finisce e quanto tempo può usare."),
+  diagnosi:
+    t("La ricerca guarda la memoria in più modi: le parole, il significato, i nomi e i titoli. Poi mette insieme le classifiche. Qui vedi il posto di una pagina in ognuna, e che cosa la fa mancare."),
   backup:
     t("Un backup è una copia di sicurezza, come una foto di tutto. Se qualcosa si rompe, si torna alla foto. Il server ne fa una ogni notte e una volta al mese prova davvero a usarla, per essere sicuro che funzioni."),
 };

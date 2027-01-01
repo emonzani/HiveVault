@@ -494,3 +494,32 @@ Tests: 193 unit and database tests (new: log redaction, private-only model endpo
 5. **Dependencies with moderate advisories.** 9 advisories in two unreachable chains (`glob` in `@fastify/static`, `archiver` in `exceljs`): rationale in the ASVS review, recheck on every release.
 6. **24-hour continuous ingestion.** Skipped in this phase by request; the Phase 3 benchmark (crash test and 1-million-file import) remains the reference measurement.
 7. **Model host credentials.** The server only talks to the remote host's HTTP endpoints using the API key in `.env`; SSH access is not needed.
+
+---
+
+# Search — Questions in natural language
+
+Date: 2027-01-01 · `bench/phase6/eval.ts` corpus, seed 42, 388 documents, 286 questions, top 5, without reranker
+
+The corpus now has questions without proper names (`senza_nome`). The eval also measures the search by words only, which is what a document without vectors (I1) offers, and how often the returned text holds the answer. Emails are at least "riservato" and the cloud agent never reads them, so the eval lowers them to "interno" before it measures.
+
+| Questions | Words only: recall@5 before → after | Hybrid: recall@5 before → after |
+|---|---|---|
+| All (286) | 0.727 → **0.888** | 0.888 → **0.920** |
+| Paraphrases (27) | 0.333 → 0.778 | 0.704 → 0.926 |
+| Without proper names (8) | 0.000 → 0.875 | 1.000 → 1.000 |
+| Lookup (127) | 0.669 → 0.874 | 0.874 → 0.906 |
+| Updated values (21) | 0.714 → 0.810 | 0.762 → 0.714 |
+| Contradictions (13) | 0.692 → 0.615 | 0.769 → 0.769 |
+
+Updated values lose one question out of 21 in the hybrid search, and contradictions lose one out of 13 by words only: a document with more words of the question goes before the newest email.
+
+Latency on 1,000,000 chunks, same data and same queries, p95 in ms (60 queries for each row):
+
+| Query | 3 vaults: before → after | 20 vaults: before → after |
+|---|---|---|
+| A rare word and a common word | 26 → 33 | 48 → 52 |
+| Words of one topic | 59 → 62 | 513 → 262 |
+| Question with words of different documents | 54 → 75 | 513 → 295 |
+
+On 20 vaults most of the time goes to the ranking of a proper name that many chunks write. The search now turns off the JIT compilation of Postgres, which took about 0.5 s on queries with many partitions.

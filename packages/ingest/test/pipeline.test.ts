@@ -12,6 +12,7 @@ import type { Sql } from "@cb/db";
 import { setupTestDb } from "@cb/db/testing";
 import { MockEndpoint, ModelDispatcher, MOCK_EMBED_MODEL, type ChatRequest } from "@cb/models";
 import { parseFile, ParserBusyError, UnsupportedFormatError } from "@cb/parsers";
+import { brainSearch, type ToolContext } from "@cb/mcp";
 import { ulid } from "@cb/shared";
 import { TaskEngine } from "@cb/tasks";
 import { generateFormats } from "../../../bench/corpus/formats.ts";
@@ -288,6 +289,39 @@ describe("ingestion pipeline", () => {
     await service!.onSearchHits([hit]);
     await settle(v.id);
     expect((await store!.get(r.source.id))!).toMatchObject({ level: 3, compile: true });
+  }, 60_000);
+
+  db()("counts the searches of the agents too, not the answers from the cache", async () => {
+    const v = await vault("ing-demand-mcp");
+    const r = await service!.upload(v.id, Buffer.from(`Relazione sul fornitore Turbine-${run}: consegne in ritardo.`), "relazione.txt", null, "system");
+    await settle(v.id);
+    const hit = { kind: "source", id: r.source.id, vaultId: v.id, title: "relazione.txt", type: "source/text", tldr: "", level: "I2", classification: 1, tokens: 10, score: 1, cite: r.source.id, chunks: [], matchedTitle: false, matchedName: false };
+    let cached = false;
+    const ctx = (ingest: unknown) =>
+      ({
+        sql: sql!,
+        search: { search: async () => ({ query: "q", hits: [hit], totalTokens: 10, degraded: [], tookMs: 1, cached }) },
+        account: { id: "agent", name: "agent", scopes: ["read"], clearance: 1 },
+        vaults: new Map([[v.id, "read"]]),
+        ingest,
+      }) as unknown as ToolContext;
+    const demand = async () => (await sql!<{ demand: number }[]>`select demand from sources where id = ${r.source.id}`)[0]!.demand;
+
+    expect(await brainSearch(ctx(service!), { query: "consegne" })).toContain(r.source.id);
+    await expect.poll(demand).toBe(1);
+    cached = true;
+    await brainSearch(ctx(service!), { query: "consegne" });
+    cached = false;
+    // a counter that fails does not fail the search
+    expect(await brainSearch(ctx({ onSearchHits: () => Promise.reject(new Error("no database")) }), { query: "consegne" })).toContain(r.source.id);
+    expect(await demand()).toBe(1);
+    // the threshold: queued once, whatever comes after
+    await Promise.all([1, 2, 3].map(() => brainSearch(ctx(service!), { query: "consegne" })));
+    await expect.poll(async () => (await store!.get(r.source.id))!.compile).toBe(true);
+    await settle(v.id);
+    expect((await store!.get(r.source.id))!.level).toBe(3);
+    const [n] = await sql!<{ n: number }[]>`select count(*)::int as n from tasks where request_id = ${`compile:${r.source.id}`}`;
+    expect(n!.n).toBe(1);
   }, 60_000);
 });
 

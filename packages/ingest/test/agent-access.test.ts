@@ -83,7 +83,10 @@ describe("agent compiler: access of the model", () => {
       ["wiki_read", { page: secret.page.id }],
       ["wiki_read", { page: open.page.id }],
     ]);
-    expect(low.answers[0]).not.toContain("Falco");
+    // the search may find the document itself, which writes the name too: never the secret page
+    expect(low.answers[0]).not.toContain(secret.page.id);
+    expect(low.answers[0]).not.toContain("- Progetto Falco");
+    expect(low.answers[0]).not.toContain("4242");
     expect(low.answers.slice(1, 3)).toEqual(["Pagina non trovata.", "Pagina non trovata."]);
     expect(low.answers[3]).toContain("Gheppio è pubblico");
     expect(low.system).toContain("Progetto Gheppio");

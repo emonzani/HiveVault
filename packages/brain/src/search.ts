@@ -4,6 +4,7 @@
  *   full-text (GIN, it+en)      ─┐
  *   vectors: binary HNSW + rescoring (vaults with vector_index=binary)
  *            halfvec HNSW        (vaults with vector_index=full)      ├─ RRF (k=60) ─ group by page/source
+ *            (when they find few chunks: some of the words, the rare ones first)
  *   names written in the query  ─┤  (phrases: "Alpi Sanità" in "Who is the contact for Alpi Sanità S.p.A.?")
  *   title / alias similarity    ─┘
  *
@@ -19,6 +20,7 @@ import { withReader, type Principal } from "./access.ts";
 import { vectorLiteral } from "./embeddings.ts";
 import { normalizeTitle } from "./markdown.ts";
 import { namesInQuery } from "./names.ts";
+import { ftsText, looseWords } from "./words.ts";
 import { binExpr, vecExpr, type Vault } from "./vaults.ts";
 
 export type Level = "I1" | "I2" | "I3";
@@ -119,6 +121,12 @@ interface Row {
 
 const log = createLogger("brain.search");
 const RRF_K = 60;
+/** The full-text branch asks for all the words of the query. With fewer chunks than this, some of the words are enough. */
+const FEW_STRICT = 5;
+/** Chunks examined by the search for some of the words: a word is used while the sum of their chunks stays below. */
+const LOOSE_CHUNKS = 2000;
+/** A chunk must hold at least this share of the weight of the words (rare words weigh more): one common word is noise. */
+const LOOSE_MIN_WEIGHT = 0.35;
 /** Score factor of a hit that writes a proper name of the query (lookup questions name their subject). */
 const NAME_BOOST = 1.5;
 
@@ -262,6 +270,8 @@ export class SearchEngine {
     explain = false,
   ): Promise<Row[]> {
     const D = this.o.dims;
+    // The compilation of a query with this many partitions takes ~0.5 s, more than the search itself
+    await tx`select set_config('jit', 'off', true)`;
     if (a.qvec) {
       // Every partition runs its own HNSW scan and the results are merged: with many vaults
       // each one needs to contribute only a share of the candidates. ef_search is the cost
@@ -272,10 +282,13 @@ export class SearchEngine {
                      set_config('hnsw.iterative_scan', 'relaxed_order', true)`;
     }
     const vecQ = `$2::halfvec(${D})`;
+    /** The query in the three configurations of the chunks. */
+    const tsq = (fn: string, param: string) => `(${["italian", "english", "simple"].map((c) => `${fn}('${c}', ${param})`).join(" || ")})`;
+    const strict = tsq("websearch_to_tsquery", "$1");
     // One phrase per proper name of the query, written inline like the full-text query (an
     // index condition only so). The names are parameters $14.. : never text in the SQL.
     const names = namesInQuery(a.q);
-    const nameQ = names.map((_, i) => `(phraseto_tsquery('italian', $${14 + i}) || phraseto_tsquery('english', $${14 + i}) || phraseto_tsquery('simple', $${14 + i}))`).join(" || ");
+    const nameQ = names.map((_, i) => tsq("phraseto_tsquery", `$${14 + i}`)).join(" || ");
     const namesCte = names.length
       ? `select c.vault_id, c.id, row_number() over (order by ts_rank_cd(c.tsv, ${nameQ}, 32) desc, c.id) as r
         from chunks c
@@ -283,20 +296,65 @@ export class SearchEngine {
         order by ts_rank_cd(c.tsv, ${nameQ}, 32) desc, c.id
         limit $6`
       : `select c.vault_id, c.id, 0::bigint as r from chunks c where false`;
+    // Some of the words of the query, one index scan per word, all written inline for the same
+    // reason. The scans run only when the search for all the words finds little (a condition on
+    // no column is checked once, before the scan), and stop at LOOSE_CHUNKS.
+    const words = looseWords(a.q);
+    const wordQ = words.map((_, i) => tsq("plainto_tsquery", `$${14 + names.length + i}`));
+    const looseCte = words.length
+      ? `word_hits as materialized (
+        ${wordQ
+          .map(
+            (w, i) => `(select ${i} as w, c.vault_id, c.id from chunks c
+          where (select count(*) from fts) < ${FEW_STRICT} and c.vault_id = any($3) and c.tsv @@ ${w}
+          limit ${LOOSE_CHUNKS + 1})`,
+          )
+          .join("\n        union all\n        ")}
+      ),
+      word_df as (
+        select g.w, count(h.w) as df from generate_series(0, ${words.length - 1}) g(w) left join word_hits h on h.w = g.w group by g.w
+      ),
+      -- rare words say what the question is about; a word of no document counts too, so a question
+      -- about something unknown does not match on its common words
+      word_weight as (
+        select w, df, ln(1 + ${LOOSE_CHUNKS}::float8 / greatest(df, 1)) as weight, sum(df) over (order by df, w) as examined from word_df
+      ),
+      loose_ids as (
+        select distinct h.vault_id, h.id from word_hits h join word_weight w using (w) where w.examined <= ${LOOSE_CHUNKS}
+      ),
+      loose_scored as (
+        -- the title says what every chunk of a page is about, and most of them do not repeat it
+        select i.vault_id, i.id, c.tokens, (${wordQ.map((w, i) => `case when x.words @@ ${w} then (select weight from word_weight where w = ${i}) else 0 end`).join(" + ")}) as s
+        from loose_ids i join chunks c on c.vault_id = i.vault_id and c.id = i.id
+        left join pages p on p.id = c.page_id
+        cross join lateral (select c.tsv || to_tsvector('italian', coalesce(p.title, '')) || to_tsvector('simple', coalesce(p.title, '')) as words) x
+      ),
+      loose as (
+        -- after the chunks with all the words; with equal words the shorter text is more about them
+        select l.vault_id, l.id, (select count(*) from fts) + row_number() over (order by l.s desc, l.tokens, l.id) as r,
+               l.s / (select sum(weight) from word_weight) as share
+        from loose_scored l
+        where l.s >= ${LOOSE_MIN_WEIGHT} * (select sum(weight) from word_weight)
+          and not exists (select 1 from fts f where f.vault_id = l.vault_id and f.id = l.id)
+        order by l.s desc, l.tokens, l.id
+        limit $6
+      )`
+      : `loose as (select c.vault_id, c.id, 0::bigint as r, 0::float8 as share from chunks c where false)`;
     const sqlText = `
-      with fts as (
+      with fts as materialized (
         -- the tsquery must be written inline: taken from a joined subquery it is not an index
         -- condition, and Postgres scans every partition sequentially (phase 1 benchmark: 0.9 s)
         -- equal scores are common: the id orders them, or the plan would (and results would
         -- change with the statistics of the partition and from node to node)
         select c.vault_id, c.id,
-               row_number() over (order by ts_rank_cd(c.tsv, websearch_to_tsquery('italian', $1) || websearch_to_tsquery('english', $1) || websearch_to_tsquery('simple', $1), 32) desc, c.id) as r
+               row_number() over (order by ts_rank_cd(c.tsv, ${strict}, 32) desc, c.id) as r
         from chunks c
         where c.vault_id = any($3)
-          and c.tsv @@ (websearch_to_tsquery('italian', $1) || websearch_to_tsquery('english', $1) || websearch_to_tsquery('simple', $1))
-        order by ts_rank_cd(c.tsv, websearch_to_tsquery('italian', $1) || websearch_to_tsquery('english', $1) || websearch_to_tsquery('simple', $1), 32) desc, c.id
+          and c.tsv @@ ${strict}
+        order by ts_rank_cd(c.tsv, ${strict}, 32) desc, c.id
         limit $6
       ),
+      ${looseCte},
       vbin as (
         select vault_id, id, ${vecExpr(D)} <=> ${vecQ} as d from (
           select c.vault_id, c.id, c.embedding from chunks c
@@ -328,9 +386,12 @@ export class SearchEngine {
         order by s desc, a.page_id limit 20
       ),
       fused as (
-        select vault_id, id, sum(1.0 / (${RRF_K} + r)) as score, bool_or(src = 'v') as has_vec, bool_or(src = 'n') as name_hit
-        from (select vault_id, id, r, 'f' as src from fts union all select vault_id, id, r, 'v' from vec
-              union all select vault_id, id, r, 'n' from names) u
+        select vault_id, id, sum(w / (${RRF_K} + r)) as score, bool_or(src = 'v') as has_vec, bool_or(src = 'n') as name_hit
+        from (select vault_id, id, r, 'f' as src, 1::float8 as w from fts
+              -- a chunk with some of the words counts for the part it holds
+              union all select vault_id, id, r, 'f', share from loose
+              union all select vault_id, id, r, 'v', 1 from vec
+              union all select vault_id, id, r, 'n', 1 from names) u
         group by vault_id, id
       ),
       ranked as (
@@ -363,7 +424,7 @@ export class SearchEngine {
       -- would depend on the plan
       order by score desc, id`;
     return tx.unsafe<Row[]>((explain ? "explain (analyze, costs off, summary on) " : "") + sqlText, [
-      a.q,
+      ftsText(a.q),
       a.qvec,
       a.vaults,
       a.binVaults,
@@ -379,6 +440,7 @@ export class SearchEngine {
       // model, or with other dimensions, would make the cast to halfvec(D) fail)
       normalizeModelName(this.o.embedModel),
       ...names,
+      ...words,
     ] as never[]);
     // Not prepared on purpose: Postgres switches prepared statements to a generic plan, and the
     // generic plan of this partitioned query was 2-3x slower in the phase 1 benchmark.

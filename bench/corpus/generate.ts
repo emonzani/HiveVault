@@ -63,7 +63,7 @@ interface Question {
   factIds: string[];
   sources: string[];
   /** "incrocio": two facts of two documents, joined by an entity (project -> client -> fact); the answer lists both ("client; value"). */
-  kind: "lookup" | "updated" | "relational" | "decision" | "contradiction" | "incrocio" | "parafrasi";
+  kind: "lookup" | "updated" | "relational" | "decision" | "contradiction" | "incrocio" | "parafrasi" | "senza_nome";
 }
 
 const args = parseArgs(process.argv.slice(2));
@@ -387,10 +387,12 @@ const NOISE_TOPICS = [
   ["Manutenzione server", "Sabato dalle 22:00 alle 02:00 il server di posta non sarà disponibile per aggiornamenti."],
   ["Formazione", "È disponibile il nuovo corso interno su Kubernetes. Iscrizioni dal portale formazione."],
 ] as const;
+const noiseDocs = new Map<string, string[]>();
 for (let i = 0; i < args.noise; i++) {
   const [title, text] = pick(r, NOISE_TOPICS);
   const d = isoDate(new Date(Date.UTC(2025, 0, 1) + int(r, 0, 640) * 86400000));
   const author = pick(r, world.employees);
+  noiseDocs.set(title, [...(noiseDocs.get(title) ?? []), `notes/${d}-nota-${String(i).padStart(4, "0")}.md`]);
   docs.push({ path: `notes/${d}-nota-${String(i).padStart(4, "0")}.md`, date: d, body: `# ${title}\n\n${text}\n\nAutore: ${author.name}, ${itDate(d)}\n` });
 }
 
@@ -510,6 +512,23 @@ for (const p of world.projects) {
   cross(`Chi è il referente tecnico del cliente del ${p.name}?`, tech, `${c.name}; ${tech.value}`);
   const end = latest(c.id, "scadenza_contratto");
   cross(`Quando scade il contratto del cliente per cui lavora il ${p.name}?`, end, `${c.name}; ${itDate(end.value)}`);
+}
+
+// Questions that write no proper name: neither the name branch nor the titles help, and some of their
+// words ("quando", "posso", "scade") are not in the documents.
+const NO_NAME: [topic: string, question: string, answer: string][] = [
+  ["Ferie estive", "Entro quando vanno chieste le ferie di agosto?", "31 maggio"],
+  ["Ferie estive", "Dove devo inserire la richiesta di ferie per l'estate?", "portale HR"],
+  ["Mensa aziendale", "Fino a che ora posso prenotare il pranzo in mensa?", "10:30"],
+  ["Mensa aziendale", "Da quando la mensa avrà un nuovo fornitore?", "lunedì"],
+  ["Manutenzione server", "Quando non funzionerà la posta per la manutenzione del server?", "sabato"],
+  ["Newsletter interna", "Quale password bisogna cambiare entro la fine del mese?", "VPN"],
+  ["Newsletter interna", "Quale corso obbligatorio sulla sicurezza dobbiamo finire?", "sicurezza informatica"],
+  ["Formazione", "Come ci si iscrive al nuovo corso interno?", "portale formazione"],
+];
+for (const [topic, question, answer] of NO_NAME) {
+  const sources = noiseDocs.get(topic);
+  if (sources) questions.push({ id: `q${++qn}`, question, answer, factIds: [], sources, kind: "senza_nome" });
 }
 
 // ---------------------------------------------------------------------------

@@ -79,6 +79,8 @@ export interface SourceSink {
     reader: Principal,
     o?: { classification?: number; compile?: boolean },
   ): Promise<{ source: { id: string; name: string } | null; created: boolean; taskId: string | null }>;
+  /** Counts the documents a search found and that are not compiled yet: the ones found often are compiled first. */
+  onSearchHits?(hits: Pick<SearchHit, "kind" | "id" | "level">[]): Promise<void>;
 }
 
 export class ToolError extends Error {}
@@ -228,6 +230,10 @@ function hitLine(h: SearchHit, i: number, recent: Set<string>, rel: Map<string, 
 
 export async function brainSearch(ctx: ToolContext, a: SearchArgs): Promise<string> {
   const r = await brainSearchRaw(ctx, a);
+  // Like a search in the web app: an answer from the cache is the same request again. The searches
+  // inside brain_ask and brain_verify do not count: one question runs several of them. Not awaited,
+  // and a failure of the counter is not a failure of the search.
+  if (!r.cached) void ctx.ingest?.onSearchHits?.(r.hits).catch(() => {});
   if (!r.hits.length) return `Nessun risultato per «${a.query}». Prova con altre parole, un nome proprio o un sinonimo; la memoria potrebbe non contenere questa informazione.`;
   const notes = [r.degraded.includes("vector") ? "ricerca per significato non disponibile ora: solo parole chiave" : "", r.degraded.includes("rerank") ? "riordino non disponibile" : ""].filter(Boolean);
   const pending = r.hits.filter((h) => h.kind === "source" && h.level !== "I3").map((h) => h.id);

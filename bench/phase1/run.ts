@@ -181,13 +181,14 @@ const engine = new SearchEngine(sql, dispatcher, { dims: DIMS, embedModel: MODEL
 const pct = (xs: number[], p: number) => [...xs].sort((a, b) => a - b)[Math.min(xs.length - 1, Math.floor(p * xs.length))]!;
 const fmt = (xs: number[]) => `${pct(xs, 0.5).toFixed(1)} / ${pct(xs, 0.95).toFixed(1)} / ${pct(xs, 0.99).toFixed(1)}`;
 
-async function measure(p: Principal, n = QUERIES) {
+/** `question`: words that are not all in one chunk (two rare ones, two of the topic, one of no document): the search for some of the words runs. */
+async function measure(p: Principal, n = QUERIES, question = false) {
   const times: number[] = [];
   let hits = 0;
   for (let i = 0; i < n + 20; i++) {
     const q = space.query(space.topicOf());
     // no suffix: with AND semantics every word must match, a counter would empty the full-text branch
-    const text = VOCAB === "long" && i % 2 === 0 ? `${space.rareWord()} ${q.text.split(" ")[0]}` : q.text;
+    const text = question ? `quando ${space.rareWord()} ${q.text} ${space.rareWord()} inesistente${i}` : VOCAB === "long" && i % 2 === 0 ? `${space.rareWord()} ${q.text.split(" ")[0]}` : q.text;
     queryVectors.set(text, Array.from(q.vector));
     const t = performance.now();
     const r = await engine.search(p, text, { limit: 10, maxTokens: 4000 });
@@ -204,10 +205,12 @@ const all: Principal = { id: "bench", vaults: vaults.map((v) => v.id), clearance
 const three: Principal = { id: "bench", vaults: [vaults[2]!.id, vaults[7]!.id, vaults[13]!.id], clearance: 3 };
 const m3 = await measure(three);
 const mAll = await measure(all);
+const mAsk = await measure(all, QUERIES, true);
 log(`| Operazione (motore completo) | p50 / p95 / p99 ms | Note |`);
 log(`|---|---|---|`);
 log(`| Ricerca ibrida, 3 vault | ${fmt(m3.times)} | ${m3.avgHits.toFixed(1)} risultati in media |`);
 log(`| Ricerca ibrida, 20 vault | ${fmt(mAll.times)} | ${mAll.avgHits.toFixed(1)} risultati in media |`);
+log(`| Domanda con parole di documenti diversi, 20 vault | ${fmt(mAsk.times)} | ${mAsk.avgHits.toFixed(1)} risultati in media |`);
 
 const readTimes: number[] = [];
 for (let i = 0; i < 200; i++) {

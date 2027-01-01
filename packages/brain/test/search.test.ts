@@ -147,6 +147,26 @@ Abbiamo firmato il contratto. Per gli aspetti tecnici il vostro riferimento sar�
     }
   });
 
+  db()("finds the document of a question whose words are not all in it, without vectors and without names", async () => {
+    const { v, ids } = await vaultWith("words", [
+      "---\ntitle: Nota commerciale\ntype: note\n---\nAlpi Sanità ha 250 postazioni attive. Il rinnovo del contratto è previsto a marzo.",
+      "---\ntitle: Ferie estive\ntype: note\n---\nLe richieste di ferie per agosto vanno inserite nel portale HR entro il 31 maggio.",
+      ...Array.from({ length: 6 }, (_, i) => `---\ntitle: Verbale ${i}\ntype: note\n---\nRiunione ${i}: il contratto del fornitore di cancelleria resta invariato.`),
+    ]);
+    const p: Principal = { id: "u", vaults: [v.id], clearance: 1 };
+    const words = new SearchEngine(sql!, undefined, { dims: DIMS, embedModel: MOCK_EMBED_MODEL });
+    expect((await words.search(p, "quando scade il rinnovo del contratto di Alpi Sanità")).hits[0]!.id).toBe(ids[0]);
+    expect((await words.search(p, "quando scade il rinnovo del contratto")).hits[0]!.id).toBe(ids[0]);
+    expect((await words.search(p, "Entro quando vanno chieste le ferie di agosto?")).hits[0]!.id).toBe(ids[1]);
+    // one common word is not enough to call a document an answer
+    expect((await words.search(p, "contratto telescopio astronomico orbitale")).hits).toEqual([]);
+    // who writes the query syntax gets what they ask for
+    expect((await words.search(p, '"rinnovo marziano" contratto')).hits).toEqual([]);
+    // rights come first here too
+    expect((await words.search({ ...p, clearance: 0 }, "quando scade il rinnovo del contratto")).hits).toEqual([]);
+    expect((await words.search({ id: "u", vaults: [], clearance: 3 }, "quando scade il rinnovo del contratto")).hits).toEqual([]);
+  });
+
   db()("falls back to full-text when the embedding model is not available", async () => {
     const { v, ids } = await vaultWith("s3", [ACME]);
     const noModel = new SearchEngine(sql!, undefined, { dims: DIMS, embedModel: MOCK_EMBED_MODEL });

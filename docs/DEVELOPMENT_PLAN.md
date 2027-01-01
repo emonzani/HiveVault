@@ -441,7 +441,7 @@ Filtering is applied in the query engine **before** ranking and enforced again b
 | **I2 Semantic** | chunk embedding | embedding host CPU | all, in priority order |
 | **I3 Compiled** | source summary, updating entity/concept/decision pages, claims, links | 27B LLM (`-np 1`) | selected by priority and on demand |
 
-**Compilation priority (I3):** direct user uploads > documents cited by existing pages > recent documents > documents for the most-searched entities > everything else. **On-demand compilation:** when a search returns chunks from documents that are only at I1/I2, those documents move up the queue; the dashboard shows per-space coverage (`% I1/I2/I3`).
+**Compilation priority (I3):** direct user uploads > documents cited by existing pages > recent documents > documents for the most-searched entities > everything else. **On-demand compilation:** when a search returns chunks from documents that are only at I1/I2, those documents move up the queue. Searches in the web app and with the MCP tool `brain_search` count. Answers from the cache do not count, and neither do the searches inside `brain_ask` and `brain_verify`, because one question runs several of them; the dashboard shows per-space coverage (`% I1/I2/I3`).
 
 ### 4.2 Flow (durable task `ingest`, requestId = `sha256:vault`)
 
@@ -527,6 +527,7 @@ query ─▶ normalize, language ─┬─▶ FTS: websearch_to_tsquery + ts_ran
 ```
 
 - **ACL**: `vault_id = ANY($allowed)` → partition pruning; RLS as the second line of defense.
+- **Questions in natural language** (`words.ts`): the words that ask ("quando", "quali", "who") are not part of the FTS query. When fewer than 5 chunks hold all the other words, the same query also looks for chunks with some of them. Rare words weigh more, each word is one index scan, and the words used examine at most 2,000 chunks. A query with quotes, `-word` or `OR` stays as written.
 - **Single SQL query** for the FTS, vector, and alias branches (CTE + RRF in SQL): a single round-trip.
 - **Result cache** keyed by `(principal, normalized query, vault versions)`; the version increments on every commit → exact invalidation.
 - **Postgres tuning** (high-RAM host): `shared_buffers` 25% of RAM, `effective_cache_size` 75%, high `maintenance_work_mem` for HNSW builds, `hnsw.ef_search` 40–100 per query, `max_parallel_workers_per_gather` for FTS scans.

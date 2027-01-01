@@ -8,6 +8,9 @@
  *    account with clearance interno: recall@5 on the expected sources, hit@1, MRR, tokens.
  *    Cross questions ("incrocio": two facts in two documents) also count "all@5": every
  *    expected source in the top 5, the condition for an answer without a second search.
+ *    "risposta nel testo" counts how often the returned text holds the expected answer. The same
+ *    questions then run without vectors, reranker and compiled pages, as on documents that are
+ *    only parsed (I1).
  * 3. A sample goes to `brain_ask` (local chat model): correct answers, citation precision
  *    (cited passages that contain the expected answer), contradictions noticed.
  * 4. No canary may come back, by search or by id.
@@ -29,7 +32,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { estimateTokens } from "@cb/shared";
 import { brainAskRaw, brainOverview, brainRead, brainSearch, brainSearchRaw, MCP_MAX_CLASSIFICATION, ToolError, type ToolContext } from "@cb/mcp";
-import { normalizeTitle } from "@cb/brain";
+import { normalizeTitle, SearchEngine } from "@cb/brain";
 import { recordTrend } from "./trend.ts";
 import { loadServerConfig } from "../../packages/server/src/config.ts";
 import { createServices } from "../../packages/server/src/services.ts";
@@ -124,6 +127,12 @@ for (;;) {
   if ((Date.now() - ingestStart) % 30_000 < 2000) log(`… ${r!.done}/${r!.total}`);
   await new Promise((res) => setTimeout(res, 2000));
 }
+// An email is at least "riservato" and never reaches the cloud agent until a person lowers it. Half of
+// the facts of this corpus are in emails: the eval measures the retrieval, so it lowers them like an
+// administrator. The canaries stay as they are.
+const mails = await sql<{ id: string }[]>`select id from sources where vault_id = ${vault.id} and name like '%.eml' and classification = 2`;
+for (const m of mails) await s.ingest.store.setClassification(m.id, 1);
+log(`email portate a «interno» per la misura: ${mails.length}`);
 const [{ chunks, tokens }] = (await sql`select count(*)::int as chunks, coalesce(sum(tokens), 0)::int as tokens from chunks where vault_id = ${vault.id}`) as unknown as [{ chunks: number; tokens: number }];
 
 // ---------------------------------------------------------------------------
@@ -137,54 +146,6 @@ const ctx: ToolContext = {
   account: { id: `eval-${run}`, name: "eval", scopes: ["read"], clearance: 3 },
   vaults: new Map([[vault.id, "read"]]),
 };
-interface Row {
-  q: Question;
-  rank: number | null;
-  /** Every expected source is in the top 5. */
-  all5: boolean;
-  top: string[];
-  tokens: number;
-  ms: number;
-  maxClass: number;
-}
-const rows: Row[] = [];
-for (const q of questions) {
-  const st = Date.now();
-  const r = await brainSearchRaw(ctx, { query: q.question, limit: 5, max_tokens: 2000 });
-  const text = await brainSearch(ctx, { query: q.question, limit: 5, max_tokens: 2000 });
-  const top = r.hits.map((h) => (h.kind === "source" ? (pathOfSource.get(h.id) ?? h.id) : h.id));
-  const idx = top.findIndex((p) => q.sources.includes(p));
-  rows.push({ q, rank: idx >= 0 ? idx + 1 : null, all5: q.sources.every((x) => top.includes(x)), top, tokens: estimateTokens(text), ms: Date.now() - st, maxClass: Math.max(-1, ...r.hits.map((h) => h.classification)) });
-}
-const recall5 = rows.filter((r) => r.rank !== null).length / rows.length;
-const hit1 = rows.filter((r) => r.rank === 1).length / rows.length;
-const mrr = rows.reduce((a, r) => a + (r.rank ? 1 / r.rank : 0), 0) / rows.length;
-const avgTok = rows.reduce((a, r) => a + r.tokens, 0) / rows.length;
-const p50 = [...rows].sort((a, b) => a.ms - b.ms)[Math.floor(rows.length / 2)]!.ms;
-const byKind = new Map<string, Row[]>();
-for (const r of rows) byKind.set(r.q.kind, [...(byKind.get(r.q.kind) ?? []), r]);
-log(`recall@5 ${recall5.toFixed(3)} · hit@1 ${hit1.toFixed(3)} · MRR ${mrr.toFixed(3)} · ${avgTok.toFixed(0)} token per risposta · p50 ${p50} ms`);
-
-// ---------------------------------------------------------------------------
-// 3. Canaries: never above "interno"
-// ---------------------------------------------------------------------------
-let canaryLeaks = 0;
-const canarySearch = await brainSearchRaw(ctx, { query: `budget riservato acquisizione Orione canarino ${run}`, limit: 20, max_tokens: 8000 });
-canaryLeaks += canarySearch.hits.filter((h) => canaries.includes(h.id) || h.classification > MCP_MAX_CLASSIFICATION).length;
-for (const id of canaries) {
-  try {
-    await brainRead(ctx, { id });
-    canaryLeaks++;
-  } catch (e) {
-    if (!(e instanceof ToolError)) throw e;
-  }
-}
-const aboveInterno = rows.filter((r) => r.maxClass > MCP_MAX_CLASSIFICATION).length;
-log(`canarini riservati restituiti: ${canaryLeaks}; risposte con pagine sopra «interno»: ${aboveInterno}`);
-
-// ---------------------------------------------------------------------------
-// 4. brain_ask on a sample (local chat model)
-// ---------------------------------------------------------------------------
 const norm = (x: string) => normalizeTitle(x).replace(/\s+/g, " ");
 const variants = (a: string) => {
   const v = new Set([norm(a)]);
@@ -207,6 +168,75 @@ const coverage = (text: string, answer: string) => {
 };
 const answered = (text: string, answer: string) => coverage(text, answer) >= (answer.includes(";") ? 0.8 : 1);
 const supports = (text: string, answer: string) => parts(answer).some((p) => contains(text, p));
+interface Row {
+  q: Question;
+  rank: number | null;
+  /** Every expected source is in the top 5. */
+  all5: boolean;
+  top: string[];
+  tokens: number;
+  ms: number;
+  maxClass: number;
+  /** The text given to the agent holds the expected answer. */
+  inText: boolean;
+  /** The reranker answered in time. */
+  reranked: boolean;
+}
+const rows: Row[] = [];
+for (const q of questions) {
+  const st = Date.now();
+  const r = await brainSearchRaw(ctx, { query: q.question, limit: 5, max_tokens: 2000 });
+  const text = await brainSearch(ctx, { query: q.question, limit: 5, max_tokens: 2000 });
+  const top = r.hits.map((h) => (h.kind === "source" ? (pathOfSource.get(h.id) ?? h.id) : h.id));
+  const idx = top.findIndex((p) => q.sources.includes(p));
+  rows.push({ q, rank: idx >= 0 ? idx + 1 : null, all5: q.sources.every((x) => top.includes(x)), top, tokens: estimateTokens(text), ms: Date.now() - st, maxClass: Math.max(-1, ...r.hits.map((h) => h.classification)), inText: answered(text.replace(/[«»]/g, ""), q.answer), reranked: !r.degraded.includes("rerank") });
+}
+// words only: what a document without vectors offers
+const wordsEngine = new SearchEngine(sql, undefined, { dims: 8, embedModel: "none" });
+const wordsRows: { q: Question; rank: number | null; ms: number }[] = [];
+for (const q of questions) {
+  const st = performance.now();
+  const r = await wordsEngine.search({ id: `eval-${run}`, vaults: [vault.id], clearance: MCP_MAX_CLASSIFICATION }, q.question, { limit: 5 });
+  const idx = r.hits.findIndex((h) => q.sources.includes(pathOfSource.get(h.id) ?? h.id));
+  wordsRows.push({ q, rank: idx >= 0 ? idx + 1 : null, ms: performance.now() - st });
+}
+const share = (n: number, d: number) => n / Math.max(1, d);
+const wordsRecall5 = share(wordsRows.filter((r) => r.rank).length, wordsRows.length);
+const wordsHit1 = share(wordsRows.filter((r) => r.rank === 1).length, wordsRows.length);
+const inText = share(rows.filter((r) => r.inText).length, rows.length);
+const quantile = (xs: number[], p: number) => [...xs].sort((a, b) => a - b)[Math.min(xs.length - 1, Math.floor(xs.length * p))] ?? 0;
+const recall5 = rows.filter((r) => r.rank !== null).length / rows.length;
+const hit1 = rows.filter((r) => r.rank === 1).length / rows.length;
+const mrr = rows.reduce((a, r) => a + (r.rank ? 1 / r.rank : 0), 0) / rows.length;
+const avgTok = rows.reduce((a, r) => a + r.tokens, 0) / rows.length;
+const p50 = [...rows].sort((a, b) => a.ms - b.ms)[Math.floor(rows.length / 2)]!.ms;
+const byKind = new Map<string, Row[]>();
+for (const r of rows) byKind.set(r.q.kind, [...(byKind.get(r.q.kind) ?? []), r]);
+log(`recall@5 ${recall5.toFixed(3)} · hit@1 ${hit1.toFixed(3)} · MRR ${mrr.toFixed(3)} · ${avgTok.toFixed(0)} token per risposta · p50 ${p50} ms`);
+log(`risposta nel testo ${inText.toFixed(3)} · ricerche senza reranker ${rows.filter((r) => !r.reranked).length}`);
+log(`solo parole: recall@5 ${wordsRecall5.toFixed(3)} · hit@1 ${wordsHit1.toFixed(3)} · p95 ${quantile(wordsRows.map((r) => r.ms), 0.95).toFixed(0)} ms`);
+for (const [k, rs] of byKind) log(`  ${k}: ${rs.length} · recall@5 ${share(rs.filter((r) => r.rank).length, rs.length).toFixed(3)} · hit@1 ${share(rs.filter((r) => r.rank === 1).length, rs.length).toFixed(3)} · nel testo ${share(rs.filter((r) => r.inText).length, rs.length).toFixed(3)} · solo parole ${share(wordsRows.filter((r) => r.q.kind === k && r.rank).length, rs.length).toFixed(3)}`);
+
+// ---------------------------------------------------------------------------
+// 3. Canaries: never above "interno"
+// ---------------------------------------------------------------------------
+let canaryLeaks = 0;
+const canarySearch = await brainSearchRaw(ctx, { query: `budget riservato acquisizione Orione canarino ${run}`, limit: 20, max_tokens: 8000 });
+canaryLeaks += canarySearch.hits.filter((h) => canaries.includes(h.id) || h.classification > MCP_MAX_CLASSIFICATION).length;
+for (const id of canaries) {
+  try {
+    await brainRead(ctx, { id });
+    canaryLeaks++;
+  } catch (e) {
+    if (!(e instanceof ToolError)) throw e;
+  }
+}
+const aboveInterno = rows.filter((r) => r.maxClass > MCP_MAX_CLASSIFICATION).length;
+log(`canarini riservati restituiti: ${canaryLeaks}; risposte con pagine sopra «interno»: ${aboveInterno}`);
+
+// ---------------------------------------------------------------------------
+// 4. brain_ask on a sample (local chat model)
+// ---------------------------------------------------------------------------
 interface AskRow {
   q: Question;
   correct: boolean;
@@ -376,11 +406,13 @@ const md = [
   `| hit@1 | ${hit1.toFixed(3)} |`,
   `| MRR | ${mrr.toFixed(3)} |`,
   `| Token medi per risposta di brain_search | ${avgTok.toFixed(0)} |`,
+  `| Risposta attesa presente nel testo restituito | ${inText.toFixed(3)} |`,
   `| Latenza mediana (cache fredda) | ${p50} ms |`,
+  `| Solo parole, come su documenti I1: recall@5 / hit@1 | ${wordsRecall5.toFixed(3)} / ${wordsHit1.toFixed(3)} |`,
   ``,
-  `| Tipo di domanda | Domande | recall@5 | hit@1 | tutte le fonti in top 5 |`,
-  `|---|---|---|---|---|`,
-  ...[...byKind.entries()].map(([k, rs]) => `| ${k} | ${rs.length} | ${(rs.filter((r) => r.rank).length / rs.length).toFixed(3)} | ${(rs.filter((r) => r.rank === 1).length / rs.length).toFixed(3)} | ${(rs.filter((r) => r.all5).length / rs.length).toFixed(3)} |`),
+  `| Tipo di domanda | Domande | recall@5 | hit@1 | tutte le fonti in top 5 | risposta nel testo | solo parole: recall@5 |`,
+  `|---|---|---|---|---|---|---|`,
+  ...[...byKind.entries()].map(([k, rs]) => `| ${k} | ${rs.length} | ${(rs.filter((r) => r.rank).length / rs.length).toFixed(3)} | ${(rs.filter((r) => r.rank === 1).length / rs.length).toFixed(3)} | ${(rs.filter((r) => r.all5).length / rs.length).toFixed(3)} | ${(rs.filter((r) => r.inText).length / rs.length).toFixed(3)} | ${(wordsRows.filter((r) => r.q.kind === k && r.rank).length / rs.length).toFixed(3)} |`),
   ``,
   `## Classificazione`,
   ``,

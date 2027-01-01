@@ -1,12 +1,14 @@
+import { randomBytes } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { deflateSync } from "node:zlib";
+import ExcelJS from "exceljs";
 import JSZip from "jszip";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { generateFormats, type FormatFile } from "../../../bench/corpus/formats.ts";
 import { elementText } from "../src/formats/office.ts";
-import { boundedMeta, detectType, parseFile, ParserPool, parseTimeout, stripQuotes, UnsupportedFormatError } from "../src/index.ts";
+import { boundedMeta, detectType, parseFile, ParserBusyError, ParserPool, parseTimeout, stripQuotes, UnsupportedFormatError } from "../src/index.ts";
 
 let dir = "";
 let files: FormatFile[] = [];
@@ -356,6 +358,54 @@ describe("decompression bombs", () => {
       const [bad, good] = await Promise.allSettled([pool.parse(pdfBomb(100), "bomba.pdf"), pool.parse(Buffer.from("testo buono"), "a.txt")]);
       expect(bad).toMatchObject({ status: "rejected", reason: { message: expect.stringContaining("troppa memoria") } });
       expect(good).toMatchObject({ status: "fulfilled", value: { markdown: "testo buono" } });
+    } finally {
+      await pool.close();
+    }
+  }, 60_000);
+});
+
+describe("hostile workbooks", () => {
+  /** A workbook with three columns; `edit` changes the XML of its parts. */
+  const workbook = async (edit: Record<string, (xml: string) => string> = {}) => {
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet("Dati");
+    ws.addRow(["Nome", "Ruolo", "Sede"]);
+    ws.addRow(["Anna", "CTO", "definedName Roma"]);
+    const zip = await JSZip.loadAsync(await wb.xlsx.writeBuffer());
+    for (const [name, f] of Object.entries(edit)) zip.file(name, f(await zip.file(name)!.async("string")));
+    return zip.generateAsync({ type: "nodebuffer" });
+  };
+  const SHEET = "xl/worksheets/sheet1.xml";
+  const names = (x: string) => x.replace("</sheets>", '</sheets><definedNames><definedName name="n">__proto__!$A$1:$A$3</definedName></definedNames>');
+  const validations = (x: string) => x.replace("</sheetData>", `</sheetData><dataValidations count="1"><dataValidation type="list" sqref="${Array.from({ length: 40 }, () => "A1:Z1048576").join(" ")}"><formula1>"a"</formula1></dataValidation></dataValidations>`);
+
+  it("reads the cells in a moment whatever the validations say, and leaves the prototypes alone", async () => {
+    const clean = (await parseFile(await workbook(), "a.xlsx")).markdown;
+    const t0 = Date.now();
+    const r = await parseFile(await workbook({ [SHEET]: validations, "xl/workbook.xml": names }), "a.xlsx");
+    expect(Date.now() - t0).toBeLessThan(5_000);
+    expect(r.markdown).toBe(clean);
+    expect(r.markdown).toContain("definedName Roma");
+    expect(Object.keys(Object.prototype)).toEqual([]);
+  }, 30_000);
+
+  it("refuses merged ranges of millions of cells", async () => {
+    const merged = (x: string) => x.replace("</sheetData>", '</sheetData><mergeCells count="1"><mergeCell ref="A1:XFD1048576"/></mergeCells>');
+    await expect(parseFile(await workbook({ [SHEET]: merged }), "a.xlsx")).rejects.toThrow(/troppe celle/);
+  });
+
+  it("the process that read a workbook does not read the next file, and a busy pool says so", async () => {
+    const pool = new ParserPool({ threads: 1 });
+    try {
+      await pool.parse(await workbook(), "a.xlsx");
+      expect(pool.stats.threads).toBe(0);
+      const zip = new JSZip();
+      zip.file("a.bin", randomBytes(13 * 1024 ** 2));
+      const large = await zip.generateAsync({ type: "nodebuffer" });
+      const first = pool.parse(large, "a.zip", { wait: false });
+      await expect(pool.parse(large, "b.zip", { wait: false })).rejects.toBeInstanceOf(ParserBusyError);
+      await first;
+      await pool.parse(large, "b.zip", { wait: false });
     } finally {
       await pool.close();
     }

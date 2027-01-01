@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
+import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { LocalModelSupervisor, buildLlamaArgs, inWindow, LlamaEndpoint, ModelDispatcher } from "../src/index.ts";
+import { LocalModelSupervisor, listenerUids, buildLlamaArgs, inWindow, LlamaEndpoint, ModelDispatcher } from "../src/index.ts";
 
 const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures", "fake-llama.mjs");
 let port = 18900 + Math.floor(Math.random() * 50);
@@ -58,6 +59,34 @@ describe("LocalModelSupervisor", () => {
     s.start();
     await waitFor(() => s.snapshot().status === "running");
     expect(s.snapshot().pid).toBeGreaterThan(0);
+  });
+
+  it("does not use a stranger that sits on the port, and starts when the port is free", async () => {
+    const s = makeSupervisor();
+    let asked = 0;
+    const stranger = http.createServer((_q, r) => {
+      asked++;
+      r.end("{}");
+    });
+    await new Promise<void>((r) => stranger.listen(s.spec.port, "127.0.0.1", () => r()));
+    s.start();
+    await waitFor(() => s.snapshot().restarts >= 1);
+    expect(s.usable).toBe(false);
+    expect(s.snapshot().lastError).toMatch(/used by another process/);
+    const ep = new LlamaEndpoint({ id: "local-embed", kind: "embed", origin: "local", url: s.url, apiKey: () => s.apiKey, ready: () => s.usable });
+    expect(await ep.health()).toBe(false);
+    expect(asked).toBe(0);
+    await new Promise((r) => stranger.close(r));
+    await waitFor(() => s.usable, 15_000);
+    expect(await ep.health()).toBe(true);
+    await s.stop();
+    expect(s.usable).toBe(false);
+  }, 30_000);
+
+  it("reads the owner of a port from /proc/net/tcp", () => {
+    const table = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n   0: 0100007F:4651 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1001        0 5 1\n   1: 0100007F:4651 0100007F:9999 01 00000000:00000000 00:00000000 00000000  1002        0 6 1\n";
+    expect(listenerUids(table, 18001)).toEqual([1001]);
+    expect(listenerUids(table, 18002)).toEqual([]);
   });
 
   it("restarts the process after a crash", async () => {

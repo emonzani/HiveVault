@@ -7,9 +7,8 @@
  * nor its SHA-256. The S3 host must resolve to a private address (EgressGuard `privateOnly`):
  * documents never leave the company network (AGENTS.md invariant 1).
  */
-import { randomBytes } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { mkdir, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
@@ -79,7 +78,7 @@ export class S3BlobStore implements BlobStore {
   ) {
     this.keys = new BlobKeys(masterKey);
     this.prefix = o.prefix ? o.prefix.replace(/\/*$/, "/") : "";
-    this.tmpDir = o.tmpDir ?? path.join(os.tmpdir(), "cb-blobs");
+    this.tmpDir = o.tmpDir ?? os.tmpdir();
   }
 
   private objectKey(vaultId: string, sha: string): string {
@@ -109,7 +108,10 @@ export class S3BlobStore implements BlobStore {
     if (!VAULT_RE.test(vaultId)) throw new Error(`invalid vault id: ${vaultId}`);
     const source = typeof data === "string" || Buffer.isBuffer(data) ? Readable.from([Buffer.from(data)]) : data;
     await mkdir(this.tmpDir, { recursive: true });
-    const tmp = path.join(this.tmpDir, `${process.pid}-${randomBytes(8).toString("hex")}`);
+    // a folder of our own (mode 700, a name nobody knows before): in a shared one another user of the
+    // host could put another file in place of this one before the upload
+    const dir = await mkdtemp(path.join(this.tmpDir, "cb-blob-"));
+    const tmp = path.join(dir, "blob");
     try {
       const { sha256, size } = await encryptToFile(source, this.keys.vaultKey(vaultId), tmp);
       const key = this.objectKey(vaultId, sha256);
@@ -117,7 +119,7 @@ export class S3BlobStore implements BlobStore {
       await this.upload(key, tmp);
       return { sha256, size, created: true };
     } finally {
-      await rm(tmp, { force: true });
+      await rm(dir, { recursive: true, force: true });
     }
   }
 
@@ -132,7 +134,7 @@ export class S3BlobStore implements BlobStore {
       if (notFound(e)) throw Object.assign(new Error(`blob ${sha256} not found`), { code: "ENOENT" });
       throw e;
     }
-    return decryptStream(body, this.keys.vaultKey(vaultId), sha256);
+    return decryptStream(body, this.keys.vaultKey(vaultId), sha256, sha256);
   }
 
   has(vaultId: string, sha256: string): Promise<boolean> {

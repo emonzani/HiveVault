@@ -28,6 +28,13 @@ async function app(): Promise<FastifyInstance> {
     rateLimitPerMin: 1000,
     loginRateLimitPerMin: 1000,
     bodyTimeoutMs: 300,
+    uploadIdleMs: 300,
+  });
+  a.post("/api/upload", async (req) => {
+    const sizes: number[] = [];
+    for await (const part of req.parts()) if (part.type === "file") sizes.push((await part.toBuffer()).length);
+    await new Promise((r) => setTimeout(r, 700)); // work after the body: longer than the idle time
+    return { sizes };
   });
   a.post("/api/probe", async (req) => ({ body: req.body ?? null }));
   open.push(a);
@@ -96,6 +103,18 @@ describe("request bodies", () => {
       expect(r.ms).toBeGreaterThanOrEqual(250);
     }
     expect(a.server.requestTimeout).toBeGreaterThan(0);
+  });
+
+  it("closes an upload that stops in the middle of a file, and waits for the work after a whole one", async () => {
+    const a = await app();
+    await a.listen({ host: "127.0.0.1", port: 0 });
+    const port = (a.server.address() as AddressInfo).port;
+    const body = '--b\r\nContent-Disposition: form-data; name="file"; filename="a.txt"\r\n\r\ntesto';
+    const head = (length: number) => `POST /api/upload HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer cb_test\r\nContent-Type: multipart/form-data; boundary=b\r\nContent-Length: ${length}\r\n\r\n`;
+    const cut = await raw(port, head(5000) + body);
+    expect(cut.closed).toBe(true);
+    const whole = `${body}\r\n--b--\r\n`;
+    expect((await raw(port, head(Buffer.byteLength(whole)) + whole, 2000)).answer).toContain('{"sizes":[5]}');
   });
 
   it("reads only a small body on the login routes", async () => {

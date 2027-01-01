@@ -3,7 +3,7 @@
  * panels, Prometheus `/metrics`, tasks, sources, models, settings, vault backup and restore.
  * Everything here is for administrators (`admin.ops`); every change is audited at once.
  */
-import { mkdtemp, readdir, readFile, rm, stat, writeFile, mkdir } from "node:fs/promises";
+import { chmod, mkdtemp, readdir, readFile, rm, stat, writeFile, mkdir } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { FastifyInstance, FastifyRequest } from "fastify";
@@ -628,8 +628,11 @@ export function opsRoutes(app: FastifyInstance, d: OpsDeps): void {
       await walk(tmp);
       const buf = await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE", compressionOptions: { level: 6 } });
       const file = `${v.slug}-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.zip`;
-      await mkdir(path.join(d.dataDir, "exports"), { recursive: true });
-      await writeFile(path.join(d.dataDir, "exports", file), buf);
+      // readable text of the vault: for the user of the service only, also in a folder made by an earlier version
+      const dir = path.join(d.dataDir, "exports");
+      await mkdir(dir, { recursive: true, mode: 0o700 });
+      await chmod(dir, 0o700);
+      await writeFile(path.join(dir, file), buf, { mode: 0o600 });
       await audit(req, "admin.vault.export", v.id, { pages: r.pages, bytes: buf.length, file });
       reply.header("content-type", "application/zip").header("content-disposition", `attachment; filename="${file}"`).header("cache-control", "no-store");
       return reply.send(buf);

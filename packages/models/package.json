@@ -9,6 +9,6 @@
   },
   "dependencies": {
     "@cb/shared": "0.0.1",
-    "undici": "^7.30.1"
+    "undici": "^7.30.4"
   }
 }

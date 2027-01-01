@@ -2,13 +2,14 @@
 // unsupported format is returned as a value: an error loses its class between processes.
 import { Worker } from "node:worker_threads";
 import { parseFile } from "./index.ts";
+import { excelWasRead } from "./formats/tabular.ts";
 import { renderPdfPages } from "./render.ts";
 import { UnsupportedFormatError, type Attachment } from "./types.ts";
 
 /** `memoryMb`: the process ends when it holds more. */
 export type Task = { memoryMb: number; data: Uint8Array } & ({ op: "parse"; name: string; maxChars?: number } | { op: "render"; pages: number[]; scale?: number });
 type End = { value: unknown } | { unsupported: string } | { error: string };
-/** Attachments first, one message each; then the end of the task. `heavy`: the process still holds much memory. */
+/** Attachments first, one message each; then the end of the task. `heavy`: the process ends after it (much memory held, or a workbook read). */
 export type Reply = { attachment: Omit<Attachment, "data"> & { data: Uint8Array } } | (End & { heavy: boolean });
 
 // The memory of the whole process (heap, byte arrays, native images) is checked by a thread of its
@@ -46,7 +47,9 @@ async function run(task: Task): Promise<End> {
 process.on("message", async (task: Task) => {
   allow(task.memoryMb);
   const end = await run(task);
-  const heavy = process.memoryUsage.rss() > (task.memoryMb * 1024 ** 2) / 2;
+  // exceljs lets a workbook write on the shared prototypes (CVE-2026-128336, 128337): the process that
+  // read one does not read the file of somebody else
+  const heavy = excelWasRead() || process.memoryUsage.rss() > (task.memoryMb * 1024 ** 2) / 2;
   allow(0); // before the answer: the next task may arrive right after it
   await reply({ ...end, heavy }).catch(() => process.exit(1));
 });

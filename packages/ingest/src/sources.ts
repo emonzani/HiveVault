@@ -70,8 +70,11 @@ const MAIL_FILE = /\.(?:eml|msg|mbox|pst|ost)$/i;
 
 /** Max nesting of attachments (an email with a ZIP with an email with ...). */
 export const MAX_DEPTH = 4;
-/** Most that one uploaded file may become (archives, mailboxes, attachments, at every level): files and bytes. */
-export const TREE_LIMITS = { files: 200_000, bytes: 10 * 1024 ** 3 };
+/**
+ * Most that one uploaded file may become (archives, mailboxes, attachments, at every level): files,
+ * bytes, and the time to read the slow ones (more than 10 s each).
+ */
+export const TREE_LIMITS = { files: 200_000, bytes: 10 * 1024 ** 3, ms: 60 * 60_000 };
 
 export class SourceStore {
   constructor(
@@ -176,15 +179,15 @@ export class SourceStore {
   }
 
   /** The first ancestor of `id` with the files and bytes its tree has produced so far (itself included). */
-  async tree(id: string): Promise<{ root: string; files: number; bytes: number }> {
-    const [r] = await this.sql<{ root: string; files: number; bytes: string }[]>`
+  async tree(id: string): Promise<{ root: string; files: number; bytes: number; ms: number }> {
+    const [r] = await this.sql<{ root: string; files: number; bytes: string; ms: string }[]>`
       with recursive up(id, parent_id, d) as (
         select id, parent_id, 0 from sources where id = ${id}
         union all select s.id, s.parent_id, up.d + 1 from sources s join up on s.id = up.parent_id where up.d < 20)
       select s.id as root, 1 + coalesce((s.meta->'tree'->>'files')::int, 0) as files,
-             s.size + coalesce((s.meta->'tree'->>'bytes')::bigint, 0) as bytes
+             s.size + coalesce((s.meta->'tree'->>'bytes')::bigint, 0) as bytes, coalesce((s.meta->'tree'->>'ms')::bigint, 0) as ms
       from up join sources s on s.id = up.id order by up.d desc limit 1`;
-    return { root: r?.root ?? id, files: r?.files ?? 1, bytes: Number(r?.bytes ?? 0) };
+    return { root: r?.root ?? id, files: r?.files ?? 1, bytes: Number(r?.bytes ?? 0), ms: Number(r?.ms ?? 0) };
   }
 
   /**
@@ -193,9 +196,17 @@ export class SourceStore {
    */
   async growTree(root: string, files: number, bytes: number): Promise<void> {
     await this.sql`
-      update sources set meta = meta || jsonb_build_object('tree', jsonb_build_object(
+      update sources set meta = meta || jsonb_build_object('tree', coalesce(meta->'tree', '{}') || jsonb_build_object(
         'files', coalesce((meta->'tree'->>'files')::int, 0) + ${files}::int,
         'bytes', coalesce((meta->'tree'->>'bytes')::bigint, 0) + ${bytes}::bigint))
+      where id = ${root}`;
+  }
+
+  /** Adds the time taken to read a file of the tree of `root`. */
+  async spend(root: string, ms: number): Promise<void> {
+    await this.sql`
+      update sources set meta = meta || jsonb_build_object('tree', coalesce(meta->'tree', '{}') || jsonb_build_object(
+        'ms', greatest(0, coalesce((meta->'tree'->>'ms')::bigint, 0) + ${Math.round(ms)}::bigint)))
       where id = ${root}`;
   }
 

@@ -86,6 +86,8 @@ export interface HttpOptions {
   secureCookies: boolean;
   hsts: boolean;
   bodyTimeoutMs: number;
+  /** Time an upload may stay without new bytes. */
+  uploadIdleMs: number;
   /** Serve the web app: unknown GET paths outside /api return index.html. */
   spa?: boolean;
   /** Bearer token of the Prometheus scraper: accepted only at GET /metrics. */
@@ -134,6 +136,14 @@ export function installHttp(app: FastifyInstance, auth: AuthService, o: HttpOpti
         if (req.raw.complete === false) req.raw.destroy();
       }, o.bodyTimeoutMs).unref();
       req.raw.once("close", () => clearTimeout(timer));
+    }
+    // An upload may take long, but not stand still: one cut in the middle would keep its files open
+    if (hasBody(req) && req.headers["content-type"]?.startsWith("multipart/")) {
+      req.raw.socket?.setTimeout?.(o.uploadIdleMs);
+      // (a listener here also keeps Node from closing a connection whose upload is complete)
+      reply.raw.on("timeout", () => {
+        if (!req.raw.complete) req.raw.destroy(new Error("upload stopped"));
+      });
     }
     // Compressed requests are not accepted (see app.ts)
     const encoding = req.headers["content-encoding"];

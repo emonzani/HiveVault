@@ -5,8 +5,10 @@
  */
 import { lookup } from "node:dns/promises";
 import { EXTRACT_POOL, LlamaEndpoint, LocalModelSupervisor, type ModelsRuntime } from "@cb/models";
-import { isPrivateAddress, type EgressGuard, type ModelsConfig } from "@cb/shared";
+import { createLogger, isPrivateAddress, type EgressGuard, type ModelsConfig } from "@cb/shared";
 import type { LocalModelSettings, RemoteEndpointSetting, Settings } from "./settings.ts";
+
+const log = createLogger("models.admin");
 
 export class ModelsAdminError extends Error {}
 
@@ -22,7 +24,34 @@ export class ModelsAdmin {
     private readonly apiKey?: string,
     /** Configuration of .env: needed to rebuild a .env endpoint at a new address. */
     private readonly cfg?: ModelsConfig,
+    /** MODELS_ALLOWED_HOSTS: "host" or "host:port" the console may use, besides the hosts of .env. */
+    private readonly allowedHosts: string[] = [],
   ) {}
+
+  /**
+   * The text of every document goes to the model servers, also the personal ones: which machines may
+   * read them is a choice of who manages the server (.env), not of an administrator of the console.
+   */
+  private hostAllowed(url: string): boolean {
+    const hosts = (u: string) => {
+      try {
+        const x = new URL(u);
+        const name = x.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+        return { name, full: `${name}:${x.port || (x.protocol === "https:" ? "443" : "80")}` };
+      } catch {
+        return null;
+      }
+    };
+    const h = hosts(url);
+    if (!h) return false;
+    const c = this.cfg;
+    const env = c ? [c.chat.url, ...c.chat.extractUrls, ...c.embed.remoteUrls, ...c.rerank.remoteUrls, ...c.ocr.remoteUrls, ...c.ocr.doclingUrls] : [];
+    if (env.some((u) => hosts(u)?.name === h.name)) return true;
+    return this.allowedHosts.some((a) => {
+      const v = a.trim().toLowerCase();
+      return v === h.name || v === h.full;
+    });
+  }
 
   /**
    * Brings the dispatcher in line with the stored settings: at startup, after a change made here,
@@ -44,7 +73,8 @@ export class ModelsAdmin {
   private async syncNow(): Promise<void> {
     const dispatcher = this.runtime.dispatcher;
     const eps = dispatcher.snapshot().endpoints;
-    const remote = this.settings.get("models.remote");
+    // an address stored before the list changed is not used any more
+    const remote = this.settings.get("models.remote").filter((r) => this.hostAllowed(r.url) || void log.warn("model server not used: its host is not in MODELS_ALLOWED_HOSTS", { id: r.id }));
     for (const r of remote) {
       const cur = eps.find((e) => e.id === r.id);
       if (cur && trimUrl(cur.url) === trimUrl(r.url)) continue;
@@ -59,7 +89,8 @@ export class ModelsAdmin {
     for (const e of eps) {
       const envUrl = e.origin === "remote" ? this.envUrl(e.id) : undefined;
       if (envUrl === undefined) continue;
-      const want = trimUrl(overrides[e.id] ?? envUrl);
+      const own = overrides[e.id];
+      const want = trimUrl(own && this.hostAllowed(own) ? own : envUrl);
       if (trimUrl(e.url) !== want) this.replaceEnvEndpoint(e.id, want);
     }
     const local = this.settings.get("models.local");
@@ -213,6 +244,7 @@ export class ModelsAdmin {
       throw new ModelsAdminError("Indirizzo non valido.");
     }
     if (!/^https?:$/.test(u.protocol)) throw new ModelsAdminError("Solo indirizzi http o https.");
+    if (!this.hostAllowed(url)) throw new ModelsAdminError("Host non ammesso: chi gestisce il server lo aggiunge a MODELS_ALLOWED_HOSTS nel file .env, perché riceverà il testo dei documenti.");
     // invariant 1: the text of the documents goes to model servers of the company network only
     const host = u.hostname.replace(/^\[|\]$/g, "");
     let addrs: { address: string }[];

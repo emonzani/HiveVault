@@ -25,7 +25,7 @@ export interface EgressOptions {
   onBlocked?: (e: { host: string; port: number; stack?: string }) => void;
 }
 
-const LOOPBACK = (h: string) => h === "localhost" || h === "::1" || h === "[::1]" || /^127\./.test(h) || h === "0:0:0:0:0:0:0:1";
+const LOOPBACK = (h: string) => h === "localhost" || h === "::1" || h === "[::1]" || h === "0:0:0:0:0:0:0:1" || (net.isIPv4(h) && h.startsWith("127.")); // not a name as 127.example.org
 
 export class EgressBlockedError extends Error {
   readonly code = "EGRESS_BLOCKED";
@@ -226,7 +226,35 @@ function privateLookup(hostname: string, options: dns.LookupOptions, cb: (err: E
   });
 }
 
+/** Special ranges that are neither private nor public hosts (IANA registries): protocols, tests, documentation, Teredo. */
+const SPECIAL = new net.BlockList();
+for (const [a, n] of [["192.0.0.0", 24], ["192.0.2.0", 24], ["192.88.99.0", 24], ["198.18.0.0", 15], ["198.51.100.0", 24], ["203.0.113.0", 24]] as const) SPECIAL.addSubnet(a, n);
+for (const [a, n] of [["2001::", 23], ["2001:db8::", 32], ["3fff::", 20]] as const) SPECIAL.addSubnet(a, n, "ipv6");
+
+let internal = new net.BlockList();
+const within = (list: net.BlockList, ip: string): boolean => {
+  const addr = ip.replace(/%.*$/, "");
+  const family = net.isIP(addr);
+  return family !== 0 && list.check(addr, family === 6 ? "ipv6" : "ipv4");
+};
+
+/**
+ * Networks of the company with global addresses (INTERNAL_NETWORKS, "2a01:db8:12::/48"): a link
+ * never reaches them, and a "private only" host may be there. Throws on a value that is not a network.
+ */
+export function setInternalNetworks(cidrs: string[]): void {
+  const list = new net.BlockList();
+  for (const c of cidrs) {
+    const [addr = "", bits = ""] = c.trim().split("/");
+    const family = net.isIP(addr);
+    if (!family || !/^\d{1,3}$/.test(bits) || Number(bits) > (family === 6 ? 128 : 32)) throw new Error(`INTERNAL_NETWORKS: "${c}" is not a network (address/bits)`);
+    list.addSubnet(addr, Number(bits), family === 6 ? "ipv6" : "ipv4");
+  }
+  internal = list;
+}
+
 export function isPrivateAddress(ip: string): boolean {
+  if (within(internal, ip)) return true;
   const v4 = ip.replace(/^::ffff:/, "");
   if (net.isIPv4(v4)) {
     const [a, b] = v4.split(".").map(Number) as [number, number];
@@ -248,9 +276,10 @@ export function isPrivateAddress(ip: string): boolean {
  */
 export function isNonPublicAddress(ip: string): boolean {
   const n = ipv6Groups(ip);
-  if (!n) return isPrivateAddress(ip);
+  if (!n) return isPrivateAddress(ip) || within(SPECIAL, ip);
   const v4 = embeddedIPv4(n);
-  return v4 ? isPrivateAddress(v4) : (n[0]! & 0xe000) !== 0x2000;
+  if (v4) return isPrivateAddress(v4) || within(SPECIAL, v4);
+  return within(internal, ip) || within(SPECIAL, ip) || (n[0]! & 0xe000) !== 0x2000;
 }
 
 /** The eight groups of an IPv6 address in any textual form, else undefined. */

@@ -95,14 +95,24 @@ export function createModelsRuntime(cfg: ModelsConfig, o: { gate?: ConcurrencyGa
         offHours: cfg.local.offHours,
         extraArgs: cfg.local.extraArgs,
       });
-      const ep = new LlamaEndpoint({ id: `local-${kind}`, kind, origin: "local", url: sup.url, slots: kind === "embed" ? 4 : 2 });
+      // looked up at every call: the console replaces the supervisors in this list
+      const current = () => supervisors.find((s) => s.spec.kind === kind);
+      const ep = new LlamaEndpoint({
+        id: `local-${kind}`,
+        kind,
+        origin: "local",
+        url: sup.url,
+        slots: kind === "embed" ? 4 : 2,
+        apiKey: () => current()?.apiKey,
+        ready: () => current()?.usable === true,
+      });
+      supervisors.push(sup);
       add(ep);
       // When the process becomes healthy again, the dispatcher re-reads its identity.
       sup.on("status", (s) => {
         if (s === "running") void dispatcher.recheck(ep.id);
       });
       sup.start();
-      supervisors.push(sup);
     }
   }
 

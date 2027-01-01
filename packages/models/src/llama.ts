@@ -21,7 +21,10 @@ export interface LlamaEndpointOptions {
   origin: EndpointOrigin;
   url: string;
   slots?: number;
-  apiKey?: string;
+  /** A function: read at every request (the key of a local process changes with the process). */
+  apiKey?: string | (() => string | undefined);
+  /** False: no request leaves. A local process that is not ours, or not verified yet, gets no text. */
+  ready?: () => boolean;
   timeoutMs?: number;
   /** Values for chat requests. */
   maxTokens?: number;
@@ -72,7 +75,8 @@ export class LlamaEndpoint implements Endpoint {
   readonly origin: EndpointOrigin;
   readonly url: string;
   readonly slots: number;
-  private readonly apiKey: string | undefined;
+  private readonly apiKey: () => string | undefined;
+  private readonly ready: () => boolean;
   private readonly timeoutMs: number;
   private readonly maxTokens: number;
   private readonly temperature: number;
@@ -91,7 +95,9 @@ export class LlamaEndpoint implements Endpoint {
     this.origin = o.origin;
     this.url = o.url.replace(/\/+$/, "");
     this.slots = o.slots ?? 1;
-    this.apiKey = o.apiKey || undefined;
+    const key = o.apiKey;
+    this.apiKey = typeof key === "function" ? key : () => key || undefined;
+    this.ready = o.ready ?? (() => true);
     this.timeoutMs = o.timeoutMs ?? 120_000;
     this.maxTokens = o.maxTokens ?? 4096;
     this.temperature = o.temperature ?? 0.2;
@@ -100,12 +106,14 @@ export class LlamaEndpoint implements Endpoint {
   }
 
   private async request<T>(path: string, init: { method?: string; body?: unknown }, signal?: AbortSignal, timeoutMs = this.timeoutMs): Promise<T> {
+    if (!this.ready()) throw new EndpointError(`${this.id}: the local process is not running`);
+    const key = this.apiKey();
     const timeout = AbortSignal.timeout(timeoutMs);
     const res = await fetch(this.url + path, {
       method: init.method ?? (init.body === undefined ? "GET" : "POST"),
       headers: {
         "content-type": "application/json",
-        ...(this.apiKey ? { authorization: `Bearer ${this.apiKey}` } : {}),
+        ...(key ? { authorization: `Bearer ${key}` } : {}),
       },
       body: init.body === undefined ? undefined : JSON.stringify(init.body),
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,

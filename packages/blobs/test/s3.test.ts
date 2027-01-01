@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, readdir } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -96,6 +96,19 @@ describe("S3BlobStore", () => {
     await expect(readAll(await store.get("v1", sha256))).rejects.toThrow();
     s3.objects.set(key, bytes.subarray(0, 20));
     await expect(readAll(await store.get("v1", sha256))).rejects.toThrow(/truncated/);
+  });
+
+  it("refuses another blob of the vault in place of the one asked for, and leaves no temporary file", async () => {
+    const s3 = new FakeS3();
+    const mine = await mkdtemp(path.join(tmp, "swap-"));
+    const store = new S3BlobStore(s3, "brain", master, { tmpDir: mine });
+    const a = await store.put("v1", "contratto vero");
+    const [keyA] = [...s3.objects.keys()];
+    await store.put("v1", "altro contratto");
+    const other = [...s3.objects].find(([k]) => k !== keyA)![1];
+    s3.objects.set(keyA!, other);
+    await expect(readAll(await store.get("v1", a.sha256))).rejects.toThrow(/not the one of its name/);
+    expect(await readdir(mine)).toEqual([]);
   });
 
   it("reads the blobs of the file store after a copy (same names, same bytes)", async () => {

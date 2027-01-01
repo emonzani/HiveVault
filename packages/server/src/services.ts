@@ -10,7 +10,7 @@ import { Compiler, ConnectorService, defineConnectorTask, defineIdleCompileTask,
 import { MetricsService } from "@cb/metrics";
 import { createModelsRuntime, EXTRACT_POOL, type ModelsRuntime } from "@cb/models";
 import { PARSER_VERSIONS, ParserPool } from "@cb/parsers";
-import { createLogger, databaseUrl, EgressGuard, loadModelsConfig, metrics as registry } from "@cb/shared";
+import { createLogger, databaseUrl, EgressGuard, loadModelsConfig, metrics as registry, setInternalNetworks } from "@cb/shared";
 import { TaskEngine } from "@cb/tasks";
 import type { ServerConfig } from "./config.ts";
 import { defineDigestTask, smtpMailer, type Mailer } from "./digest.ts";
@@ -73,6 +73,7 @@ export async function createServices(cfg: ServerConfig, o: { models?: boolean; w
 
   // Outgoing connections: database, model servers and configured hosts only (invariant 1).
   let auth: AuthService | undefined;
+  setInternalNetworks(cfg.internalNetworks);
   const egress = new EgressGuard({
     allow: cfg.egressAllow,
     onBlocked: (e) => {
@@ -128,7 +129,7 @@ export async function createServices(cfg: ServerConfig, o: { models?: boolean; w
   const embedConfigured = modelsCfg.offlineMode === "mock" || modelsCfg.local.enabled || modelsCfg.embed.remoteUrls.length > 0;
   const ingestTask = defineIngestTask({
     store,
-    parse: (data, name) => pool.parse(data, name),
+    parse: (data, name) => pool.parse(data, name, { wait: false }),
     indexer: () => (embedConfigured ? new EmbeddingIndexer(workerSql, models.dispatcher, { model: modelsCfg.embed.modelId }) : null),
     compiler,
     email: () => settings.get("privacy").emailIngest,
@@ -212,7 +213,7 @@ export async function createServices(cfg: ServerConfig, o: { models?: boolean; w
   });
   await connectors.syncEgress();
   const ingest = new IngestService(workerSql, store, engine, ingestTask, egress, { compileUploads: cfg.compileUploads });
-  const modelsAdmin = new ModelsAdmin(models, settings, egress, modelsCfg.apiKey || undefined, modelsCfg);
+  const modelsAdmin = new ModelsAdmin(models, settings, egress, modelsCfg.apiKey || undefined, modelsCfg, cfg.modelsAllowedHosts);
   const metricsService = new MetricsService(sql);
   registerCollectors(metricsService, { sql, models, dataDir: cfg.dataDir });
   if (o.workers) {

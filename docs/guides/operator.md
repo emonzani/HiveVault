@@ -25,7 +25,7 @@ Logs never contain secrets: tokens, codes, keys, and cookies are replaced with `
 | Original documents (encrypted) | `data/blobs/` | File copy using the company backup tool (already encrypted, including filenames: §4.4) |
 | Master key | `data/.master-key` | Offline copy, once (see installation, §5) |
 | Configuration | `.env` | Offline copy, after every change |
-| Vault exports | `data/exports/` | Optional: readable Markdown without the server |
+| Vault exports | `data/exports/` | Optional: readable Markdown without the server. Only the service user can read the folder. Delete the files that you do not need |
 
 ### 2.2 pgBackRest
 

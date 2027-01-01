@@ -1,5 +1,8 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { EventEmitter } from "node:events";
+import { readFile } from "node:fs/promises";
+import net from "node:net";
 import { setPriority, constants as osConstants } from "node:os";
 import { createLogger } from "@cb/shared";
 import type { LocalSchedule } from "@cb/shared";
@@ -7,7 +10,10 @@ import type { LocalSchedule } from "@cb/shared";
 /**
  * Supervises one local llama-server process (local mode, D10).
  *
- * - Listens on 127.0.0.1 only.
+ * - Listens on 127.0.0.1 only, with a random key of its own (LLAMA_API_KEY in its environment: the
+ *   command line is visible to the other users of the host).
+ * - Another process may sit on the port and read the documents: the process starts only when the
+ *   port is free, and on Linux it counts as running only while the socket belongs to our user.
  * - CPU only (`--n-gpu-layers 0`), thread limit, low process priority: Postgres and
  *   interactive search stay responsive while embeddings run.
  * - Health check every `healthIntervalMs`; restart with exponential backoff when the
@@ -84,8 +90,40 @@ export function buildLlamaArgs(spec: LocalProcessSpec): string[] {
   return [...args, ...(spec.extraArgs ?? [])];
 }
 
+/** Nothing listens on the port of 127.0.0.1 now. */
+function portFree(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const s = net.createServer();
+    s.once("error", () => resolve(false));
+    s.listen({ port, host: "127.0.0.1", exclusive: true }, () => s.close(() => resolve(true)));
+  });
+}
+
+/** The user ids with a listening socket on `port`, from the text of /proc/net/tcp. */
+export function listenerUids(table: string, port: number): number[] {
+  const hex = port.toString(16).toUpperCase().padStart(4, "0");
+  return table
+    .split("\n")
+    .map((l) => l.trim().split(/\s+/))
+    .filter((f) => f[3] === "0A" && f[1]?.endsWith(`:${hex}`))
+    .map((f) => Number(f[7]));
+}
+
+/** Linux: every listener on the port is of our user. Elsewhere there is no cheap way to know: true. */
+async function portIsOurs(port: number): Promise<boolean> {
+  if (process.platform !== "linux") return true;
+  const tables = await Promise.all(["/proc/net/tcp", "/proc/net/tcp6"].map((f) => readFile(f, "utf8").catch(() => "")));
+  const uids = tables.flatMap((t) => listenerUids(t, port));
+  return uids.length > 0 && uids.every((u) => u === process.getuid!());
+}
+
 export class LocalModelSupervisor extends EventEmitter {
   readonly url: string;
+  /** Key of the process, new for every supervisor. */
+  readonly apiKey = randomBytes(24).toString("hex");
+  private spawning: Promise<void> | undefined;
+  /** The process that answered on a port of ours. */
+  private verified: ChildProcess | undefined;
   private child: ChildProcess | undefined;
   private status: ProcessStatus = "stopped";
   private restarts = 0;
@@ -119,6 +157,11 @@ export class LocalModelSupervisor extends EventEmitter {
     };
   }
 
+  /** The process is alive and it is the one on the port: texts may go to it. */
+  get usable(): boolean {
+    return !!this.child && this.child === this.verified && this.child.exitCode === null && this.child.signalCode === null;
+  }
+
   /** Starts supervision. Depending on the schedule the process starts now or later. */
   start(): void {
     this.wanted = true;
@@ -140,7 +183,7 @@ export class LocalModelSupervisor extends EventEmitter {
   async ensureRunning(timeoutMs = this.spec.startTimeoutMs ?? 120_000): Promise<void> {
     this.lastUse = Date.now();
     if (this.status === "running") return;
-    if (!this.child) this.spawnChild();
+    if (!this.child) await this.spawnChild();
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       if (await this.healthy()) {
@@ -182,7 +225,7 @@ export class LocalModelSupervisor extends EventEmitter {
     }
     if (!this.child) {
       if (this.status === "backoff") return; // restart timer pending
-      this.spawnChild();
+      await this.spawnChild();
       return;
     }
     if (await this.healthy()) {
@@ -207,18 +250,39 @@ export class LocalModelSupervisor extends EventEmitter {
   }
 
   private async healthy(): Promise<boolean> {
+    // an answer on the port is not enough: it may come from another process
+    const child = this.child;
+    if (!child || child.exitCode !== null) return false;
     try {
+      if (!(await portIsOurs(this.spec.port))) {
+        this.verified = undefined;
+        return false;
+      }
       const r = await fetch(`${this.url}/health`, { signal: AbortSignal.timeout(2000) });
-      return r.ok;
+      if (!r.ok || this.child !== child) return false;
+      this.verified = child;
+      return true;
     } catch {
       return false;
     }
   }
 
-  private spawnChild(): void {
+  /** One start at a time. Does not start while something else holds the port. */
+  private spawnChild(): Promise<void> {
+    return (this.spawning ??= (async () => {
+      const free = await portFree(this.spec.port);
+      if (this.child || (!this.wanted && this.timer)) return;
+      if (free) return this.launch();
+      this.lastError = `port ${this.spec.port} is used by another process`;
+      this.log.error("port in use: not starting", { port: this.spec.port });
+      if (this.wanted) this.scheduleRestart();
+    })().finally(() => (this.spawning = undefined)));
+  }
+
+  private launch(): void {
     const args = buildLlamaArgs(this.spec);
     this.log.info("starting", { bin: this.spec.bin, port: this.spec.port, threads: this.spec.threads });
-    const child = spawn(this.spec.bin, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+    const child = spawn(this.spec.bin, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true, env: { ...process.env, LLAMA_API_KEY: this.apiKey } });
     this.child = child;
     this.startedAt = Date.now();
     this.failedChecks = 0;

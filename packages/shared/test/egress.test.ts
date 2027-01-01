@@ -2,7 +2,7 @@ import dns from "node:dns";
 import http from "node:http";
 import net from "node:net";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { EgressGuard, isNonPublicAddress, isPrivateAddress } from "../src/index.ts";
+import { EgressGuard, isNonPublicAddress, isPrivateAddress, setInternalNetworks } from "../src/index.ts";
 
 const blocked: string[] = [];
 const guard = new EgressGuard({ allow: ["db.interno.example"], onBlocked: (e) => blocked.push(`${e.host}:${e.port}`) });
@@ -23,6 +23,26 @@ describe("EgressGuard", () => {
   it("lets loopback through", async () => {
     expect(await (await fetch(`http://127.0.0.1:${port}/`)).text()).toBe("ok");
     expect(await (await fetch(`http://localhost:${port}/`)).text()).toBe("ok");
+  });
+
+  it("loopback is an address, not a name that starts with 127.", () => {
+    expect(guard.isAllowed("127.0.0.1", 80)).toBe(true);
+    expect(guard.isAllowed("127.evil.example", 80)).toBe(false);
+    expect(guard.isAllowed("127.0.0.1.evil.example", 80)).toBe(false);
+  });
+
+  it("special ranges and the networks of the company are not public", () => {
+    for (const ip of ["198.18.0.1", "192.0.0.8", "203.0.113.7", "2001::1", "2001:db8::1", "::ffff:198.18.0.1"]) expect(isNonPublicAddress(ip), ip).toBe(true);
+    for (const ip of ["8.8.8.8", "2a01:db8:12::1", "2606:4700::1111"]) expect(isNonPublicAddress(ip), ip).toBe(false);
+    setInternalNetworks(["2a01:db8:12::/48", "9.9.0.0/16"]);
+    try {
+      for (const ip of ["2a01:db8:12::1", "9.9.1.1", "::ffff:9.9.1.1"]) expect(isNonPublicAddress(ip), ip).toBe(true);
+      expect(isPrivateAddress("9.9.1.1")).toBe(true);
+      expect(isNonPublicAddress("2a01:db8:13::1")).toBe(false);
+      expect(() => setInternalNetworks(["azienda.example"])).toThrow(/INTERNAL_NETWORKS/);
+    } finally {
+      setInternalNetworks([]);
+    }
   });
 
   it("blocks any other host, for fetch and for raw sockets, and reports it", async () => {

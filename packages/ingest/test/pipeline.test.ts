@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import http from "node:http";
+import { gzipSync } from "node:zlib";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -10,7 +11,7 @@ import { EmbeddingIndexer, PageStore, SearchEngine, VaultStore } from "@cb/brain
 import type { Sql } from "@cb/db";
 import { setupTestDb } from "@cb/db/testing";
 import { MockEndpoint, ModelDispatcher, MOCK_EMBED_MODEL, type ChatRequest } from "@cb/models";
-import { parseFile, UnsupportedFormatError } from "@cb/parsers";
+import { parseFile, ParserBusyError, UnsupportedFormatError } from "@cb/parsers";
 import { ulid } from "@cb/shared";
 import { TaskEngine } from "@cb/tasks";
 import { generateFormats } from "../../../bench/corpus/formats.ts";
@@ -304,6 +305,23 @@ describe("links", () => {
         s.writeHead(301, { location: "/articolo" });
         return s.end();
       }
+      if (q.url === "/gzip") {
+        s.writeHead(200, { "content-type": "text/plain", "content-encoding": "gzip" });
+        return s.end(gzipSync("testo compresso"));
+      }
+      if (q.url === "/bomba") {
+        s.writeHead(200, { "content-type": "text/plain", "content-encoding": "gzip" });
+        return s.end(gzipSync(Buffer.alloc(30 * 1024 ** 2)));
+      }
+      if (q.url === "/br") {
+        s.writeHead(200, { "content-type": "text/plain", "content-encoding": "br" });
+        return s.end("x");
+      }
+      if (q.url === "/tronco") {
+        s.writeHead(200, { "content-type": "text/plain", "content-length": "1000" });
+        s.write("inizio");
+        return setTimeout(() => s.destroy(), 50);
+      }
       s.writeHead(200, { "content-type": "text/html" });
       s.end(`<html><head><title>Articolo ${run}</title></head><body><article><h1>Articolo</h1><p>${"Contenuto importante dell'articolo. ".repeat(20)}</p></article></body></html>`);
     });
@@ -312,6 +330,11 @@ describe("links", () => {
     const f = await fetchLink(`http://127.0.0.1:${port}/vecchio`, undefined, { allowPrivate: true });
     expect(f.url).toBe(`http://127.0.0.1:${port}/articolo`);
     expect(f.name).toBe("articolo.html");
+    const get = (p: string) => fetchLink(`http://127.0.0.1:${port}${p}`, undefined, { allowPrivate: true });
+    expect((await get("/gzip")).data.toString()).toBe("testo compresso");
+    await expect(get("/bomba")).rejects.toThrow(/20 MB/);
+    await expect(get("/br")).rejects.toThrow(/compressione/);
+    await expect(get("/tronco")).rejects.toThrow();
     await new Promise((r) => server.close(r));
   });
 });
@@ -355,6 +378,50 @@ describe("sources after a failure or a change", () => {
       await own.stop();
     }
   });
+
+  db()("a file that waits for its turn gives the worker back; an archive too slow in all stops", async () => {
+    const v = await vault("ing-turn");
+    const order: string[] = [];
+    let busy = 2;
+    const queued = defineIngestTask({
+      store: store!,
+      parse: async (d, n) => {
+        if (n === "grande.txt" && busy-- > 0) throw new ParserBusyError();
+        order.push(n);
+        return parseFile(d, n);
+      },
+      indexer: () => null,
+      compiler: compiler!,
+      name: `ingest-busy-${run}`,
+      treeLimits: { files: 100, bytes: 1024 ** 3, ms: 1000 },
+    });
+    const own = new TaskEngine(sql!, { pollMs: 50, concurrency: 1 }).register(queued);
+    await own.start();
+    try {
+      const svc = new IngestService(sql!, store!, own, queued, undefined, { compileUploads: false });
+      const big = await svc.upload(v.id, Buffer.from(`grande ${run}`), "grande.txt", null, "system");
+      await svc.upload(v.id, Buffer.from(`piccolo ${run}`), "piccolo.txt", null, "system");
+      for (let i = 0; i < 100 && !order.length; i++) await new Promise((r) => setTimeout(r, 50));
+      expect(order).toEqual(["piccolo.txt"]);
+      const zip = new JSZip();
+      zip.file("dentro.txt", `dentro ${run}`);
+      const { source: z } = await store!.create(await zip.generateAsync({ type: "nodebuffer" }), { vaultId: v.id, name: "lento.zip", origin: "upload" }, "system");
+      await store!.spend(z.id, 5000);
+      const { source: child } = await store!.create(Buffer.from(`figlio ${run}`), { vaultId: v.id, name: "figlio.txt", origin: "attachment", parentId: z.id }, "system");
+      expect((await store!.tree(child.id)).ms).toBe(5000);
+      await own.submit(queued, { sourceId: child.id }, { requestId: `busy-${run}` });
+      for (let i = 0; i < 200 && (await store!.get(child.id))!.status !== "failed"; i++) await new Promise((r) => setTimeout(r, 50));
+      expect((await store!.get(child.id))!.error).toMatch(/tempo di lettura/);
+      await sql!`update tasks set run_after = now() where id = ${big.taskId}`;
+      for (let i = 0; i < 400 && !order.includes("grande.txt"); i++) {
+        await sql!`update tasks set run_after = now() where id = ${big.taskId} and status = 'sleeping'`;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      expect(order).toContain("grande.txt");
+    } finally {
+      await own.stop();
+    }
+  }, 60_000);
 
   db()("a file stopped for its time or memory is not tried again", async () => {
     const v = await vault("ing-stop");

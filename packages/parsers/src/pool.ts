@@ -21,6 +21,14 @@ const IDLE_MS = 60_000;
 /** Variables a child needs to run Node and find its temporary folder. */
 const CHILD_ENV = ["PATH", "Path", "HOME", "USERPROFILE", "SystemRoot", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL", "TZ", "LOG_LEVEL"];
 
+/** A large archive is being read, and the caller did not want to wait for it (`parse` with `wait: false`). */
+export class ParserBusyError extends Error {
+  constructor() {
+    super("another large archive is being read");
+    this.name = "ParserBusyError";
+  }
+}
+
 export interface PoolOptions {
   /** Parser processes at most. */
   threads?: number;
@@ -69,6 +77,7 @@ export class ParserPool {
   private closed = false;
   /** End of the last large archive in the queue. */
   private largeArchive: Promise<unknown> = Promise.resolve();
+  private largeWaiting = 0;
 
   constructor(o: PoolOptions = {}) {
     this.max = o.threads ?? Math.max(2, Math.min(8, availableParallelism() - 2));
@@ -77,14 +86,22 @@ export class ParserPool {
     this.maxChars = o.maxChars;
   }
 
-  async parse(data: Buffer, name: string): Promise<ParseResult> {
+  /**
+   * `wait: false`: a large archive that would wait for another one throws ParserBusyError at once.
+   * A task comes back later instead of holding its worker: a few slow files stopped every task.
+   */
+  async parse(data: Buffer, name: string, o: { wait?: boolean } = {}): Promise<ParseResult> {
     // "PK": archives and Office documents. One that may become very large waits for the others.
     const large = data[0] === 0x50 && data[1] === 0x4b && data.length > LARGE_ARCHIVE;
+    if (large && o.wait === false && this.largeWaiting > 0) throw new ParserBusyError();
     // the file itself, and what an archive may become, come on top of the memory for the work
     const memoryMb = this.memoryMb + Math.round((2 * data.length + (large ? 2 * archiveBudget(data.length) : 0)) / MB);
     const run = () => this.run({ op: "parse", data, name, memoryMb, ...(this.maxChars ? { maxChars: this.maxChars } : {}) }, name, parseTimeout(data.length, this.timeoutMs));
     const turn = large ? this.largeArchive.then(run) : run();
-    if (large) this.largeArchive = turn.catch(() => {});
+    if (large) {
+      this.largeWaiting++;
+      this.largeArchive = turn.catch(() => {}).finally(() => this.largeWaiting--);
+    }
     const { value, attachments } = await turn;
     return { ...(value as Omit<ParseResult, "attachments">), attachments };
   }

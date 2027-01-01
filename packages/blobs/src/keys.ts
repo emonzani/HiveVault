@@ -98,8 +98,10 @@ export async function encryptToFile(source: Readable, key: Buffer, file: string)
 /**
  * Decrypts a blob read as one stream from its start (an S3 object). The GCM tag is the last 16
  * bytes, so they are held back until the input ends; a changed or truncated blob fails at the end.
+ * `sha256`: the plaintext must have it, or another blob of the vault took the place of this one.
  */
-export function decryptStream(input: AsyncIterable<Buffer | Uint8Array>, key: Buffer, label: string): Readable {
+export function decryptStream(input: AsyncIterable<Buffer | Uint8Array>, key: Buffer, label: string, sha256?: string): Readable {
+  const hash = createHash("sha256");
   const out = new PassThrough();
   const run = async function* () {
     let head = Buffer.alloc(0);
@@ -119,12 +121,17 @@ export function decryptStream(input: AsyncIterable<Buffer | Uint8Array>, key: Bu
         const body = tail.subarray(0, tail.length - TAG_LEN);
         tail = Buffer.from(tail.subarray(tail.length - TAG_LEN));
         const plain = decipher.update(body);
-        if (plain.length) yield plain;
+        if (plain.length) {
+          hash.update(plain);
+          yield plain;
+        }
       }
     }
     if (!decipher || tail.length < TAG_LEN) throw new Error(`blob ${label} is truncated`);
     decipher.setAuthTag(tail);
     const last = decipher.final();
+    hash.update(last);
+    if (sha256 && hash.digest("hex") !== sha256) throw new Error(`blob ${label}: the content is not the one of its name`);
     if (last.length) yield last;
   };
   pipeline(run, out).catch((err) => out.destroy(err));

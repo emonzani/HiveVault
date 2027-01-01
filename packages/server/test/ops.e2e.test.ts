@@ -1,7 +1,7 @@
 // Console operations over HTTP: metrics, stats panels, Prometheus, tasks, sources, models,
 // settings, backup. Every stats query runs against the real schema.
 import { randomBytes } from "node:crypto";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -58,7 +58,7 @@ const app: FastifyInstance | undefined = sql
       search: new SearchEngine(sql, dispatcher, { dims: DIMS, embedModel: MOCK_EMBED_MODEL }),
       secureCookies: false,
       loginRateLimitPerMin: 10_000,
-      ops: { metrics: metricsService!, engine: engine!, pages: pages!, models: new ModelsAdmin(runtime, settings!, null, undefined, envCfg), settings: settings!, dataDir, blobs, metricsToken: TOKEN },
+      ops: { metrics: metricsService!, engine: engine!, pages: pages!, models: new ModelsAdmin(runtime, settings!, null, undefined, envCfg, ["192.168.250.251:9", "192.168.250.252", "8.8.8.8", "8.8.4.4"]), settings: settings!, dataDir, blobs, metricsToken: TOKEN },
     })
   : undefined;
 afterAll(async () => {
@@ -186,6 +186,12 @@ describe("ops API", () => {
     const pub = await admin.call("POST", "/api/admin/models/remote", { kind: "embed", url: "http://8.8.8.8:8080" });
     expect(pub.statusCode).toBe(400);
     expect(pub.json().error.message).toContain("rete aziendale");
+    // who may read the documents is decided in .env, not in the console
+    for (const url of ["http://192.168.250.249:9", "http://192.168.250.251:10"]) {
+      const other = await admin.call("POST", "/api/admin/models/remote", { kind: "embed", url });
+      expect(other.statusCode, url).toBe(400);
+      expect(other.json().error.message).toContain("MODELS_ALLOWED_HOSTS");
+    }
     const lan = await admin.call("POST", "/api/admin/models/remote", { kind: "embed", url: "http://192.168.250.250:9" });
     expect(lan.statusCode).toBe(200);
     const moved = await admin.call("PATCH", `/api/admin/models/remote/${lan.json().id}`, { url: "http://192.168.250.251:9" });
@@ -298,7 +304,13 @@ describe("ops API", () => {
     expect(exp.headers["content-type"]).toBe("application/zip");
     const zip = await JSZip.loadAsync(exp.rawPayload);
     expect(Object.keys(zip.files).some((f) => f.endsWith(".md"))).toBe(true);
-    expect((await admin.call("GET", "/api/admin/backup")).json().exports.length).toBeGreaterThan(0);
+    const saved = (await admin.call("GET", "/api/admin/backup")).json().exports;
+    expect(saved.length).toBeGreaterThan(0);
+    // readable text: nobody else on the host opens it (Windows has no such permissions)
+    if (process.platform !== "win32") {
+      expect(statSync(path.join(dataDir, "exports")).mode & 0o777).toBe(0o700);
+      expect(statSync(path.join(dataDir, "exports", saved[0].file)).mode & 0o777).toBe(0o600);
+    }
 
     const target = await vaults!.create({ kind: "cell", slug: `oi-${run}`, name: "I" });
     const boundary = `----cb${run}`;

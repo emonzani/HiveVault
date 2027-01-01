@@ -62,6 +62,8 @@ export interface AppDeps {
   trustProxy?: string[];
   /** Time for the body of a request that is not an upload (tests shorten it). */
   bodyTimeoutMs?: number;
+  /** Time an upload may stay without new bytes (default 2 minutes; tests shorten it). */
+  uploadIdleMs?: number;
   logger?: boolean;
   https?: { cert: Buffer; key: Buffer } | null;
   /** Built web app (packages/web/dist): served at / with a fallback to index.html. */
@@ -91,6 +93,7 @@ export async function buildApp(d: AppDeps): Promise<FastifyInstance> {
   installHttp(app, d.auth, {
     spa,
     bodyTimeoutMs: d.bodyTimeoutMs ?? BODY_TIMEOUT_MS,
+    uploadIdleMs: d.uploadIdleMs ?? 120_000,
     rateLimitPerMin: d.rateLimitPerMin ?? 600,
     loginRateLimitPerMin: d.loginRateLimitPerMin ?? 20,
     ...(d.rateCounter ? { rateCounter: d.rateCounter } : {}),

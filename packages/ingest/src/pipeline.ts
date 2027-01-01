@@ -14,7 +14,7 @@
 import { createHash } from "node:crypto";
 import type { EmbeddingIndexer, Principal } from "@cb/brain";
 import type { ParseResult } from "@cb/parsers";
-import { boundedMeta, detectLang, detectType, UnsupportedFormatError } from "@cb/parsers";
+import { boundedMeta, detectLang, detectType, ParserBusyError, UnsupportedFormatError } from "@cb/parsers";
 import { createLogger, metrics } from "@cb/shared";
 import { writeSignature } from "@cb/hive";
 import { defineTask, type TaskDefinition } from "@cb/tasks";
@@ -77,7 +77,7 @@ export interface PipelineDeps {
    */
   readerOf?: (principalId: string) => Promise<Principal | null>;
   /** Default `TREE_LIMITS`. */
-  treeLimits?: { files: number; bytes: number };
+  treeLimits?: { files: number; bytes: number; ms?: number };
 }
 
 /** A reader that sees no source. */
@@ -101,6 +101,8 @@ interface OcrState {
 interface State {
   lang?: string;
   children?: number;
+  /** Times the parse phase gave its worker back because another large archive was being read. */
+  parseWaits?: number;
   /** Times the compile phase gave its worker back because the chat model was busy. */
   compileWaits?: number;
   ocr?: OcrState;
@@ -157,8 +159,25 @@ export function defineIngestTask(d: PipelineDeps): IngestTask {
           const data = await d.store.readBlob(src.vaultId, src.sha256);
           // an email under another name: before the parser, which can fail
           if (EMAIL_PARSERS.has((await detectType(data, src.name)).kind)) await email();
-          r = await d.parse(data, src.name);
+          const { root, ms } = await d.store.tree(src.id);
+          // what an archive holds is read for a limited time in all: thousands of slow files one after
+          // the other would keep the parsers from the documents of everybody
+          const limit = d.treeLimits?.ms ?? TREE_LIMITS.ms;
+          if (root !== src.id && ms > limit) throw new Error("Analisi interrotta: l'archivio ha superato il tempo di lettura dei suoi file.");
+          const t0 = Date.now();
+          try {
+            r = await d.parse(data, src.name);
+          } finally {
+            const spent = Date.now() - t0;
+            if (root === src.id) {
+              if (ms) await d.store.spend(root, -ms); // read again from the start
+            } else if (spent > 10_000) await d.store.spend(root, spent);
+          }
         } catch (e) {
+          if (e instanceof ParserBusyError) {
+            const waits = (c.task.state.parseWaits ?? 0) + 1;
+            return c.sleepUntil(new Date(Date.now() + Math.min(60, 5 * waits) * 1000), "parse", { ...c.task.state, parseWaits: waits });
+          }
           if (permanent(e) || c.task.attempts >= 3) {
             const status = e instanceof UnsupportedFormatError ? "unsupported" : "failed";
             metrics.inc("ingest_parsed", { format: (src.name.split(".").pop() ?? "?").toLowerCase().slice(0, 8), outcome: status });

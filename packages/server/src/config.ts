@@ -22,6 +22,10 @@ export interface ServerConfig {
   dataDir: string;
   /** Extra hosts the server may connect to (besides database and model servers). */
   egressAllow: string[];
+  /** MODELS_ALLOWED_HOSTS: model servers the console may add or use instead of those of .env. */
+  modelsAllowedHosts: string[];
+  /** INTERNAL_NETWORKS: networks of the company with global addresses, as CIDR. */
+  internalNetworks: string[];
   uploadMaxBytes: number;
   compileUploads: boolean;
   /** extract: JSON extraction merged by code (default); agent: the model writes the pages with tools. */
@@ -117,6 +121,8 @@ export function loadServerConfig(): ServerConfig {
     clientCaFile: strEnv("CLIENT_CA_FILE"),
     dataDir: strEnv("DATA_DIR", "data"),
     egressAllow: listEnv("EGRESS_ALLOW"),
+    modelsAllowedHosts: listEnv("MODELS_ALLOWED_HOSTS"),
+    internalNetworks: listEnv("INTERNAL_NETWORKS"),
     uploadMaxBytes: numEnv("UPLOAD_MAX_MB", 500, { min: 1 }) * 1024 ** 2,
     compileUploads: boolEnv("COMPILE_UPLOADS", true),
     compileMode: strEnv("COMPILE_MODE", "extract") === "agent" ? "agent" : "extract",

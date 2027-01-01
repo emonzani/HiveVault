@@ -186,6 +186,7 @@ Environment=PATH=${NODE_PATH_DIR}:/usr/local/bin:/usr/bin:/bin
 ExecStart=${NODE} ${ROOT}/node_modules/tsx/dist/cli.mjs ${ROOT}/packages/server/src/index.ts
 Restart=on-failure
 RestartSec=5
+UMask=0077
 $(private_tmp hivevault)
 ${EXTRA}
 LimitNOFILE=65536
@@ -203,6 +204,7 @@ Description=HiveVault: backup ${kind}
 [Service]
 Type=oneshot
 ${USER_LINE}
+UMask=0077
 $(private_tmp hivevault-backup)
 WorkingDirectory=${ROOT}
 Environment=PATH=${NODE_PATH_DIR}:/usr/local/bin:/usr/bin:/bin

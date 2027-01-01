@@ -20,7 +20,7 @@ async function node() {
   const settings = { get: (k: keyof typeof stored) => stored[k] } as unknown as Settings;
   const cfg = { ...loadModelsConfig(), rerank: { ...loadModelsConfig().rerank, remoteUrls: [ENV_RERANK] } };
   const runtime: ModelsRuntime = { dispatcher, supervisors: [], stop: async () => {} };
-  const admin = new ModelsAdmin(runtime, settings, null, undefined, cfg);
+  const admin = new ModelsAdmin(runtime, settings, null, undefined, cfg, ["192.168.250.241", "192.168.250.242", "192.168.250.243"]);
   const url = (id: string) => dispatcher.snapshot().endpoints.find((e) => e.id === id)?.url;
   return { dispatcher, stored, admin, url };
 }
@@ -38,6 +38,13 @@ describe("ModelsAdmin.sync", () => {
       n.stored["models.remote"] = [{ id: "console-embed-1-ab", kind: "embed", url: "http://192.168.250.243:9" }];
       await n.admin.sync();
       expect(n.url("console-embed-1-ab")).toBe("http://192.168.250.243:9");
+
+      // stored before the list of .env changed: not used any more
+      n.stored["models.remote"] = [{ id: "console-embed-1-ab", kind: "embed", url: "http://192.168.250.249:9" }];
+      n.stored["models.overrides"] = { "remote-rerank-1": "http://192.168.250.249:9" };
+      await n.admin.sync();
+      expect(n.url("console-embed-1-ab")).toBeUndefined();
+      expect(n.url("remote-rerank-1")).toBe(ENV_RERANK);
 
       n.stored["models.remote"] = [];
       n.stored["models.overrides"] = {};

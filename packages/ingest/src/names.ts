@@ -32,6 +32,7 @@ export interface NamedPage {
   title: string;
   type: string;
   personal: boolean;
+  classification: number;
 }
 
 interface Node {
@@ -84,8 +85,8 @@ export class VaultNames {
   static async load(sql: Sql, vaultId: string): Promise<VaultNames> {
     const [v] = await sql<{ version: number }[]>`select version from vaults where id = ${vaultId}`;
     // hive pages, sources and the inbox are rebuilt by code: the compiler never writes them
-    const rows = await sql<{ id: string; title: string; type: string; personal: boolean; alias: string }[]>`
-      select p.id, p.title, p.type, p.classification = ${PERSONAL} as personal, a.alias_norm as alias
+    const rows = await sql<{ id: string; title: string; type: string; personal: boolean; classification: number; alias: string }[]>`
+      select p.id, p.title, p.type, p.classification = ${PERSONAL} as personal, p.classification, a.alias_norm as alias
       from aliases a join pages p on p.id = a.page_id
       where a.vault_id = ${vaultId} and length(a.alias_norm) >= 4
         and split_part(p.type, '/', 1) <> 'source' and not (p.frontmatter ? 'hive_subject') and p.path not like '\\_inbox/%'
@@ -97,7 +98,7 @@ export class VaultNames {
     for (const r of rows) {
       let i = index.get(r.id);
       if (i === undefined) {
-        i = pages.push({ id: r.id, title: r.title, type: r.type, personal: r.personal }) - 1;
+        i = pages.push({ id: r.id, title: r.title, type: r.type, personal: r.personal, classification: r.classification }) - 1;
         index.set(r.id, i);
       }
       names.push({ name: r.alias, page: i });
@@ -111,23 +112,23 @@ export class VaultNames {
     return new VaultNames(Number(v?.version ?? 0), pages, new NameMatcher(names), keys);
   }
 
-  /** Pages named in the text, personal ones only for a personal source (and only them). */
-  find(text: string, personal: boolean, limit = 40): NamedPage[] {
+  /** Pages named in the text up to `level`, personal ones only for a personal source (and only them). */
+  find(text: string, personal: boolean, limit = 40, level = PERSONAL): NamedPage[] {
     return this.matcher
       .find(text)
       .map((i) => this.pages[i]!)
-      .filter((p) => p.personal === personal)
+      .filter((p) => p.personal === personal && p.classification <= level)
       .slice(0, limit);
   }
 
-  /** An existing page for a new title with the same key and the same type (M6). */
-  similar(titles: string[], type: string, personal: boolean): NamedPage | null {
+  /** An existing page for a new title with the same key and the same type (M6), up to `level`. */
+  similar(titles: string[], type: string, personal: boolean, level = PERSONAL): NamedPage | null {
     for (const t of titles) {
       const k = dedupKey(t, type);
       if (!k) continue;
       for (const i of this.keys.get(k) ?? []) {
         const p = this.pages[i]!;
-        if (p.personal === personal && p.type === type) return p;
+        if (p.personal === personal && p.classification <= level && p.type === type) return p;
       }
     }
     return null;

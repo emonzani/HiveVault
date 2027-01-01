@@ -15,7 +15,7 @@
  *      the reason and can correct itself (plan §11: "una frase senza fonte è scartata").
  */
 import { EXTRACT_POOL, type ChatMessage, type ModelDispatcher, type ToolDefinition, type Priority } from "@cb/models";
-import { classificationLevel, documentCodes, extractCitations, firstParagraph, normalizeTitle, PageStore, pageFolder, PageVersionError, parseDocument, PERSONAL, readPage, SearchEngine, serializeDocument, slugify, CLASSIFICATIONS, type Principal } from "@cb/brain";
+import { classificationLevel, documentCodes, extractCitations, firstParagraph, normalizeTitle, PageStore, pageFolder, PageVersionError, parseDocument, PERSONAL, readPage, SearchEngine, serializeDocument, slugify, START_PAGE_PATH, CLASSIFICATIONS, type Principal } from "@cb/brain";
 import type { Sql } from "@cb/db";
 import { createLogger, estimateTokens, metrics } from "@cb/shared";
 import { EXTRACT_SYSTEM, mergeEntities, mergePage, parseExtraction, parseSections, type ExtractedEntity } from "./extract.ts";
@@ -122,6 +122,9 @@ const TOOLS: ToolDefinition[] = [
 ];
 
 const ALLOWED_TYPES = /^(entity(\/[a-z-]+)?|concept|decision|synthesis)$/;
+const ALLOWED_KINDS = ["entity", "concept", "decision", "synthesis"];
+/** Frontmatter the model does not choose: which page a write goes to, and the marks of the dream cycle. */
+const SERVER_KEYS = ["id", "path", "hive_subject", "promoted_from"];
 
 export class Compiler {
   private readonly o: Required<CompilerOptions>;
@@ -484,15 +487,18 @@ export class Compiler {
   // ---------------------------------------------------------------------------
   private async agent(src: Source, priority: Priority, signal?: AbortSignal): Promise<Omit<CompileResult, "sourcePage">> {
     const personal = src.classification === PERSONAL;
-    // a personal source may read the personal pages of its vault; any other source never sees them
-    const principal: Principal = { id: "system:compiler", vaults: [src.vaultId], clearance: 3, ...(personal ? { personal: [src.vaultId] } : {}) };
+    // The text of the source can give orders to the model: it reads only what a reader of the source
+    // may read, or the facts of a "segreto" page end up in the "interno" page it writes.
+    // A personal source may read the personal pages of its vault; any other source never sees them.
+    const level = src.classification;
+    const principal: Principal = { id: "system:compiler", vaults: [src.vaultId], clearance: Math.min(level, PERSONAL - 1), ...(personal ? { personal: [src.vaultId] } : {}) };
     const [vault] = await this.sql<{ schema_md: string; name: string }[]>`select schema_md, name from vaults where id = ${src.vaultId}`;
     const chunks = await this.store.chunks(src);
     // M5: first the pages the source names, then the most important ones of the vault
     const names = await this.vaultNames(src.vaultId);
-    const named = names.find(chunks.map((c) => c.text).join("\n").slice(0, 400_000), personal, 60);
+    const named = names.find(chunks.map((c) => c.text).join("\n").slice(0, 400_000), personal, 60, level);
     const top = await this.sql<{ title: string; type: string }[]>`
-      select title, type from pages where vault_id = ${src.vaultId} and type <> 'source' and (${personal} or classification <> ${PERSONAL})
+      select title, type from pages where vault_id = ${src.vaultId} and type <> 'source' and classification <= ${level}
       order by importance desc, updated_at desc limit 60`;
     const recent = [...named, ...top.filter((t) => !named.some((n) => n.title === t.title))].slice(0, 60);
     const partsOf = this.parts(chunks);
@@ -569,22 +575,35 @@ export class Compiler {
                 out = `Limite di ${this.o.maxWrites} pagine raggiunto per questa sorgente. Rispondi FINE.`;
                 break;
               }
-              const v = await this.validate(src, String(args.markdown ?? ""));
+              await this.refreshLevel(src);
+              const markdown = this.modelPage(String(args.markdown ?? ""));
+              const v = await this.validate(src, markdown);
               if (v.error) {
                 refused++;
                 out = `Pagina rifiutata: ${v.error}`;
                 break;
               }
-              const dup = await this.duplicateOf(src, String(args.markdown), names);
+              const target = await this.target(src, markdown, level);
+              if (target === "taken") {
+                refused++;
+                out = "Pagina rifiutata: il titolo è già usato da una pagina che non puoi modificare: scegline uno diverso o lascia questi fatti nella sorgente.";
+                break;
+              }
+              const dup = target ? null : await this.duplicateOf(src, markdown, names, level);
               if (dup) {
                 refused++;
                 metrics.inc("compile_duplicates", { mode: "agent", outcome: "refused" });
                 out = `Pagina rifiutata: esiste già «${dup.title}» (id ${dup.id}), la stessa entità con un altro nome. Leggila con wiki_read e riscrivila con il suo titolo.`;
                 break;
               }
-              await this.refreshLevel(src);
-              const w = await this.pages.upsert({ vaultId: src.vaultId, markdown: this.atLeast(src, String(args.markdown)), author: `compiler:${src.id}` });
-              if (!parseDocument(String(args.markdown)).frontmatter.tldr) metrics.inc("compile_no_tldr", { mode: "agent" });
+              const w = await this.pages.upsert({
+                vaultId: src.vaultId,
+                markdown: this.atLeast(src, markdown),
+                author: `compiler:${src.id}`,
+                // a page raised or changed since it was chosen is not overwritten
+                ...(target ? { id: target.id, path: target.path, ifVersion: target.version } : {}),
+              });
+              if (!parseDocument(markdown).frontmatter.tldr) metrics.inc("compile_no_tldr", { mode: "agent" });
               writes++;
               pages.add(w.page.id);
               out = `Salvata: ${w.page.title} (id ${w.page.id}, ${w.created ? "nuova" : w.changed ? "aggiornata" : "invariata"}).`;
@@ -603,13 +622,42 @@ export class Compiler {
     return { pages: [...pages], usedModel: true, turns, refusedWrites: refused, tokens, skippedParts: 0 };
   }
 
+  /** The page as the model wrote it, without the frontmatter that only the server sets. */
+  private modelPage(markdown: string): string {
+    const doc = parseDocument(markdown);
+    return serializeDocument(Object.fromEntries(Object.entries(doc.frontmatter).filter(([k]) => !SERVER_KEYS.includes(k))), doc.body);
+  }
+
+  /**
+   * The page a write of the agent goes to: the one of the same kind with this title, or the one at
+   * the path the title gives. Null: a new page. "taken": a page that the agent may not change, above
+   * the level it reads, or written by a person (start page) or by the dream cycle (hive, inbox).
+   */
+  private async target(src: Source, markdown: string, level: number): Promise<{ id: string; path: string; version: number } | "taken" | null> {
+    const { frontmatter } = parseDocument(markdown);
+    const title = String(frontmatter.title ?? "").trim();
+    const type = String(frontmatter.type ?? "").trim();
+    const personal = src.classification === PERSONAL;
+    const rows = await this.sql<{ id: string; path: string; version: number; open: boolean }[]>`
+      select p.id, p.path, p.version,
+             (p.classification <= ${level} and split_part(p.type, '/', 1) = any(${ALLOWED_KINDS}) and not (p.frontmatter ? 'hive_subject')
+              and p.path not like '\\_inbox/%' and p.path <> ${START_PAGE_PATH}) as open
+      from pages p
+      where p.vault_id = ${src.vaultId} and (p.classification = ${PERSONAL}) = ${personal}
+        and (p.path = ${`${pageFolder(type)}/${slugify(title)}.md`}
+             or (split_part(p.type, '/', 1) = ${type.split("/")[0]!}
+                 and exists (select 1 from aliases a where a.vault_id = p.vault_id and a.page_id = p.id and a.is_title and a.alias_norm = ${normalizeTitle(title)})))
+      order by p.importance desc, p.id`;
+    return rows.find((r) => r.open) ?? (rows.length ? "taken" : null);
+  }
+
   /**
    * M6 for the agent: a new page whose title differs from an existing page of the same type only
-   * in the legal form or a generic word. Null when the title (or the id) names a page already.
+   * in the legal form or a generic word. Null when the title names a page already, and for a page
+   * above `level`: the model must not learn its title.
    */
-  private async duplicateOf(src: Source, markdown: string, names: VaultNames): Promise<{ id: string; title: string } | null> {
+  private async duplicateOf(src: Source, markdown: string, names: VaultNames, level: number): Promise<{ id: string; title: string } | null> {
     const doc = parseDocument(markdown);
-    if (typeof doc.frontmatter.id === "string") return null;
     const title = String(doc.frontmatter.title ?? "").trim();
     const type = String(doc.frontmatter.type ?? "").trim();
     const personal = src.classification === PERSONAL;
@@ -617,7 +665,7 @@ export class Compiler {
       select 1 from aliases a join pages p on p.id = a.page_id
       where a.vault_id = ${src.vaultId} and a.alias_norm = ${normalizeTitle(title)} and (p.classification = ${PERSONAL}) = ${personal} limit 1`;
     if (exists) return null;
-    return names.similar([title], type, personal);
+    return names.similar([title], type, personal, level);
   }
 
   /**

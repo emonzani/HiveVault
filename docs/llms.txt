@@ -13,7 +13,7 @@
 - `brain_search`: hybrid search with filters; returns IDs, summaries, snippets with citations, and token costs.
 - `brain_read`: reads a page or document within a token budget; current state first. With `step` on a process page: one step and only the input pages it declares.
 - `brain_neighbors`: links and backlinks, up to 2 hops.
-- `brain_timeline`: dated events for an entity or across vaults in a time range.
+- `brain_timeline`: dated events for an entity or across vaults in a time range, and the values of the entity over time with period and source. With `date`: the values of that day.
 - `brain_source`: extracted text of a citation `^[src_…#cN]`. Original files never leave the server.
 - `brain_ask`: short answer synthesized by the local model, with citations.
 - `brain_capture`: saves a note in the inbox of a writable vault (requires `write` scope).

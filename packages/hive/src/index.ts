@@ -1,4 +1,5 @@
 export * from "./claims.ts";
+export * from "./history.ts";
 export * from "./promote.ts";
 export * from "./curator.ts";
 export * from "./maintenance.ts";

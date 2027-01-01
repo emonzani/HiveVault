@@ -403,6 +403,7 @@ All large tables are **partitioned by `vault_id`** (`PARTITION BY LIST`, one par
 | `chunks` | id, vault_id, source_id \| page_id, text, tokens, lang, hash, `tsv tsvector` (generated: `italian` or `english` by language + `simple` for codes and names), `embedding halfvec(1024)` | **GIN** on `tsv`; **HNSW** `halfvec_cosine_ops` per partition (m=16, ef_construction=64); btree on hash |
 | `links` | src_page, dst_page, dst_unresolved, kind (wikilink, mention, `works_at`, `owns`, `decided_by`…) | both directions |
 | `claims` | subject, predicate, object, source, date, confidence, status | per entity; basis for merges and contradiction detection |
+| `claim_history` | one row for each period of a value: start (date of the document), value that replaced it, source | per page; readable only while the page and every cited document are |
 | `tasks`, `task_events` | task engine (§2.2) | partial (status, run_after, priority) on active tasks |
 | `metrics_*` | daily-partitioned time series + rollups | BRIN on timestamp |
 | `audit_log` | monthly-partitioned | BRIN on timestamp |
@@ -551,7 +552,7 @@ Every tool returns `tokens` per item and accepts `max_tokens`. Fill order: `tldr
 | `brain_search` | Hybrid search with filters (vault, type, tag, dates, tier) | id, title, tldr, snippet, score, `tokens` |
 | `brain_read` | Read page by id/title, `sections`, `max_tokens` | Budget trimming §6.2 |
 | `brain_neighbors` | Backlinks, outgoing links, typed relations, depth 1–2 | Relational queries |
-| `brain_timeline` | Events for an entity or time period | — |
+| `brain_timeline` | Events for an entity or time period, and the values of an entity over time; `date` gives the values of one day | Value, period and source. A period the documents do not state is "non noto" |
 | `brain_source` | Resolves `^[src#chunk]` to the chunk text | Never returns the raw file |
 | `brain_ask` | (optional) answer synthesized by the local model with citations and gaps | — |
 | `brain_capture` | Saves a note/synthesis to the user's cell (`_inbox`) | Good answers flow back into memory |

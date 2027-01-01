@@ -34,7 +34,7 @@ import {
   type SearchHit,
 } from "@cb/brain";
 import type { Sql } from "@cb/db";
-import { upsertCuratorItem } from "@cb/hive";
+import { upsertCuratorItem, validOn, valueHistory, type ValuePeriod } from "@cb/hive";
 import type { ModelDispatcher } from "@cb/models";
 import { estimateTokens, ulid } from "@cb/shared";
 import { createHash } from "node:crypto";
@@ -526,7 +526,44 @@ function dateOf(line: string): string | null {
   return it ? `${it[3]}-${it[2]}-${it[1]}` : null;
 }
 
-export async function brainTimeline(ctx: ToolContext, a: { entity?: string; from?: string; to?: string; limit?: number }): Promise<string> {
+const citesOf = (v: ValuePeriod) => v.cites.map((c) => ` ^[${c}]`).join("");
+
+/** When a value was valid, in words: what the documents do not say is "non noto", never guessed. */
+function periodOf(v: ValuePeriod): string {
+  const start = v.from ? `dal ${v.from}` : "inizio non noto";
+  if (v.current) return v.from ? `${start}, ancora valido` : `${start}, valore attuale`;
+  if (v.to) return `${v.from ? start : "inizio non noto,"} al ${v.to}`;
+  return `${start}, fine non nota (non più sulla pagina dal ${v.ended})`;
+}
+
+/** Values of an entity: on a day, or all the ones that changed (in the period, when there is one). */
+function valueLines(all: ValuePeriod[], a: { from?: string; to?: string; date?: string }, limit: number): string[] {
+  const labels = new Map<string, ValuePeriod[]>();
+  for (const v of all) labels.set(v.predicate, [...(labels.get(v.predicate) ?? []), v]);
+  const out: string[] = [];
+  for (const [label, vs] of labels) {
+    if (a.date) {
+      const day = a.date;
+      const yes = vs.filter((v) => validOn(v, day) === "yes");
+      const unknown = vs.filter((v) => validOn(v, day) === "unknown");
+      for (const v of yes) out.push(`- ${label}: ${v.value} (${periodOf(v)})${citesOf(v)}`);
+      for (const v of unknown) out.push(`- ${label}: forse ${v.value}, il periodo non è noto (${periodOf(v)})${citesOf(v)}`);
+      if (!yes.length && !unknown.length) out.push(`- ${label}: nessun valore documentato per quel giorno`);
+      continue;
+    }
+    if (vs.every((v) => v.current)) continue;
+    for (const v of vs) {
+      if ((a.from && v.to && v.to <= a.from) || (a.to && v.from && v.from > a.to)) continue;
+      const next = v.current ? "" : v.replacedBy !== null ? `, sostituito da ${v.replacedBy}` : ", nessun sostituto noto";
+      out.push(`- ${label}: ${v.value} (${periodOf(v)}${next})${citesOf(v)}`);
+    }
+  }
+  return out.length > limit ? [...out.slice(0, limit), `- … altri ${out.length - limit} valori`] : out;
+}
+
+export async function brainTimeline(ctx: ToolContext, a: { entity?: string; from?: string; to?: string; date?: string; limit?: number }): Promise<string> {
+  if (a.date && !a.entity) throw new ToolError("Con «date» serve anche «entity»: i valori sono quelli di un'entità.");
+  if (a.date && (Number.isNaN(Date.parse(a.date)) || !new Date(a.date).toISOString().startsWith(a.date))) throw new ToolError(`La data «${a.date}» non esiste.`);
   const p = readerOf(ctx);
   const limit = Math.min(a.limit ?? 40, 200);
   const inRange = (d: string) => (!a.from || d >= a.from) && (!a.to || d <= a.to);
@@ -534,11 +571,20 @@ export async function brainTimeline(ctx: ToolContext, a: { entity?: string; from
     const page = await resolvePageId(ctx, p, a.entity);
     if (!page) throw new ToolError(`Entità «${a.entity}» non trovata o non accessibile.`);
     const events: { day: string; text: string; from: string }[] = [];
-    const rows = await withReader(ctx.sql, p, (tx) => tx<{ id: string; title: string; body: string }[]>`
-      select p.id, p.title, p.body from pages p
+    const rows = await withReader(ctx.sql, p, (tx) => tx<{ id: string; title: string; body: string; hive: boolean }[]>`
+      select p.id, p.title, p.body, p.frontmatter ? 'hive_subject' as hive from pages p
       where p.id = ${page.id}
          or p.id in (select l.src_page from links l where l.vault_id = any(${p.vaults}) and l.dst_page = ${page.id})
       order by (p.id = ${page.id}) desc, p.updated_at desc limit 60`);
+    // a hive page is rebuilt from the cells: the history is the one of the pages it cites
+    const own = rows.find((r) => r.id === page.id);
+    const values = valueLines(await valueHistory(ctx.sql, p, own?.hive ? [...new Set(extractCitations(own.body).map((c) => c.source))] : [page.id]), a, limit);
+    if (a.date) {
+      audit(ctx, "mcp.timeline", page.id, { values: values.length, date: a.date });
+      return values.length
+        ? [`Valori di [${page.id}] «${page.title}» il ${a.date}, secondo le date dei documenti:`, "", ...values].join("\n")
+        : `Nessun valore registrato per «${page.title}». La storia dei valori parte da quando la memoria li ha letti: la pagina [${page.id}] può avere altre informazioni nella Timeline.`;
+    }
     const name = normalizeTitle(page.title);
     for (const r of rows) {
       for (const s of sections(r.body)) {
@@ -554,9 +600,11 @@ export async function brainTimeline(ctx: ToolContext, a: { entity?: string; from
       }
     }
     events.sort((x, y) => y.day.localeCompare(x.day));
-    audit(ctx, "mcp.timeline", page.id, { events: events.length });
+    audit(ctx, "mcp.timeline", page.id, { events: events.length, values: values.length });
+    const history = values.length ? ["Valori nel tempo:", "", ...values] : [];
+    if (!events.length && values.length) return [`Nessun evento datato per [${page.id}] «${page.title}»${a.from || a.to ? " nel periodo" : ""}.`, "", ...history].join("\n");
     if (!events.length) return `Nessun evento datato per «${page.title}»${a.from || a.to ? " nel periodo" : ""}. La pagina [${page.id}] potrebbe non avere una sezione Timeline.`;
-    return [`Eventi di [${page.id}] «${page.title}», dal più recente:`, ``, ...events.slice(0, limit).map((e) => `- ${e.day} · ${e.text}${e.from}`)].join("\n");
+    return [`Eventi di [${page.id}] «${page.title}», dal più recente:`, ``, ...events.slice(0, limit).map((e) => `- ${e.day} · ${e.text}${e.from}`), ...(history.length ? ["", ...history] : [])].join("\n");
   }
   // a period: what happened in the vaults (ingestion, compilation, merges, nightly cycles)
   const rows = await withReader(ctx.sql, p, (tx) => tx<{ day: string; kind: string; title: string; vault: string }[]>`

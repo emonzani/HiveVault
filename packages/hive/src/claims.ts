@@ -15,6 +15,7 @@ import { createHash } from "node:crypto";
 import type { Sql } from "@cb/db";
 import { extractCitations, maskCode, normalizeTitle, PERSONAL, sections, stripCitations } from "@cb/brain";
 import { createLogger, newId } from "@cb/shared";
+import { recordHistory } from "./history.ts";
 
 const log = createLogger("claims");
 
@@ -173,13 +174,15 @@ export function isDataError(e: unknown): boolean {
  */
 export async function syncClaims(sql: Sql, o: { vaultIds: string[]; pageIds?: string[]; limit?: number }): Promise<SyncResult> {
   const res: SyncResult = { pages: 0, added: 0, retracted: 0, kept: 0, failed: 0 };
-  type Row = { id: string; vaultId: string; title: string; body: string; classification: number; visibility: number; confidence: number | null; updatedAt: string };
+  type Row = { id: string; vaultId: string; title: string; body: string; classification: number; visibility: number; confidence: number | null; updatedAt: string; generated: boolean };
   const pages = o.pageIds
     ? await sql<Row[]>`
-        select id, vault_id as "vaultId", title, body, classification, visibility, confidence, updated_at::text as "updatedAt"
+        select id, vault_id as "vaultId", title, body, classification, visibility, confidence, updated_at::text as "updatedAt",
+               (frontmatter ? 'hive_subject' or path like '\\_inbox/%') as generated
         from pages where id = any(${o.pageIds})`
     : await sql<Row[]>`
-        select id, vault_id as "vaultId", title, body, classification, visibility, confidence, updated_at::text as "updatedAt"
+        select id, vault_id as "vaultId", title, body, classification, visibility, confidence, updated_at::text as "updatedAt",
+               (frontmatter ? 'hive_subject' or path like '\\_inbox/%') as generated
         from pages
         where vault_id = any(${o.vaultIds}) and (claims_at is null or claims_at < updated_at)
         order by id limit ${o.limit ?? 5000}`;
@@ -190,10 +193,14 @@ export async function syncClaims(sql: Sql, o: { vaultIds: string[]; pageIds?: st
     if (p.classification === PERSONAL) {
       const r = await sql`delete from claims where page_id = ${p.id}`;
       res.retracted += r.count;
+      await sql`delete from claim_history where page_id = ${p.id}`;
       await sql`update pages set claims_at = ${p.updatedAt}::text::timestamptz where id = ${p.id}`;
       continue;
     }
-    const found = await withSourceDates(sql, extractClaims(p.body));
+    const extracted = extractClaims(p.body);
+    const found = await withSourceDates(sql, extracted);
+    const values = p.generated ? [] : extracted.filter((c) => c.predicate !== NOTE);
+    const written = await documentDates(sql, values.flatMap((c) => c.cites));
     const write = sql.begin(async (tx) => {
       const old = await tx<{ id: string; predicate: string; valueNorm: string; status: string }[]>`
         select id, predicate, value_norm as "valueNorm", status from claims where page_id = ${p.id}`;
@@ -224,6 +231,7 @@ export async function syncClaims(sql: Sql, o: { vaultIds: string[]; pageIds?: st
         await tx`update claims set status = 'retracted', updated_at = now() where id = any(${gone})`;
         res.retracted += gone.length;
       }
+      await recordHistory(tx as unknown as Sql, p, values.map((c) => ({ ...c, documentDate: newest(c.cites, written) })));
       // the page is synced as of the text read above (a later edit is picked up next time);
       // the time goes back as text: a timestamptz parameter would pass through a JS Date and lose the microseconds
       await tx`update pages set claims_at = ${p.updatedAt}::text::timestamptz where id = ${p.id}`;
@@ -248,17 +256,28 @@ export const claimHash = (s: string) => createHash("sha256").update(s).digest("h
  * blocks of the hive then say which value is more recent.
  */
 export async function withSourceDates(sql: Sql, claims: ExtractedClaim[]): Promise<ExtractedClaim[]> {
-  const ids = [...new Set(claims.filter((c) => !c.observedAt).flatMap((c) => c.cites.map((r) => r.split("#")[0]!).filter((r) => r.startsWith("src_"))))];
-  if (!ids.length) return claims;
-  const dates = new Map<string, string>();
-  for (const r of await sql<{ id: string; d: string | null }[]>`select id, least(coalesce(meta->>'date', meta->>'created'), to_char(created_at, 'YYYY-MM-DD')) as d from sources where id = any(${ids})`) {
-    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(r.d ?? "");
-    const d = m && realDate(m[1]!, m[2]!, m[3]!);
-    if (d) dates.set(r.id, d);
-  }
+  const dates = await documentDates(sql, claims.filter((c) => !c.observedAt).flatMap((c) => c.cites), true);
   return claims.map((c) => {
-    if (c.observedAt) return c;
-    const d = c.cites.map((r) => dates.get(r.split("#")[0]!)).filter((x): x is string => !!x).sort().at(-1);
+    const d = c.observedAt ? null : newest(c.cites, dates);
     return d ? { ...c, observedAt: d } : c;
   });
 }
+
+/** Dates of the cited documents by id. `uploads`: a document without a date of its own has the day it arrived. */
+async function documentDates(sql: Sql, cites: string[], uploads = false): Promise<Map<string, string>> {
+  const ids = [...new Set(cites.map((r) => r.split("#")[0]!).filter((r) => r.startsWith("src_")))];
+  const dates = new Map<string, string>();
+  if (!ids.length) return dates;
+  for (const r of await sql<{ id: string; own: string | null; arrived: string }[]>`
+    select id, coalesce(meta->>'date', meta->>'created') as own, to_char(created_at, 'YYYY-MM-DD') as arrived from sources where id = any(${ids})`) {
+    // a date after the arrival of the document is not the day it was written
+    const d = r.own && r.own.slice(0, 10) <= r.arrived ? r.own : uploads ? r.arrived : "";
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(d);
+    const day = m && realDate(m[1]!, m[2]!, m[3]!);
+    if (day) dates.set(r.id, day);
+  }
+  return dates;
+}
+
+const newest = (cites: string[], dates: Map<string, string>): string | null =>
+  cites.map((r) => dates.get(r.split("#")[0]!)).filter((x): x is string => !!x).sort().at(-1) ?? null;

@@ -192,8 +192,26 @@ describe("personale", () => {
   });
 });
 
+describe("personale: a change of owner", () => {
+  db()("the personal versions of a page the owner lowered do not go to the next owner", async () => {
+    const admin = await user("admin");
+    const owner = await user("member");
+    const next = await user("member");
+    const v = await personalVault(admin, owner, "persver");
+    const made = await owner.call("POST", `/api/vaults/${v.id}/pages`, { title: `Nota ${run}`, body: `# Nota ${run}\n\nTerapia ${run}.`, classification: 4 });
+    const id = made.json().id as string;
+    await pages!.upsert({ vaultId: v.id, id, markdown: `---\ntitle: Nota ${run}\nclassification: interno\n---\nTesto condiviso.` });
+    const personal = () => sql!`select 1 from page_versions where page_id = ${id} and classification = 4`;
+    expect((await personal()).length).toBeGreaterThan(0);
+    const moved = await admin.call("PATCH", `/api/admin/vaults/${v.id}`, { owner: `user:${next.id}` });
+    expect(moved.statusCode, moved.body).toBe(200);
+    expect(await personal()).toHaveLength(0);
+    expect(await sql!`select 1 from pages where id = ${id}`).toHaveLength(1);
+  });
+});
+
 describe("personale: uploads of the same bytes", () => {
-  db()("an administrator's upload of the bytes of a personal document gets no id, name or status and changes nothing", async () => {
+  db()("an administrator's upload of the bytes of a personal document becomes a source of its own, shows nothing of the other and changes nothing", async () => {
     const admin = await user("admin");
     const owner = await user("member");
     const v = await personalVault(admin, owner, "persdup");
@@ -210,9 +228,18 @@ describe("personale: uploads of the same bytes", () => {
 
     const up = await admin.upload(v.id, "candidato.txt", doc);
     expect(up.statusCode).toBe(202);
-    expect(up.json().sources).toEqual([{ name: "candidato.txt", duplicate: true }]);
+    const own = up.json().sources[0];
+    expect(own).toMatchObject({ name: "candidato.txt", created: true });
+    expect(own.id).not.toBe(mine.source.id);
+    expect(JSON.stringify(up.json())).not.toContain("certificato");
     expect(await store!.get(mine.source.id)).toEqual(before);
-    expect(await sql!`select 1 from sources where vault_id = ${v.id}`).toHaveLength(1);
+    // the audit log is read by administrators: nothing but the id of a personal document
+    await auth!.audit.flush();
+    const [line] = await sql!<{ data: Record<string, unknown> }[]>`select data from audit_log where action = 'source.upload' and resource = ${own.id}`;
+    expect(line!.data).toEqual({ vault: v.id, created: true });
+    // the queue of the console does not carry the fingerprint of the file
+    const [tk] = await sql!<{ r: string }[]>`select t.request_id as r from tasks t join sources s on s.task_id = t.id where s.id = ${mine.source.id}`;
+    expect(tk!.r).not.toContain(before!.sha256);
 
     // the same bytes inside an archive do not set the compile flag of the personal document either
     const zip = new JSZip();

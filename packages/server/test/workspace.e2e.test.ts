@@ -184,16 +184,21 @@ describe("web interface API", () => {
     await pages!.upsert({ vaultId: v.id, markdown: md(`Progetto Phoenix ${run}`, "testo", `classification: segreto\naliases: [Phoenix ${run}]\n`) });
     const hidden = await w.call("POST", `/api/vaults/${v.id}/pages`, { title: `Phoenix ${run}` });
     expect(hidden.statusCode).toBe(409);
-    expect(hidden.json().error.message).toBe("Esiste già una pagina con questo nome in questo vault.");
+    expect(hidden.json().error.message).toContain("già usato in questo vault");
     const cleared = await user([[v.id, "write"]], 3);
     const shown = await cleared.call("POST", `/api/vaults/${v.id}/pages`, { title: `Phoenix ${run}` });
     expect(shown.statusCode).toBe(409);
-    expect(shown.json().error.message).toBe(`Esiste già una pagina "Progetto Phoenix ${run}" in questo vault.`);
+    expect(shown.json().error.message).toBe(hidden.json().error.message); // the same answer, readable or not
 
     const file = (await w.call("GET", `/api/pages/${id}/markdown`)).body;
     expect(file).toContain(`title: Bozza ${run}`);
     const s1 = await w.call("PUT", `/api/pages/${id}`, { markdown: `${file}\nPrima riga.\n`, baseVersion: 1 });
     expect(s1.json()).toMatchObject({ version: 2, changed: true });
+    // who confirmed a page is never written by a save
+    const forged = await w.call("PUT", `/api/pages/${id}`, { markdown: `${file}\nPrima riga.\n`.replace("---\n", "---\nverified_by: Direzione\nverified_at: 2026-01-01\n"), baseVersion: 2 });
+    expect(forged.statusCode).toBe(200);
+    expect((await sql!`select frontmatter ? 'verified_by' as v from pages where id = ${id}`)[0]).toEqual({ v: false });
+    await sql!`update pages set version = 2 where id = ${id}`;
     // a save that started from version 1 now conflicts
     const stale = await w.call("PUT", `/api/pages/${id}`, { markdown: `${file}\nAltro.\n`, baseVersion: 1 });
     expect(stale.statusCode).toBe(409);

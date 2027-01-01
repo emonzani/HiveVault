@@ -280,21 +280,33 @@ Vedi.^[${id}#c1]` });
     expect(ok.json().checkpoint).toMatch(/^chk_/);
   });
 
-  db()("the same bytes as a source the caller cannot read: a generic answer, the source does not change", async () => {
+  db()("the same bytes as a source the caller cannot read: a source of its own, no sign of the other, which does not change", async () => {
     const v = await vaults!.create({ kind: "space", slug: `srcdup-${run}`, name: "D" });
     const writer = await user("write", v.id, 1);
     const secret = Buffer.from(`Segreto ${run}: piano di riorganizzazione.`);
     const { source: hidden } = await store!.create(secret, { vaultId: v.id, name: "piano-riservato.txt", origin: "upload", classification: 3 }, "system");
     const up = await writer.upload(v.id, [{ name: "copia.txt", data: secret }], { compile: "true" });
     expect(up.statusCode).toBe(202);
-    expect(up.json().sources).toEqual([{ name: "copia.txt", duplicate: true }]);
+    const copy = up.json().sources[0];
+    expect(copy).toMatchObject({ name: "copia.txt", created: true, classification: 1 });
+    expect(copy.id).not.toBe(hidden.id);
     const rows = await sql!<{ id: string; name: string; compile: boolean; taskId: string | null }[]>`
-      select id, name, compile, task_id as "taskId" from sources where vault_id = ${v.id} and sha256 = ${hidden.sha256}`;
+      select id, name, compile, task_id as "taskId" from sources where vault_id = ${v.id} and sha256 = ${hidden.sha256} and id = ${hidden.id}`;
     expect(rows).toEqual([{ id: hidden.id, name: "piano-riservato.txt", compile: false, taskId: null }]);
     await auth!.audit.flush();
     const [audit] = await sql!<{ resource: string | null; data: Record<string, unknown> }[]>`
       select resource, data from audit_log where action = 'source.upload' and data->>'vault' = ${v.id}`;
-    expect(audit).toMatchObject({ resource: null, data: { name: "copia.txt", duplicate: true } });
+    expect(audit).toMatchObject({ resource: copy.id, data: { name: "copia.txt", created: true } });
+    // the same file again: the copy the caller can read
+    expect((await writer.upload(v.id, [{ name: "copia.txt", data: secret }])).json().sources[0]).toMatchObject({ id: copy.id, created: false });
+    // both sources have the original; one goes, the other keeps it
+    await waitLevel(writer, copy.id, 2);
+    await writer.call("DELETE", `/api/sources/${copy.id}`);
+    expect((await store!.readBlob(v.id, hidden.sha256)).equals(secret)).toBe(true);
+
+    // a level that is not one is refused, never ignored
+    const wrong = await writer.upload(v.id, [{ name: "x.txt", data: Buffer.from(`x ${run}`) }], { classification: "Riservato" });
+    expect(wrong.statusCode).toBe(400);
 
     // a source the caller can read: the answer names it, as before
     const open = Buffer.from(`Interno ${run}: orari della mensa.`);
@@ -302,6 +314,21 @@ Vedi.^[${id}#c1]` });
     const again = (await writer.upload(v.id, [{ name: "mensa-copia.txt", data: open }], { compile: "true" })).json().sources[0];
     expect(again).toMatchObject({ id: known.id, name: "mensa.txt", created: false });
     expect((await store!.get(known.id))!.compile).toBe(true);
+  });
+
+  db()("an upload-only key follows its own uploads and reads nothing else", async () => {
+    const v = await vaults!.create({ kind: "space", slug: `srcing-${run}`, name: "I" });
+    const { source: other } = await store!.create(Buffer.from(`Altro ${run}`), { vaultId: v.id, name: "altro.txt", origin: "upload", classification: 1 }, "system");
+    const p = await auth!.principals.createApiAccount({ name: `ing-${run}`, scopes: ["ingest"], clearance: 1 });
+    await auth!.access.grant(p.id, v.id, "write", null);
+    const c = new Client();
+    c.bearer = (await auth!.apiKeys.issue(p.id)).key;
+    const up = await c.upload(v.id, [{ name: "mio.txt", data: Buffer.from(`Mio ${run}`) }]);
+    expect(up.statusCode, up.body).toBe(202);
+    expect((await c.call("GET", `/api/sources/${up.json().sources[0].id}`)).statusCode).toBe(200);
+    expect((await c.call("GET", `/api/sources/${other.id}`)).statusCode).toBe(404);
+    expect((await c.call("GET", `/api/vaults/${v.id}/sources`)).statusCode).toBe(403);
+    expect((await c.call("GET", "/api/sources/working")).statusCode).toBe(403);
   });
 
   db()("archive members never change a source the uploader cannot read; a readable one changes as before", async () => {

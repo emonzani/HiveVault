@@ -38,8 +38,8 @@ export interface ServerConfig {
   metricsToken: string;
   /** SMTP server for the weekly digest (empty url: no email). */
   smtp: { url: string; user: string; password: string; from: string };
-  /** Slash command of a self-hosted Mattermost (BOT_MATTERMOST_URL, BOT_MATTERMOST_TOKENS); empty url = off. */
-  bots: { mattermost: { url: string; tokens: string[] } };
+  /** Slash command of a self-hosted Mattermost (BOT_MATTERMOST_URL, BOT_MATTERMOST_TOKENS) and the bot account that sends the answers (BOT_MATTERMOST_BOT_TOKEN); empty url = off. */
+  bots: { mattermost: { url: string; tokens: string[]; botToken: string } };
   /** Weekly digest: day of the week (0 = Sunday) and hour (server time zone). */
   digest: { day: number; hour: number };
   /** Dream cycle (plan §5): night window, budget per vault and night, retention. */
@@ -126,7 +126,7 @@ export function loadServerConfig(): ServerConfig {
     connectorPublicHosts: listEnv("CONNECTOR_PUBLIC_HOSTS").map((h) => h.toLowerCase()),
     webDir: strEnv("WEB_DIR", "packages/web/dist"),
     metricsToken: strEnv("METRICS_TOKEN"),
-    bots: { mattermost: { url: strEnv("BOT_MATTERMOST_URL", ""), tokens: listEnv("BOT_MATTERMOST_TOKENS") } },
+    bots: { mattermost: { url: strEnv("BOT_MATTERMOST_URL", ""), tokens: listEnv("BOT_MATTERMOST_TOKENS"), botToken: strEnv("BOT_MATTERMOST_BOT_TOKEN", "") } },
     smtp: { url: strEnv("SMTP_URL", ""), user: strEnv("SMTP_USER", ""), password: strEnv("SMTP_PASSWORD", ""), from: strEnv("SMTP_FROM", "") },
     digest: { day: Math.min(6, numEnv("DIGEST_DAY", 1, { min: 0 })), hour: Math.min(23, numEnv("DIGEST_HOUR", 8, { min: 0 })) },
     dream: {

@@ -83,10 +83,11 @@ export class SourceStore {
    * Stores the original file (L0, encrypted) and registers it. The same content in the same
    * vault is one source: `created: false` returns the existing one.
    *
-   * `reader`: who asks. A person or an API account learns of an existing source only when it
-   * may read it (RLS); otherwise the result is `{ source: null, created: false }` and the
-   * existing source does not change. An attachment of the same parent is the parent's own
-   * earlier insert (a parse that ran again). "system": jobs that see every source.
+   * `reader`: who asks. A person or an API account gets an existing source only when it may read
+   * it (RLS); otherwise its file becomes a source of its own (`copy`), with no sign of the other
+   * one, which does not change. An attachment of the same parent is the parent's own earlier
+   * insert (a parse that ran again); one that is a hidden source of another parent gives
+   * `{ source: null, created: false }`. "system": jobs that see every source.
    */
   create(data: Readable | Buffer, s: NewSource, reader: "system"): Promise<{ source: Source; created: boolean }>;
   create(data: Readable | Buffer, s: NewSource, reader: Principal | "system"): Promise<CreatedSource>;
@@ -98,17 +99,18 @@ export class SourceStore {
     const classification = MAIL_FILE.test(s.name) ? Math.max(asked, EMAIL_MIN_CLASSIFICATION) : asked;
     if (classification === PERSONAL && !isPersonalOwner(vault.owner)) throw new PersonalClassificationError();
     const put = await this.blobs.put(s.vaultId, data);
-    const insert = () => this.sql<Source[]>`
-      insert into sources (id, vault_id, sha256, name, mime, size, origin, path, parent_id, classification, priority, compile, created_by, meta)
-      values (${newId("src")}, ${s.vaultId}, ${put.sha256}, ${s.name.slice(0, 500)}, 'application/octet-stream', ${put.size}, ${s.origin},
+    const insert = (copy: number) => this.sql<Source[]>`
+      insert into sources (id, vault_id, sha256, copy, name, mime, size, origin, path, parent_id, classification, priority, compile, created_by, meta)
+      values (${newId("src")}, ${s.vaultId}, ${put.sha256}, ${copy}, ${s.name.slice(0, 500)}, 'application/octet-stream', ${put.size}, ${s.origin},
               ${s.path ?? null}, ${s.parentId ?? null}, ${classification}, ${s.priority ?? 1}, ${s.compile ?? false},
               ${s.createdBy ?? null}, ${this.sql.json((s.meta ?? {}) as never)})
-      on conflict (vault_id, sha256) do nothing
+      on conflict (vault_id, sha256, copy) do nothing
       returning ${this.sql.unsafe(COLS)}`;
     let existing: Source | undefined;
-    // again when the known source is deleted between the two statements
+    let copy = 0;
+    // again when the known source is deleted, or another copy is added, between the statements
     for (let attempt = 0; !existing; attempt++) {
-      const [row] = await insert();
+      const [row] = await insert(copy);
       if (row) {
         try {
           await this.keepBlob(s.vaultId, put.sha256, Buffer.isBuffer(data) ? data : null);
@@ -118,12 +120,17 @@ export class SourceStore {
         }
         return { source: row, created: true };
       }
-      [existing] = await this.sql<Source[]>`select ${this.sql.unsafe(COLS)} from sources where vault_id = ${s.vaultId} and sha256 = ${put.sha256}`;
-      if (!existing && attempt >= 2) throw new Error("the source changed while it was stored");
-    }
-    if (reader !== "system" && !(s.parentId && existing.parentId === s.parentId)) {
-      const seen = await withReader(this.sql, reader, (tx) => tx`select 1 from sources where id = ${existing!.id}`);
-      if (!seen.length) return { source: null, created: false };
+      if (attempt >= 5) throw new Error("the source changed while it was stored");
+      const known = await this.sql<(Source & { copy: number })[]>`select ${this.sql.unsafe(COLS)}, copy from sources where vault_id = ${s.vaultId} and sha256 = ${put.sha256} order by copy`;
+      if (reader === "system") {
+        existing = known[0];
+        continue;
+      }
+      const seen = known.length ? new Set((await withReader(this.sql, reader, (tx) => tx<{ id: string }[]>`select id from sources where id = any(${known.map((k) => k.id)})`)).map((k) => k.id)) : new Set<string>();
+      existing = known.find((k) => (s.parentId && k.parentId === s.parentId) || seen.has(k.id));
+      if (existing || !known.length) continue;
+      if (s.parentId) return { source: null, created: false };
+      copy = known.at(-1)!.copy + 1;
     }
     // asking again to compile a known source is a request to compile it
     if (s.compile && !existing!.compile) await this.sql`update sources set compile = true where id = ${existing!.id}`;

@@ -85,9 +85,10 @@ describe("repository files of a project vault", () => {
 
     // a new version replaces the old source
     await idle(v.id);
-    await sql!`update sources set classification = 2 where id = ${w1.json().sourceId}`; // raised by an administrator
+    await sql!`update sources set classification = 1 where id = ${w1.json().sourceId}`;
+    await sql!`update vaults set default_classification = 0 where id = ${v.id}`;
     const w2 = await call("PUT", url, { path: "docs/guida.md", content: b64("# Guida\n\nSeconda versione.\n") });
-    expect((await sql!`select classification as c from sources where id = ${w2.json().sourceId}`)[0]).toEqual({ c: 2 });
+    expect((await sql!`select classification as c from sources where id = ${w2.json().sourceId}`)[0]).toEqual({ c: 1 }); // never below the version it replaces
     expect(w2.json()).toMatchObject({ created: true, removed: 1 });
     const files = (await call("GET", url)).json().files;
     expect(files).toHaveLength(1);
@@ -101,7 +102,7 @@ describe("repository files of a project vault", () => {
     expect(audit!.data).toMatchObject({ path: "docs/guida.md", removed: 1 });
   });
 
-  db()("the bytes of a source the account cannot read: a generic answer, nothing written", { timeout: 180_000 }, async () => {
+  db()("the bytes of a source the account cannot read: a source of its own, the other does not change", { timeout: 180_000 }, async () => {
     const call = await key(["projects"]);
     const slug = `pf3-${run}`;
     const v = (await call("POST", "/api/projects", { slug, name: "PF3" })).json();
@@ -114,9 +115,39 @@ describe("repository files of a project vault", () => {
     await idle(v.id);
     const w2 = await call("PUT", url, { path: "docs/piano.md", content: b64(secret), commit: "abcdef12" });
     expect(w2.statusCode).toBe(200);
-    expect(w2.json()).toEqual({ path: "docs/piano.md", removed: 0, duplicate: true });
-    expect((await call("GET", url)).json().files).toEqual([expect.objectContaining({ path: "docs/piano.md", sourceId: w1.json().sourceId })]);
+    expect(w2.json()).toMatchObject({ path: "docs/piano.md", created: true, removed: 1 });
+    expect(w2.json().sourceId).not.toBe(hidden.id);
+    expect((await call("GET", url)).json().files).toEqual([expect.objectContaining({ path: "docs/piano.md", sourceId: w2.json().sourceId })]);
     expect(await store!.get(hidden.id)).toMatchObject({ path: null, meta: {}, compile: false, taskId: null });
+  });
+
+  db()("a file raised above the account: not listed, not counted, not replaced, not deleted", { timeout: 180_000 }, async () => {
+    const call = await key(["projects"]);
+    const slug = `pf4-${run}`;
+    const v = (await call("POST", "/api/projects", { slug, name: "PF4" })).json();
+    const url = `/api/projects/${slug}/files`;
+    const w = (await call("PUT", url, { path: "docs/prezzi.md", content: b64("# Prezzi\n\nListino.\n") })).json();
+    await idle(v.id);
+    await sql!`update sources set classification = 2 where id = ${w.sourceId}`;
+    expect((await call("GET", url)).json().files).toEqual([]);
+    expect((await call("GET", `/api/projects/${slug}/status`)).json()).toMatchObject({ sources: {}, sourcesLast24h: 0 });
+    expect((await call("PUT", url, { path: "docs/prezzi.md", content: b64("# Altro\n") })).statusCode).toBe(403);
+    expect((await call("DELETE", `${url}?path=docs/prezzi.md`)).json()).toMatchObject({ removed: 0 });
+    expect(await store!.get(w.sourceId)).toBeTruthy();
+
+    // a link to a page the account cannot read looks like a link to nothing
+    const pages = new PageStore(sql!);
+    await pages.upsert({ vaultId: v.id, markdown: `---\ntitle: Fusione ${run}\nclassification: segreto\n---\nTesto.` });
+    const doc = await call("PUT", `/api/projects/${slug}/docs/specifiche`, { markdown: `[[Fusione ${run}]] e [[Inventata ${run}]]`, summary: "Prova" });
+    expect(doc.json().brokenLinks.sort()).toEqual([`[[Fusione ${run}]]`, `[[Inventata ${run}]]`]);
+
+    // a page that cites a file and is hidden: counted, never named
+    const f = (await call("PUT", url, { path: "docs/note.md", content: b64("# Note\n\nTesto.\n") })).json();
+    await idle(v.id);
+    await pages.upsert({ vaultId: v.id, markdown: `---\ntitle: Nascosta ${run}\nclassification: segreto\n---\nFatto ^[${f.sourceId}#c0].` });
+    const gone = (await call("DELETE", `${url}?path=docs/note.md`)).json();
+    expect(gone.removed).toBe(0);
+    expect(JSON.stringify(gone.kept)).not.toContain("Nascosta");
   });
 
   db()("refuses paths out of the repository and vaults of other accounts", async () => {

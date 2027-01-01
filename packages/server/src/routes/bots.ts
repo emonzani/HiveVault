@@ -9,8 +9,11 @@
  *   (POST /api/me/bots/mattermost/code, valid 15 minutes) and sends `/memoria collega <code>`.
  *   The answer uses that person's vaults and clearance, capped at "interno" like the cloud agent
  *   (invariant 16), and never the person's personal vaults.
- * - The answer is ephemeral (only the person sees it). It goes back through the `response_url` of
- *   the command, which must be on the Mattermost server of BOT_MATTERMOST_URL (no other host).
+ * - Nobody but Mattermost can say who asks: the slash command carries a user id that whoever has the
+ *   token can write. So the answer never goes back to the caller (`response_url`): a bot account of
+ *   Mattermost (BOT_MATTERMOST_BOT_TOKEN) sends it as a direct message to the linked user, on the
+ *   server of BOT_MATTERMOST_URL. Without that account the command answers no question.
+ * - The text of the model cannot load or open anything outside: no images, addresses as plain text.
  * - The question is audited (`bot.ask`), every page read too (`via: "mattermost"`).
  */
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
@@ -32,9 +35,9 @@ export interface BotDeps {
   pages: PageStore;
   dispatcher?: ModelDispatcher;
   publicUrl: string;
-  mattermost: { tokens: string[]; url: string };
-  /** Sends the delayed answer (tests); default: fetch. */
-  post?: (url: string, body: unknown) => Promise<void>;
+  mattermost: { tokens: string[]; url: string; botToken: string };
+  /** Sends a direct message to a Mattermost user (tests); default: the API of the server. */
+  deliver?: (userId: string, text: string) => Promise<void>;
 }
 
 interface SlashCommand {
@@ -42,7 +45,6 @@ interface SlashCommand {
   user_id?: string;
   user_name?: string;
   text?: string;
-  response_url?: string;
 }
 
 /** Minutes a link code is valid. */
@@ -54,6 +56,21 @@ const same = (a: string, b: string) => {
   const y = Buffer.from(b);
   return x.length === y.length && timingSafeEqual(x, y);
 };
+
+/**
+ * Text for Mattermost that loads nothing and opens nothing: a document can ask the model to write
+ * an image or a link whose address carries what the model read. No image syntax, no address that
+ * Mattermost turns into a link or a preview, no mention that notifies somebody.
+ */
+export function inert(text: string): string {
+  const gap = String.fromCharCode(0x200b); // zero width space
+  return text
+    .replace(/!+\[/g, "[")
+    .replace(/\/(?=\/)/g, `/${gap}`)
+    .replace(/\b(www)\./gi, `$1${gap}.`)
+    .replace(/\b(mailto|tel|data|javascript|mattermost):/gi, `$1${gap}:`)
+    .replace(/@(?=[\w.-])/g, `@${gap}`);
+}
 
 /** Citations ^[id] as numbered links, and the list of sources under the answer. */
 export function renderAnswer(answer: string, citations: string[], publicUrl: string): string {
@@ -70,18 +87,33 @@ export function renderAnswer(answer: string, citations: string[], publicUrl: str
     const [base, anchor] = c.split("#") as [string, string | undefined];
     return base.startsWith("src_") ? `${publicUrl}/#/sorgente/${encodeURIComponent(base)}` : `${publicUrl}/#/p/${encodeURIComponent(base)}${anchor && !/^c\d+$/.test(anchor) ? `/${encodeURIComponent(anchor)}` : ""}`;
   };
-  // mentions in a model answer must not notify anybody
-  const safe = text.replace(/@(?=[\w.-])/g, "@​").trim();
+  const safe = inert(text).trim();
   return order.length ? `${safe}\n\n${order.map((c, i) => `[${i + 1}] ${link(c)}`).join("\n")}` : safe;
 }
 
 export function botRoutes(app: FastifyInstance, d: BotDeps): void {
   const base = new URL(d.mattermost.url);
-  const post =
-    d.post ??
-    (async (url: string, body: unknown) => {
-      const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), redirect: "error" });
-      if (!r.ok) throw new Error(`Mattermost: HTTP ${r.status}`);
+  const api = async <T>(path: string, body?: unknown): Promise<T> => {
+    const r = await fetch(new URL(`${base.pathname.replace(/\/$/, "")}/api/v4${path}`, base), {
+      method: body ? "POST" : "GET",
+      headers: { authorization: `Bearer ${d.mattermost.botToken}`, ...(body ? { "content-type": "application/json" } : {}) },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!r.ok) {
+      await r.body?.cancel().catch(() => {});
+      throw new Error(`Mattermost: HTTP ${r.status}`);
+    }
+    return (await r.json()) as T;
+  };
+  let botId = "";
+  const deliver =
+    d.deliver ??
+    (async (userId: string, message: string) => {
+      botId ||= (await api<{ id: string }>("/users/me")).id;
+      const channel = await api<{ id: string }>("/channels/direct", [botId, userId]);
+      await api("/posts", { channel_id: channel.id, message: message.slice(0, 16_000) });
     });
 
   // the person's side of the link: a code to send from Mattermost, the linked account, unlink
@@ -128,18 +160,9 @@ export function botRoutes(app: FastifyInstance, d: BotDeps): void {
       const ephemeral = (text: string) => ({ response_type: "ephemeral", text });
       const question = (b.text ?? "").trim();
       if (!question || /^(aiuto|help)$/i.test(question)) {
-        return ephemeral("Scrivi `/memoria` e una domanda, per esempio `/memoria chi è il referente acquisti di Acme?`. La risposta usa i vault che puoi leggere, fino a «interno», e cita le fonti. La prima volta collega il tuo account: crea un codice in «Il mio account» e scrivi `/memoria collega <codice>`.");
+        return ephemeral("Scrivi `/memoria` e una domanda, per esempio `/memoria chi è il referente acquisti di Acme?`. La risposta usa i vault che puoi leggere, fino a «interno», cita le fonti e arriva in un messaggio diretto. La prima volta collega il tuo account: crea un codice in «Il mio account» e scrivi `/memoria collega <codice>`.");
       }
       if (question.length > 2000) return ephemeral("La domanda è troppo lunga (al massimo 2000 caratteri).");
-      // the delayed answer goes only to the Mattermost server of the configuration
-      let target: URL;
-      try {
-        target = new URL(b.response_url ?? "");
-      } catch {
-        return reply.status(400).send(ephemeral("Manca response_url."));
-      }
-      if (target.origin !== base.origin) return reply.status(400).send(ephemeral("response_url non è sul server Mattermost configurato."));
-
       const userId = (b.user_id ?? "").trim();
       if (!userId || userId.length > 64) return reply.status(400).send(ephemeral("Manca user_id."));
 
@@ -169,12 +192,13 @@ export function botRoutes(app: FastifyInstance, d: BotDeps): void {
       if (!principal || principal.kind !== "user" || !isUsable(principal)) {
         return ephemeral("Il tuo account Mattermost non è collegato alla memoria aziendale. In HiveVault apri «Il mio account», crea un codice per Mattermost e scrivi `/memoria collega <codice>`.");
       }
+      if (!d.deliver && !d.mattermost.botToken) return ephemeral("Il bot non può rispondere: un amministratore deve configurare il suo account Mattermost (BOT_MATTERMOST_BOT_TOKEN).");
       if (asking.has(principal.id)) return ephemeral("Sto ancora rispondendo alla tua domanda precedente: aspetta la risposta.");
       const ctx = await d.auth.access.context(principal);
       const vaults = new Map([...ctx.vaults.entries()].filter(([v]) => !ctx.personal.includes(v)));
       d.auth.audit.write({ principalId: principal.id, action: "bot.ask", resource: "mattermost", ip: req.ip, data: { chars: question.length } });
 
-      // the model may take a while: the answer follows through response_url
+      // the model may take a while: the answer follows as a direct message
       asking.add(principal.id);
       void (async () => {
         let text: string;
@@ -192,14 +216,14 @@ export function botRoutes(app: FastifyInstance, d: BotDeps): void {
             },
             { question },
           );
-          text = `**${question.slice(0, 300)}**\n\n${renderAnswer(r.answer, r.citations, d.publicUrl)}`;
+          text = `**${inert(question.slice(0, 300).replace(/\s+/g, " "))}**\n\n${renderAnswer(r.answer, r.citations, d.publicUrl)}`;
         } catch (e) {
           text = e instanceof ToolError ? e.message : "La memoria non ha potuto rispondere. Riprova tra poco.";
           if (!(e instanceof ToolError)) log.warn("bot answer failed", { error: String((e as Error).message ?? e).slice(0, 300) });
         }
-        await post(target.toString(), ephemeral(text)).catch((e) => log.warn("bot answer not delivered", { error: String((e as Error).message ?? e).slice(0, 200) }));
+        await deliver(userId, text).catch((e) => log.warn("bot answer not delivered", { error: String((e as Error).message ?? e).slice(0, 200) }));
       })().finally(() => asking.delete(principal.id));
-      return ephemeral("Cerco nella memoria aziendale…");
+      return ephemeral("Cerco nella memoria aziendale: la risposta arriva in un messaggio diretto del bot.");
     });
   });
 }

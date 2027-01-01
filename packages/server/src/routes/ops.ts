@@ -258,12 +258,14 @@ export function opsRoutes(app: FastifyInstance, d: OpsDeps): void {
     async (req) => {
       admin(req);
       const { status, name, q } = req.query;
+      // earlier request ids carry the sha256 of the file: who has a file could look for it here
+      const requestId = sql`regexp_replace(request_id, ':[0-9a-f]{64}', '')`;
       const where = sql`
         where (${status ?? null}::text is null or status = ${status ?? null})
           and (${name ?? null}::text is null or name = ${name ?? null})
-          and (${q ?? null}::text is null or id = ${q ?? null} or request_id ilike ${`%${q ?? ""}%`} or error ilike ${`%${q ?? ""}%`})`;
+          and (${q ?? null}::text is null or id = ${q ?? null} or ${requestId} ilike ${`%${q ?? ""}%`} or error ilike ${`%${q ?? ""}%`})`;
       const items = await sql`
-        select id, name, status, phase, attempts, max_attempts as "maxAttempts", priority, error, request_id as "requestId", parent_id as "parentId",
+        select id, name, status, phase, attempts, max_attempts as "maxAttempts", priority, error, ${requestId} as "requestId", parent_id as "parentId",
                run_after as "runAfter", created_at as "createdAt", updated_at as "updatedAt", finished_at as "finishedAt", lease_owner as "worker"
         from tasks ${where} order by updated_at desc limit ${req.query.limit ?? 100} offset ${req.query.offset ?? 0}`;
       const counts = await sql<{ status: string; n: number }[]>`select status, count(*)::int as n from tasks group by 1`;
@@ -274,7 +276,8 @@ export function opsRoutes(app: FastifyInstance, d: OpsDeps): void {
 
   app.get<{ Params: { id: string } }>("/api/admin/tasks/:id", async (req) => {
     admin(req);
-    const [t] = await sql`select id, name, status, phase, attempts, error, input, state, result, priority, run_after as "runAfter", request_id as "requestId", created_at as "createdAt", finished_at as "finishedAt" from tasks where id = ${req.params.id}`;
+    const [t] = await sql`select id, name, status, phase, attempts, error, input, regexp_replace(state::text, '"[0-9a-f]{64}"', '"…"', 'g')::jsonb as state, result, priority, run_after as "runAfter",
+             regexp_replace(request_id, ':[0-9a-f]{64}', '') as "requestId", created_at as "createdAt", finished_at as "finishedAt" from tasks where id = ${req.params.id}`;
     if (!t) throw new AuthError("not_found", "Task non trovato.");
     const events = await sql`select at, kind, phase, data from task_events where task_id = ${req.params.id} order by id desc limit 100`;
     return { task: t, events };

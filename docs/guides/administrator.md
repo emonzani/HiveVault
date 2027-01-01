@@ -96,11 +96,12 @@ An account with only the `projects` scope (without `read`) writes only the six p
 
 ### Chat bot (Mattermost)
 
-People can ask the memory from a self-hosted Mattermost with the slash command `/memoria <question>`. The answer is visible only to the person who asks. It uses the vaults of that person, never above "internal" and never the personal vaults, and it cites the pages with numbered links.
+People can ask the memory from a self-hosted Mattermost with the slash command `/memoria <question>`. The answer arrives as a direct message of the bot, so only the person who is linked reads it. It uses the vaults of that person, never above "internal" and never the personal vaults, and it cites the pages with numbered links.
 
 1. In Mattermost, open **Integrations → Slash commands → Add**. Set the trigger word `memoria`, the method POST, and the request URL `https://<hivevault>/api/bots/mattermost`. Copy the token.
-2. On the server, set `BOT_MATTERMOST_URL` (the address of the Mattermost server) and `BOT_MATTERMOST_TOKENS` (the token). Restart the service.
-3. Each person links their Mattermost account once: **My account → Mattermost → Link Mattermost** shows a code valid for 15 minutes. The person sends `/memoria collega <code>` in Mattermost. The bot identifies the person by the Mattermost user ID, never by the user name, because a Mattermost user can change the user name. An account that is not linked receives a message and no answer. **Unlink** in the same section removes the link.
+2. In Mattermost, open **Integrations → Bot Accounts → Add Bot Account**. Create a bot with the role **Member**. Copy its access token.
+3. On the server, set `BOT_MATTERMOST_URL` (the address of the Mattermost server), `BOT_MATTERMOST_TOKENS` (the token of the slash command) and `BOT_MATTERMOST_BOT_TOKEN` (the token of the bot account). Restart the service. Without the bot token, the command answers no question: a slash command does not prove who sends it, so the answer never goes back to the caller.
+4. Each person links their Mattermost account once: **My account → Mattermost → Link Mattermost** shows a code valid for 15 minutes. The person sends `/memoria collega <code>` in Mattermost. The bot identifies the person by the Mattermost user ID, never by the user name, because a Mattermost user can change the user name. An account that is not linked receives a message and no answer. **Unlink** in the same section removes the link.
 
 The bot needs the local chat model. Each question writes the audit event `bot.ask`. Links write `me.bot.code`, `bot.link` and `me.bot.unlink`. Each page read writes `page.read` with `via: mattermost`.
 

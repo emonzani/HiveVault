@@ -478,6 +478,10 @@ export function adminRoutes(app: FastifyInstance, auth: AuthService, vaults: Vau
             select 1 from pages where vault_id = ${v.id} and classification = ${PERSONAL}
             union all select 1 from sources where vault_id = ${v.id} and classification = ${PERSONAL} limit 1`;
           if (p) throw new AuthError("conflict", "Il vault contiene contenuti personali del proprietario: non può cambiare proprietario.");
+          // earlier versions of pages that the owner lowered, and lines of the log: the new owner would read them
+          await auth.sql`delete from page_versions using pages p where p.id = page_id and p.vault_id = ${v.id} and page_versions.classification = ${PERSONAL}`;
+          await auth.sql`delete from vault_log where vault_id = ${v.id} and classification = ${PERSONAL}`;
+          await auth.sql`delete from curator_items where space_id = ${v.id} and classification = ${PERSONAL}`;
         }
       }
       const owner = "owner" in rest ? (rest.owner ?? null) : v.owner;

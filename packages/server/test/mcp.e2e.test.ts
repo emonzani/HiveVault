@@ -209,6 +209,9 @@ describe("MCP server", () => {
 
     // brain_ask: the local model answers on the readable context; unknown citations are flagged
     const ask = text(await client.callTool({ name: "brain_ask", arguments: { question: `Quante postazioni ha Acme ${run}?` } }));
+    // one question at a time for each account: the others of a burst are refused
+    const burst = await Promise.all(Array.from({ length: 10 }, () => client.callTool({ name: "brain_ask", arguments: { question: `Quante postazioni ha Acme ${run}?` } })));
+    expect(burst.filter((r) => r.isError).length).toBe(9);
     expect(ask).toContain("120 postazioni");
     expect(ask).toContain("inventato_123");
     expect(lastPrompt).not.toContain("margine del 40%");
@@ -276,9 +279,9 @@ describe("MCP server", () => {
     expect(sess).toMatch(/Nota di diario salvata: \[pag_.*inbox\/diario/);
     const day = text(await journal({ action: "giornata", fatto: ["Rinnovo Acme"], links: [`Acme ${run}`] }));
     expect(day).toContain("Giornata ");
-    const [jd] = await sql!<{ path: string; body: string; frontmatter: Record<string, unknown> }[]>`
+    let [jd] = await sql!<{ path: string; body: string; frontmatter: Record<string, unknown> }[]>`
       select path, body, frontmatter from pages where vault_id = ${v.id} and type = 'note/journal' and frontmatter->>'journal' = 'giornata'`;
-    expect(jd!.path).toMatch(/^inbox\/diario\/giornate\/\d{4}-\d{2}-\d{2}\.md$/);
+    expect(jd!.path).toMatch(/^inbox\/diario\/giornate\/\d{4}-\d{2}-\d{2}-[a-z0-9-]+\.md$/);
     expect(jd!.body).toMatch(/## Sessioni\n- \[\[Sessione \d{4}-\d{2}-\d{2} \d{2}:\d{2}\]\]/);
     expect(jd!.frontmatter).toMatchObject({ status: "done", tags: ["diario", "diario/giornata"] });
     const [link] = await sql!<{ dst: string | null }[]>`select l.dst_page as dst from links l join pages p on p.id = l.src_page where p.vault_id = ${v.id} and p.frontmatter->>'journal' = 'sessione' and l.target_norm like 'acme%'`;
@@ -286,6 +289,12 @@ describe("MCP server", () => {
     const diary = text(await journal({ action: "leggi" }));
     expect(diary).toContain("## Aperto\n- Firma del contratto");
     expect(diary.indexOf("Giornata")).toBeLessThan(diary.indexOf("Sessione"));
+    // a session note raised by a person: its title does not come back in the day note
+    const secretSession = (await sql!`update pages set classification = 2, title = ${`Trattativa ${run}`} where vault_id = ${v.id} and frontmatter->>'journal' = 'sessione' returning id`)[0]!.id as string;
+    expect((await journal({ action: "giornata", fatto: ["Rinnovo Acme"], links: [`Acme ${run}`] })).isError).toBeFalsy();
+    jd = (await sql!<{ path: string; body: string; frontmatter: Record<string, unknown> }[]>`select path, body, frontmatter from pages where vault_id = ${v.id} and path = ${jd!.path}`)[0];
+    expect(jd!.body).not.toContain("Trattativa");
+    await sql!`update pages set classification = 1 where id = ${secretSession}`;
     // a person raised the day note: the agent neither rewrites it nor lowers it
     await sql!`update pages set classification = 2 where vault_id = ${v.id} and path = ${jd!.path}`;
     const raised = await journal({ action: "giornata", fatto: ["Riscritta"], links: [`Acme ${run}`] });

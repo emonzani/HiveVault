@@ -11,7 +11,7 @@
  */
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { Access, AuthError, type AuthService } from "@cb/auth";
-import { CLASSIFICATIONS, extractCitations, PageStore, PageVersionError, withReader, type VaultStore } from "@cb/brain";
+import { CLASSIFICATIONS, extractCitations, PageStore, PageVersionError, withReader, type Principal, type VaultStore } from "@cb/brain";
 import type { Sql } from "@cb/db";
 import { SourceError, type IngestService } from "@cb/ingest";
 import { meta, requireAuth } from "../http.ts";
@@ -139,18 +139,20 @@ export function projectRoutes(app: FastifyInstance, sql: Sql, auth: AuthService,
       select count(*)::int as pages, count(*) filter (where path like 'inbox/%')::int as inbox,
              count(*) filter (where path like 'progetto/%')::int as sections, coalesce(sum(tokens), 0)::int as tokens, max(updated_at) as "updatedAt"
       from pages where vault_id = ${v.id}`);
+    // what the caller may read, as the pages above: the numbers of hidden documents say something too
+    const top = Math.min(reader.clearance, 3);
     const sources = await sql<{ status: string; n: number }[]>`
-      select status, count(*)::int as n from sources where vault_id = ${v.id} and classification <> 4 and parent_id is null group by status`;
+      select status, count(*)::int as n from sources where vault_id = ${v.id} and classification <= ${top} and parent_id is null group by status`;
     const [work] = await sql<{ queued: number; running: number; failed: number }[]>`
       select count(*) filter (where t.status in ('queued', 'sleeping', 'waiting'))::int as queued,
              count(*) filter (where t.status = 'running')::int as running,
              count(*) filter (where t.status = 'failed' and t.updated_at > now() - interval '7 days')::int as failed
-      from sources s join tasks t on t.id = s.task_id where s.vault_id = ${v.id} and s.classification <> 4`;
+      from sources s join tasks t on t.id = s.task_id where s.vault_id = ${v.id} and s.classification <= ${top}`;
     const [dream] = await sql<{ night: string; status: string; step: string | null; startedAt: Date; finishedAt: Date | null; tokens: number }[]>`
       select night::text, status, step, started_at as "startedAt", finished_at as "finishedAt", tokens
       from dream_runs where vault_id = ${v.id} order by night desc limit 1`;
     const [today] = await sql<{ added: number }[]>`
-      select count(*)::int as added from sources where vault_id = ${v.id} and classification <> 4 and created_at > now() - interval '24 hours'`;
+      select count(*)::int as added from sources where vault_id = ${v.id} and classification <= ${top} and created_at > now() - interval '24 hours'`;
     return {
       vault: { id: v.id, slug: v.slug, name: v.name },
       pages: pg ?? { pages: 0, inbox: 0, sections: 0, tokens: 0, updatedAt: null },
@@ -231,10 +233,15 @@ export function projectRoutes(app: FastifyInstance, sql: Sql, auth: AuthService,
       });
       await auth.audit.writeNow({ principalId: a.principal.id, action: "project.doc.write", resource: r.page.id, ...meta(req), data: { vault: v.id, section, version: r.page.version, tokens: r.page.tokens } });
       // what the text links or cites and the vault does not have: the agent can fix it now
-      const brokenLinks = (await sql<{ t: string }[]>`select distinct target_raw as t from links where src_page = ${r.page.id} and dst_page is null order by 1 limit 50`).map((x) => x.t);
+      // (a page or a document the caller may not read counts as missing: the answer must not say that it exists)
+      const reader = Access.toReader(a.ctx, [v.id]);
+      const links = await sql<{ t: string; dst: string | null }[]>`select distinct target_raw as t, dst_page as dst from links where src_page = ${r.page.id} order by 1 limit 2000`;
+      const dsts = links.flatMap((l) => l.dst ?? []);
+      const seen = new Set(dsts.length ? (await withReader(sql, reader, (tx) => tx<{ id: string }[]>`select id from pages where id = any(${dsts})`)).map((x) => x.id) : []);
+      const brokenLinks = links.filter((l) => !l.dst || !seen.has(l.dst)).map((l) => l.t).slice(0, 50);
       const cited = [...new Set(extractCitations(body).map((c) => c.source))].slice(0, 200);
       const known = cited.length
-        ? new Set((await sql<{ id: string }[]>`select id from sources where vault_id = ${v.id} and id = any(${cited}) union select id from pages where vault_id = ${v.id} and id = any(${cited})`).map((x) => x.id))
+        ? new Set((await withReader(sql, reader, (tx) => tx<{ id: string }[]>`select id from sources where vault_id = ${v.id} and id = any(${cited}) union select id from pages where vault_id = ${v.id} and id = any(${cited})`)).map((x) => x.id))
         : new Set<string>();
       const unknownCitations = cited.filter((c) => !known.has(c));
       return { section, id: r.page.id, version: r.page.version, changed: r.changed, ...(brokenLinks.length ? { brokenLinks } : {}), ...(unknownCitations.length ? { unknownCitations } : {}) };
@@ -247,22 +254,24 @@ export function projectRoutes(app: FastifyInstance, sql: Sql, auth: AuthService,
   // repository no longer lists is deleted. Ingestion compiles them like uploads.
   // -------------------------------------------------------------------------
 
-  /** The sources of the vault that stand for repository files, by path. */
-  async function fileSources(vaultId: string) {
-    return sql<{ id: string; path: string; status: string; commit: string | null }[]>`
-      select id, meta->>'projectFile' as path, status, meta->>'commit' as commit from sources
+  /** The sources of the vault that stand for repository files, by path. `hidden`: above what the caller may read. */
+  async function allFileSources(reader: Principal, vaultId: string) {
+    return sql<{ id: string; path: string; status: string; commit: string | null; hidden: boolean }[]>`
+      select id, meta->>'projectFile' as path, status, meta->>'commit' as commit, classification > ${reader.clearance} as hidden from sources
       where vault_id = ${vaultId} and parent_id is null and meta ? 'projectFile' and classification <> 4
       order by meta->>'projectFile', created_at`;
   }
 
-  /** Deletes the sources of a path except `keep`; what could not go (busy, cited) is returned. */
-  async function dropFile(vaultId: string, path: string, keep?: string): Promise<{ removed: number; kept: string[] }> {
-    const stale = (await fileSources(vaultId)).filter((s) => s.path === path && s.id !== keep);
+  const fileSources = async (reader: Principal, vaultId: string) => (await allFileSources(reader, vaultId)).filter((s) => !s.hidden);
+
+  /** Deletes the sources of a path that the caller may read, except `keep`; what could not go (busy, cited) is returned. */
+  async function dropFile(reader: Principal, vaultId: string, path: string, keep?: string): Promise<{ removed: number; kept: string[] }> {
+    const stale = (await fileSources(reader, vaultId)).filter((s) => s.path === path && s.id !== keep);
     let removed = 0;
     const kept: string[] = [];
     for (const s of stale) {
       try {
-        await ingest!.remove(s.id);
+        await ingest!.remove(s.id, reader);
         removed++;
       } catch (e) {
         if (!(e instanceof SourceError)) throw e;
@@ -278,8 +287,8 @@ export function projectRoutes(app: FastifyInstance, sql: Sql, auth: AuthService,
   }
 
   app.get<{ Params: { slug: string } }>("/api/projects/:slug/files", async (req) => {
-    const { v } = await project(req, req.params.slug, "read");
-    return { files: (await fileSources(v.id)).map((s) => ({ path: s.path, sourceId: s.id, status: s.status, ...(s.commit ? { commit: s.commit } : {}) })) };
+    const { a, v } = await project(req, req.params.slug, "read");
+    return { files: (await fileSources(Access.toReader(a.ctx, [v.id]), v.id)).map((s) => ({ path: s.path, sourceId: s.id, status: s.status, ...(s.commit ? { commit: s.commit } : {}) })) };
   });
 
   /**
@@ -310,9 +319,13 @@ export function projectRoutes(app: FastifyInstance, sql: Sql, auth: AuthService,
       if (!data.length) throw new AuthError("invalid_request", "Il file è vuoto.");
       const name = req.body.path.split("/").pop()!;
       // a level somebody raised stays on the next version of the file
-      const before = (await fileSources(v.id)).filter((s) => s.path === req.body.path).map((s) => s.id);
+      const reader = Access.toReader(a.ctx, [v.id]);
+      const known = (await allFileSources(reader, v.id)).filter((s) => s.path === req.body.path);
+      // as for the sections: what the account cannot read it does not replace either
+      if (known.some((s) => s.hidden)) throw new AuthError("forbidden", "Questo file ha una classificazione che questo account non può leggere: non può nemmeno sostituirlo.");
+      const before = known.map((s) => s.id);
       const classification = before.length ? await svc.store.levelOver(v.id, null, before) : undefined;
-      const r = await svc.upload(v.id, data, name, a.principal.id, Access.toReader(a.ctx, [v.id]), { compile: true, ...(classification !== undefined ? { classification } : {}) });
+      const r = await svc.upload(v.id, data, name, a.principal.id, reader, { compile: true, ...(classification !== undefined ? { classification } : {}) });
       // the same bytes as a source the caller may not read: nothing about it, nothing written
       if (!r.source) return { path: req.body.path, removed: 0, duplicate: true };
       const owner = r.source.meta?.projectFile;
@@ -324,7 +337,7 @@ export function projectRoutes(app: FastifyInstance, sql: Sql, auth: AuthService,
         // unchanged at a later commit: the next comparison starts from there
         await sql`update sources set meta = meta || ${sql.json({ commit: req.body.commit })} where id = ${r.source.id}`;
       }
-      const dropped = await dropFile(v.id, req.body.path, mine ? r.source.id : undefined);
+      const dropped = await dropFile(reader, v.id, req.body.path, mine ? r.source.id : undefined);
       if (r.created || dropped.removed) {
         await auth.audit.writeNow({ principalId: a.principal.id, action: "project.file.write", resource: r.source.id, ...meta(req), data: { vault: v.id, path: req.body.path, created: r.created, removed: dropped.removed } });
       }
@@ -339,7 +352,7 @@ export function projectRoutes(app: FastifyInstance, sql: Sql, auth: AuthService,
     async (req) => {
       needIngest();
       const { a, v } = await project(req, req.params.slug, "write");
-      const dropped = await dropFile(v.id, req.query.path);
+      const dropped = await dropFile(Access.toReader(a.ctx, [v.id]), v.id, req.query.path);
       if (dropped.removed) {
         await auth.audit.writeNow({ principalId: a.principal.id, action: "project.file.delete", resource: v.id, ...meta(req), data: { path: req.query.path, removed: dropped.removed } });
       }

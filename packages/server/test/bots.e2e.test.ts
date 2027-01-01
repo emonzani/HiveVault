@@ -1,4 +1,4 @@
-// Mattermost slash command: token, response_url on the configured server, the person's own
+// Mattermost slash command: token, answer only to the linked user, the person's own
 // vaults capped at "interno", numbered citations, audit rows with via "mattermost".
 import { randomBytes } from "node:crypto";
 import { afterAll, describe, expect, it } from "vitest";
@@ -29,7 +29,7 @@ await dispatcher.addEndpoint(
     },
   }),
 );
-const posted: { url: string; body: { text: string; response_type: string } }[] = [];
+const posted: { to: string; text: string }[] = [];
 let delivered: () => void = () => {};
 // the delivery of an answer can be held, to ask again while the first question is still open
 let hold: Promise<void> = Promise.resolve();
@@ -47,9 +47,9 @@ const app = sql
       mcp: { pages: pages!, dispatcher },
       bots: {
         publicUrl: "https://brain.test",
-        mattermost: { url: "https://chat.test", tokens: ["tok-a", "tok-b"] },
-        post: async (url, body) => {
-          posted.push({ url, body: body as { text: string; response_type: string } });
+        mattermost: { url: "https://chat.test", tokens: ["tok-a", "tok-b"], botToken: "" },
+        deliver: async (to, text) => {
+          posted.push({ to, text });
           delivered();
           await hold;
         },
@@ -80,8 +80,17 @@ describe("renderAnswer", () => {
   });
 });
 
+describe("text for the chat", () => {
+  it("loads no image and opens no address the model wrote", () => {
+    const out = renderAnswer("Vedi ![x](https://evil.test/p.png?d=segreto) e !![y][1] e [qui](//evil.test) o www.evil.test ^[p1]\n\n[1]: http://evil.test/y.png", ["p1"], "https://b");
+    expect(out).not.toContain("![");
+    expect(out.split("\n[1] https://b")[0]).not.toMatch(/\/\/|www\./);
+    expect(out).toContain("[1] https://b/#/p/p1");
+  });
+});
+
 describe("Mattermost bot", () => {
-  db()("answers as the person, up to interno, through response_url", async () => {
+  db()("answers as the person, up to interno, with a direct message to the linked user", async () => {
     const v = await vaults!.create({ kind: "space", slug: `botv-${run}`, name: "Clienti bot" });
     const acme = await pages!.upsert({ vaultId: v.id, markdown: md(`Acme ${run}`, "interno", `## Stato attuale\n- Postazioni: 120 ^[src_fake#c0]`) });
     await pages!.upsert({ vaultId: v.id, markdown: md(`Riservato ${run}`, "riservato", `Acme ${run} postazioni: margine del 40%.`) });
@@ -96,7 +105,6 @@ describe("Mattermost bot", () => {
     const base = { token: "tok-b", user_id: `mm${run}`, user_name: `bot${run}`, response_url: "https://chat.test/hooks/commands/abc" };
 
     expect((await slash({ ...base, token: "tok-x", text: "ciao" })).statusCode).toBe(401);
-    expect((await slash({ ...base, response_url: "https://evil.test/x", text: "ciao" })).statusCode).toBe(400);
     expect((await slash({ ...base, text: "aiuto" })).json().text).toContain("/memoria");
     expect((await slash({ ...base, user_id: "", text: "ciao" })).statusCode).toBe(400);
     // the user name alone is never trusted: a Mattermost user can rename itself
@@ -121,18 +129,18 @@ describe("Mattermost bot", () => {
     const done = new Promise<void>((r) => (delivered = r));
     const r = await slash({ ...base, text: `Quante postazioni ha Acme ${run}?` });
     expect(r.statusCode).toBe(200);
-    expect(r.json()).toEqual({ response_type: "ephemeral", text: "Cerco nella memoria aziendale…" });
+    expect(r.json()).toEqual({ response_type: "ephemeral", text: "Cerco nella memoria aziendale: la risposta arriva in un messaggio diretto del bot." });
     await done;
     // one question at a time per person: the first answer is still being delivered
     expect((await slash({ ...base, text: "e i referenti?" })).json().text).toContain("ancora rispondendo");
     release();
     await new Promise((res) => setTimeout(res, 50));
-    expect(posted[0]!.url).toBe(base.response_url);
-    expect(posted[0]!.body.response_type).toBe("ephemeral");
-    expect(posted[0]!.body.text).toContain("120 postazioni [1]");
-    expect(posted[0]!.body.text).toContain(`[1] https://brain.test/#/p/${acme.page.id}`);
-    expect(posted[0]!.body.text).not.toContain("inventato_1");
-    expect(posted[0]!.body.text).toContain("@​tutti");
+    // whoever calls with the id of the person gets nothing: the answer goes to the person
+    expect(posted[0]!.to).toBe(base.user_id);
+    expect(posted[0]!.text).toContain("120 postazioni [1]");
+    expect(posted[0]!.text).toContain(`[1] https://brain.test/#/p/${acme.page.id}`);
+    expect(posted[0]!.text).not.toContain("inventato_1");
+    expect(posted[0]!.text).toContain("@​tutti");
     // clearance 3, but the bot reads only up to interno
     expect(lastPrompt).not.toContain("margine del 40%");
 

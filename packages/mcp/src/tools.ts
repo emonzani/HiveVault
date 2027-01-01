@@ -60,6 +60,8 @@ export interface ToolContext {
   meta?: { ip?: string | null; userAgent?: string | null };
   /** Channel recorded in the audit rows (default "mcp"), e.g. "mattermost" for the chat bot. */
   via?: string;
+  /** Ends the work of the local model when the client goes away. */
+  signal?: AbortSignal;
   /** Ingestion of the server: a note captured with `compile` becomes a source (I1–I3). */
   ingest?: SourceSink;
 }
@@ -647,7 +649,27 @@ async function gatherContext(ctx: ToolContext, queries: string[], vaults: string
   return { blocks, ids };
 }
 
-export async function brainAskRaw(ctx: ToolContext, a: { question: string; vaults?: string[]; max_tokens?: number }): Promise<AskResult> {
+/**
+ * Accounts with a question on the local model. The chat model serves one request at a time
+ * (invariant 2): many questions of one account would hold back everybody's questions and compiles.
+ */
+const asking = new Set<string>();
+
+async function oneQuestion<T>(ctx: ToolContext, fn: () => Promise<T>): Promise<T> {
+  if (asking.has(ctx.account.id)) throw new ToolError("Il modello locale sta già rispondendo a una domanda di questo account: aspetta la risposta, poi riprova.");
+  asking.add(ctx.account.id);
+  try {
+    return await fn();
+  } finally {
+    asking.delete(ctx.account.id);
+  }
+}
+
+export function brainAskRaw(ctx: ToolContext, a: { question: string; vaults?: string[]; max_tokens?: number }): Promise<AskResult> {
+  return oneQuestion(ctx, () => ask(ctx, a));
+}
+
+async function ask(ctx: ToolContext, a: { question: string; vaults?: string[]; max_tokens?: number }): Promise<AskResult> {
   if (!ctx.dispatcher) throw new ToolError("Il modello locale non è configurato su questo server.");
   const budget = Math.min(a.max_tokens ?? 3000, 6000);
   const { blocks, ids } = await gatherContext(ctx, [a.question], a.vaults, budget, a.question, { ask: true });
@@ -667,7 +689,7 @@ export async function brainAskRaw(ctx: ToolContext, a: { question: string; vault
       temperature: 0,
       thinking: false,
     },
-    { priority: 0 },
+    { priority: 0, ...(ctx.signal ? { signal: ctx.signal } : {}) },
   );
   const answer = res.content.replace(/<think>[\s\S]*?<\/think>/g, "").trim();
   const cited = [...answer.matchAll(/\^\[([^\]\n]+)\]/g)].map((m) => m[1]!.trim());
@@ -732,7 +754,11 @@ export function parseVerdict(text: string): { verdict: Verdict; reason: string; 
   }
 }
 
-export async function brainVerifyRaw(ctx: ToolContext, a: { claim: string; vaults?: string[]; max_tokens?: number }): Promise<VerifyResult> {
+export function brainVerifyRaw(ctx: ToolContext, a: { claim: string; vaults?: string[]; max_tokens?: number }): Promise<VerifyResult> {
+  return oneQuestion(ctx, () => verify(ctx, a));
+}
+
+async function verify(ctx: ToolContext, a: { claim: string; vaults?: string[]; max_tokens?: number }): Promise<VerifyResult> {
   if (!ctx.dispatcher) throw new ToolError("Il modello locale non è configurato su questo server.");
   const budget = Math.min(a.max_tokens ?? 4000, 8000);
   const other = subjectQuery(a.claim);
@@ -758,7 +784,7 @@ export async function brainVerifyRaw(ctx: ToolContext, a: { claim: string; vault
       temperature: 0,
       thinking: false,
     },
-    { priority: 0 },
+    { priority: 0, ...(ctx.signal ? { signal: ctx.signal } : {}) },
   );
   const tokens = res.usage.promptTokens + res.usage.completionTokens;
   const v = parseVerdict(res.content);
@@ -960,26 +986,26 @@ export async function brainJournal(
   let title: string;
   let path: string;
   let extra = "";
+  // the id, not the name: two accounts never write the same note
+  const own = slugify(ctx.account.id);
   if (a.action === "sessione") {
     title = `Sessione ${day} ${hhmm.slice(0, 2)}:${hhmm.slice(2)}`;
-    path = `inbox/diario/sessioni/sessione-${day}-${hhmm}${ss}.md`;
+    path = `inbox/diario/sessioni/sessione-${day}-${hhmm}${ss}-${own}.md`;
     // same minute: the title gets the seconds, so links to each session stay distinct
     const [same] = await ctx.sql`select 1 from pages where vault_id = ${v.id} and type = ${JOURNAL_TYPE} and title = ${title}`;
     if (same) title += `:${ss}`;
   } else {
     title = `Giornata ${day}`;
-    path = `inbox/diario/giornate/${day}.md`;
-    // one note a day for each account: the note of another account stays as it is
-    const [taken] = await ctx.sql<{ by: string | null }[]>`select frontmatter->>'captured_by' as by from pages where vault_id = ${v.id} and path = ${path}`;
-    if (taken && taken.by !== ctx.account.name) {
-      title += ` (${ctx.account.name})`;
-      path = `inbox/diario/giornate/${day}-${slugify(ctx.account.name)}.md`;
-    }
+    path = `inbox/diario/giornate/${day}-${own}.md`;
+    // one note a day for each account; the same title twice would make the links ambiguous
+    const [taken] = await ctx.sql`select 1 from pages where vault_id = ${v.id} and type = ${JOURNAL_TYPE} and title = ${title} and path <> ${path}`;
+    if (taken) title += ` (${ctx.account.name})`;
     // a person raised its classification above the agent: the agent does not rewrite it, nor lower it
-    const [own] = await ctx.sql<{ c: number }[]>`select classification as c from pages where vault_id = ${v.id} and path = ${path}`;
-    if (own && own.c > MCP_MAX_CLASSIFICATION) throw new ToolError("La nota di giornata di oggi non è riscrivibile da questo account: una persona ne ha cambiato la classificazione. Usa action «sessione».");
+    const [mine] = await ctx.sql<{ c: number }[]>`select classification as c from pages where vault_id = ${v.id} and path = ${path}`;
+    if (mine && mine.c > MCP_MAX_CLASSIFICATION) throw new ToolError("La nota di giornata di oggi non è riscrivibile da questo account: una persona ne ha cambiato la classificazione. Usa action «sessione».");
     const sessions = await ctx.sql<{ title: string }[]>`
-      select title from pages where vault_id = ${v.id} and type = ${JOURNAL_TYPE} and frontmatter->>'journal' = 'sessione' and path like ${`inbox/diario/sessioni/sessione-${day}-%`} order by path`;
+      select title from pages where vault_id = ${v.id} and type = ${JOURNAL_TYPE} and frontmatter->>'journal' = 'sessione' and path like ${`inbox/diario/sessioni/sessione-${day}-%`}
+        and classification <= ${p.clearance} order by path`;
     extra = `\n\n## Sessioni\n${sessions.length ? sessions.map((x) => `- [[${x.title}]]`).join("\n") : "- Nessuna nota di sessione oggi."}`;
     related.push(...sessions.map((x) => `[[${x.title}]]`));
   }

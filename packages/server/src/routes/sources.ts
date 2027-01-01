@@ -19,11 +19,19 @@ const MAX_STREAMS = 50;
 const notOwner = () => new AuthError("forbidden", "Solo il proprietario del vault personale può usare la classificazione «personale».");
 
 export function sourceRoutes(app: FastifyInstance, sql: Sql, auth: AuthService, ingest: IngestService, o: { uploadMaxBytes: number }): void {
+  /** API accounts read documents with the scope "read"; without it, only the state of what they uploaded. */
+  const mayRead = (a: ReturnType<typeof requireAuth>) => a.principal.kind !== "api" || a.principal.scopes.includes("read");
+  function needRead(a: ReturnType<typeof requireAuth>) {
+    if (!mayRead(a)) throw new AuthError("forbidden", "Serve l'ambito read.");
+  }
+  /** What the audit log says of a document: administrators read it, so nothing but the id of a personal one. */
+  const named = (classification: number, data: Record<string, unknown>) => (classification === PERSONAL ? {} : data);
+
   /** A source the caller may read (RLS: vault and clearance), or 404. */
   async function readable(req: Parameters<typeof requireAuth>[0], id: string) {
     const a = requireAuth(req);
-    const [s] = await withReader(sql, Access.toReader(a.ctx), (tx) => tx<{ id: string; vault_id: string }[]>`select id, vault_id from sources where id = ${id}`);
-    if (!s) throw new AuthError("not_found", "Sorgente non trovata.");
+    const [s] = await withReader(sql, Access.toReader(a.ctx), (tx) => tx<{ id: string; vault_id: string; by: string | null }[]>`select id, vault_id, created_by as by from sources where id = ${id}`);
+    if (!s || (!mayRead(a) && s.by !== a.principal.id)) throw new AuthError("not_found", "Sorgente non trovata.");
     return { a, vaultId: s.vault_id };
   }
 
@@ -42,7 +50,11 @@ export function sourceRoutes(app: FastifyInstance, sql: Sql, auth: AuthService, 
           throw new AuthError("invalid_request", `Invia «${part.fieldname}» prima dei file: i ${results.length} file già ricevuti hanno le impostazioni predefinite del vault.`);
         }
         if (part.fieldname === "compile") compile = String(part.value) === "true";
-        if (part.fieldname === "classification" && /^[0-4]$/.test(String(part.value))) classification = Number(part.value);
+        if (part.fieldname === "classification") {
+          // ignored, the document would get the (lower) default of the vault without a word
+          if (!/^[0-4]$/.test(String(part.value))) throw new AuthError("invalid_request", "Classificazione non valida: usa un numero da 0 (pubblico) a 4 (personale).");
+          classification = Number(part.value);
+        }
         if (classification === PERSONAL && !Access.ownsPersonal(a.ctx, req.params.vaultId)) throw notOwner();
         continue;
       }
@@ -58,11 +70,11 @@ export function sourceRoutes(app: FastifyInstance, sql: Sql, auth: AuthService, 
       if (!r.source) {
         // the same bytes as a source the caller may not read: nothing about that source
         results.push({ name, duplicate: true });
-        auth.audit.write({ principalId: a.principal.id, action: "source.upload", resource: null, ...meta(req), data: { vault: req.params.vaultId, name, duplicate: true } });
+        auth.audit.write({ principalId: a.principal.id, action: "source.upload", resource: null, ...meta(req), data: { vault: req.params.vaultId, duplicate: true } });
         continue;
       }
-      results.push({ id: r.source.id, name: r.source.name, size: r.source.size, created: r.created, status: r.source.status, taskId: r.taskId });
-      auth.audit.write({ principalId: a.principal.id, action: "source.upload", resource: r.source.id, ...meta(req), data: { vault: req.params.vaultId, name: r.source.name, size: r.source.size, created: r.created } });
+      results.push({ id: r.source.id, name: r.source.name, size: r.source.size, created: r.created, status: r.source.status, classification: r.source.classification, taskId: r.taskId });
+      auth.audit.write({ principalId: a.principal.id, action: "source.upload", resource: r.source.id, ...meta(req), data: { vault: req.params.vaultId, ...named(r.source.classification, { name: r.source.name, size: r.source.size }), created: r.created } });
     }
     if (!results.length) throw new AuthError("invalid_request", "Nessun file ricevuto.");
     return reply.status(202).send({ sources: results });
@@ -87,11 +99,11 @@ export function sourceRoutes(app: FastifyInstance, sql: Sql, auth: AuthService, 
         const { url, ...opts } = req.body;
         const r = await ingest.link(req.params.vaultId, url, a.principal.id, Access.toReader(a.ctx, [req.params.vaultId]), opts);
         if (!r.source) {
-          await auth.audit.writeNow({ principalId: a.principal.id, action: "source.link", resource: null, ...meta(req), data: { url, duplicate: true } });
+          await auth.audit.writeNow({ principalId: a.principal.id, action: "source.link", resource: null, ...meta(req), data: { vault: req.params.vaultId, duplicate: true } });
           return reply.status(202).send({ url, duplicate: true });
         }
-        await auth.audit.writeNow({ principalId: a.principal.id, action: "source.link", resource: r.source.id, ...meta(req), data: { url: r.source.path } });
-        return reply.status(202).send({ id: r.source.id, created: r.created, status: r.source.status, url: r.source.path });
+        await auth.audit.writeNow({ principalId: a.principal.id, action: "source.link", resource: r.source.id, ...meta(req), data: { vault: req.params.vaultId, ...named(r.source.classification, { url: r.source.path }) } });
+        return reply.status(202).send({ id: r.source.id, created: r.created, status: r.source.status, classification: r.source.classification, url: r.source.path });
       } catch (e) {
         if (e instanceof LinkError) throw new AuthError("invalid_request", e.message);
         if ((e as { code?: string }).code === "EGRESS_BLOCKED") throw new AuthError("forbidden", "Connessione verso quel sito non consentita.");
@@ -105,6 +117,7 @@ export function sourceRoutes(app: FastifyInstance, sql: Sql, auth: AuthService, 
     { schema: { querystring: { type: "object", properties: { status: str(20), limit: { type: "integer", minimum: 1, maximum: 500 }, before: { type: "string", format: "date-time" } } } } },
     async (req) => {
       const a = requireAction(req, "vault.read", req.params.vaultId);
+      needRead(a);
       return withReader(sql, Access.toReader(a.ctx, [req.params.vaultId]), (tx) => tx`
         select id, name, mime, size, status, level, origin, path, parent_id as "parentId", title, classification, compile,
                compiled_page as "compiledPage", text_tokens as "textTokens", error, created_at as "createdAt", updated_at as "updatedAt",
@@ -132,6 +145,7 @@ export function sourceRoutes(app: FastifyInstance, sql: Sql, auth: AuthService, 
    */
   app.get("/api/sources/working", async (req) => {
     const a = requireAuth(req);
+    needRead(a);
     const reader = Access.toReader(a.ctx);
     if (!reader.vaults.length) return [];
     const ids = await withReader(sql, reader, (tx) => tx<{ id: string; taskId: string }[]>`
@@ -221,7 +235,7 @@ export function sourceRoutes(app: FastifyInstance, sql: Sql, auth: AuthService, 
     async (req) => {
       const { a, vaultId } = await owned(req, req.params.id);
       const r = await ingest.relink(req.params.id, req.body.url, a.principal.id, Access.toReader(a.ctx, [vaultId])).catch(sourceError);
-      await auth.audit.writeNow({ principalId: a.principal.id, action: "source.relink", resource: req.params.id, ...meta(req), data: { url: r.source.path, replacedBy: r.source.id } });
+      await auth.audit.writeNow({ principalId: a.principal.id, action: "source.relink", resource: req.params.id, ...meta(req), data: { ...named(r.source.classification, { url: r.source.path }), replacedBy: r.source.id } });
       return { id: r.source.id, created: r.created, status: r.source.status, url: r.source.path };
     },
   );

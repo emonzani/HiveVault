@@ -14,6 +14,9 @@ import { meta, requireAuth } from "../http.ts";
 
 const HOP = new Set(["content-length", "transfer-encoding", "connection", "keep-alive", "content-encoding"]);
 
+/** JSON-RPC messages in one request (a batch counts once for the rate limit). */
+const MAX_BATCH = 20;
+
 export interface McpDeps {
   sql: Sql;
   auth: AuthService;
@@ -29,7 +32,14 @@ export function mcpRoutes(app: FastifyInstance, d: McpDeps): void {
     const a = requireAuth(req);
     if (a.via !== "apikey" || a.principal.kind !== "api") throw new AuthError("forbidden", "Il server MCP accetta solo account API con chiave (Authorization: Bearer).");
     if (!a.principal.scopes.includes("read")) throw new AuthError("forbidden", "Questo account API non ha l'ambito di lettura.");
+    if (Array.isArray(req.body) && req.body.length > MAX_BATCH) throw new AuthError("invalid_request", `Al massimo ${MAX_BATCH} messaggi per richiesta.`);
+    // the client went away: the local model stops working for it
+    const gone = new AbortController();
+    reply.raw.once("close", () => {
+      if (!reply.raw.writableFinished) gone.abort(new Error("client disconnected"));
+    });
     const server = createMcpServer({
+      signal: gone.signal,
       sql: d.sql,
       search: d.search,
       pages: d.pages,

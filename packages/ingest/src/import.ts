@@ -422,7 +422,7 @@ export function defineImportTask(d: ImportDeps): ImportTask {
               meta: { importJob: j.id },
             }, "system");
             if (created || (source.level === 0 && !source.taskId)) { // no task: a crash came right after the creation
-              const t = await submitTask(sql, d.ingestTask, { sourceId: source.id }, { requestId: `ingest:${source.id}:${source.sha256}`, priority: 2 });
+              const t = await submitTask(sql, d.ingestTask, { sourceId: source.id }, { requestId: `ingest:${source.id}`, priority: 2 });
               await sql`update sources set task_id = ${t.id} where id = ${source.id} and task_id is null`;
             }
             if (!created) {

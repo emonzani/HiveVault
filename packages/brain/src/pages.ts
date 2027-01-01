@@ -49,7 +49,12 @@ export interface UpsertPage {
    * changed in between, or is gone, throws PageVersionError and keeps the newer text.
    */
   ifVersion?: number;
+  /** Only a new page: one that is already at the id or at the path throws PageExistsError and does not change. */
+  create?: boolean;
 }
+
+/** `UpsertPage.create`: another page has the path. */
+export class PageExistsError extends Error {}
 
 /** The page changed (or went) after the writer read it: `UpsertPage.ifVersion`. */
 export class PageVersionError extends Error {}
@@ -153,6 +158,7 @@ export class PageStore {
       // a path somebody chose ("AGENTS.md", "progetto/…") is not in the stored frontmatter: a write
       // that does not name it keeps it; only a default path follows the title and the type
       if (existing && input.path === undefined && typeof fm.path !== "string" && existing.path !== defaultPath(existing.type, existing.title)) path = existing.path;
+      if (input.create && existing) throw new PageExistsError(`page ${path} exists`);
       if (input.ifVersion !== undefined && existing?.version !== input.ifVersion) {
         throw new PageVersionError(`page ${input.id ?? path} is not at version ${input.ifVersion}`);
       }

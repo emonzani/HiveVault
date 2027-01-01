@@ -125,7 +125,7 @@ const TOOLS: ToolDefinition[] = [
 const ALLOWED_TYPES = /^(entity(\/[a-z-]+)?|concept|decision|synthesis)$/;
 const ALLOWED_KINDS = ["entity", "concept", "decision", "synthesis"];
 /** Frontmatter the model does not choose: which page a write goes to, and the marks of the dream cycle. */
-const SERVER_KEYS = ["id", "path", "hive_subject", "promoted_from"];
+const SERVER_KEYS = ["id", "path", "hive_subject", "promoted_from", "verified_by", "verified_at"];
 
 export class Compiler {
   private readonly o: Required<CompilerOptions>;

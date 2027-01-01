@@ -77,7 +77,14 @@ switch (cmd) {
     const form = new FormData();
     form.append("compile", String(flag("compile")));
     const cls = opt("classification");
-    if (cls) form.append("classification", String(CLASS[cls] ?? cls));
+    if (cls) {
+      const level = CLASS[cls.toLowerCase()] ?? (/^[0-3]$/.test(cls) ? Number(cls) : undefined);
+      if (level === undefined) {
+        console.error(`Classificazione «${cls}» non valida: usa ${Object.keys(CLASS).join(", ")}.`);
+        process.exit(2);
+      }
+      form.append("classification", String(level));
+    }
     for (const f of files) form.append("file", new Blob([await readFile(f)]), basename(f));
     const r = await call("POST", `/api/vaults/${id}/sources`, form);
     for (const s of r.sources) console.log(`${s.id ?? "-"}  ${s.created ? "nuovo" : "già presente"}  ${s.name}`);

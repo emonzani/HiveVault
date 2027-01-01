@@ -102,7 +102,7 @@ export class IngestService {
 
   private async start(src: Source, priority: number): Promise<string> {
     // the same content added again after a failure: its ended task runs again
-    const { id } = await this.engine.submit(this.task, { sourceId: src.id }, { requestId: `ingest:${src.id}:${src.sha256}`, priority, ...(src.status === "failed" ? { restart: ENDED } : {}) });
+    const { id } = await this.engine.submit(this.task, { sourceId: src.id }, { requestId: `ingest:${src.id}`, priority, ...(src.status === "failed" ? { restart: ENDED } : {}) });
     await this.store.update(src.id, { task_id: id });
     return id;
   }
@@ -458,6 +458,8 @@ export class IngestService {
     await this.sql.begin(async (tx) => {
       await tx`delete from chunks where vault_id = ${vaultId} and source_id = any(${ids})`;
       await tx`delete from sources where id = any(${ids})`;
+      // personal versions of pages that are not personal any more
+      await tx`delete from page_versions using pages p where p.id = page_id and p.vault_id = ${vaultId} and page_versions.classification = ${PERSONAL}`;
       await tx`delete from vault_log where vault_id = ${vaultId} and classification = ${PERSONAL}`;
       // findings of the nightly checks name pages by title: they come back for what is left
       await tx`delete from curator_items where space_id = ${vaultId} and kind in ('duplicate', 'lint')`;

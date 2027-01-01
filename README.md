@@ -2,11 +2,25 @@
 
 ### The Self-Hosted, Open-Source Second Brain for AI Agents and Companies
 
-**Your documents never leave your server. Your AI agents stop forgetting. Your company stops losing what it knows.**
+**Designed to keep your original documents on your server. Your AI agents stop forgetting. Your company stops losing what it knows.**
 
 > [!WARNING]
 > **Early Access — Not Yet Production Ready.**
 > HiveVault is MIT-licensed open-source software under active development. While it already passes 190+ automated tests, OWASP ASVS L2 internal checks, and million-chunk benchmarks, **it still requires extensive real-world testing before production deployment**. Spin it up locally, try it with your AI agents, push its limits, and help us harden it.
+
+---
+
+## Tested with 1 Million Documents and 300 Simulated Users
+
+We wanted to see how HiveVault behaves well beyond a demo, so we loaded a development installation and measured it:
+
+- **1,000,000 documents imported in one run.** Small synthetic text files, all stored and indexed in about 2 h 15 min, with 0 errors and 0 duplicates ([report](docs/spikes/phase3-import-1000000.md)).
+- **300 simulated users on that same installation**, which by then held about 1.1 million documents. Each virtual user searched, read pages and opened recent items, with a 5–15 second pause between actions. Two [k6](bench/phase8/load.js) runs of about 3–4 minutes each made 10,148 requests in total, with 0 HTTP errors.
+- **Response times in those two runs (95th percentile):** 17–23 ms to read a page within a token budget, 249–260 ms for a hybrid search without reranking.
+- **The limit we found:** local AI reranking did not keep up at this load. About 96% of the searches that asked for it reached the 5-second time limit and returned their results without reranking.
+
+> [!NOTE]
+> These are results of internal tests on synthetic data, with one specific hardware, configuration and software version. They are provided for information only. They are not a specification, a capacity or performance commitment, or a warranty of fitness for any organization, number of users or volume of data. Your results will differ: test HiveVault with your own data, hardware and workload before you rely on it. The software is provided "as is" under the [MIT License](LICENSE). See also the [Disclaimer](DISCLAIMER.md).
 
 ---
 
@@ -21,13 +35,19 @@ Every modern team lives with two quiet, expensive problems:
 
 It organizes knowledge as a **hive memory**: every person, team, edge device, and project gets an isolated **Cell** (vault), and shared **Hive Spaces** rise above them. Local models parse, index, and **compile** raw files into clean, interlinked, Obsidian-compatible Markdown pages — with a living *Current State*, a dated *Timeline*, and clickable citations back to the exact source passage. Every night, an automated **Dream Cycle** deduplicates entities, cross-links mentions, promotes verified knowledge from cells into the company Hive, and flags contradictions for human curators.
 
-Meanwhile, your cloud AI agents connect over **MCP (Model Context Protocol)** — reading *only* compiled `public` and `internal` pages within strict token budgets, while original documents, `confidential`, `secret`, and `personal` vaults **never leave your server**.
+Meanwhile, your cloud AI agents connect over **MCP (Model Context Protocol)** — reading *only* compiled `public` and `internal` pages within strict token budgets, while original documents and `confidential`, `secret`, and `personal` content are **designed to stay on your server**.
 
 ---
 
 <p align="center">
   <img src="docs/ui/page-dark.png" alt="HiveVault compiled page view in dark theme showing current state, conflict callout, backlinks, and local graph" width="49%" />
   <img src="docs/ui/graph.png" alt="HiveVault interactive knowledge graph grouped by vaults and cells" width="49%" />
+</p>
+
+<p align="center">
+  <img src="docs/ui/graph-1m.png" alt="HiveVault knowledge graph in dark theme on a test installation with about 1.1 million imported documents, showing the 300 most linked pages grouped by vault" width="99%" />
+  <br />
+  <sub>Knowledge graph of a test installation with about 1.1 million imported synthetic documents. The view starts from the 300 most linked pages and loads more on request.</sub>
 </p>
 
 ---
@@ -65,10 +85,10 @@ HiveVault is not just a developer toy — it is built to become **your organizat
 - **Automated Nightly Synthesis (The Dream Cycle):** While your team sleeps, a 12-step durable workflow updates stale parses, backfills embeddings, merges duplicate entities, auto-links unlinked `[[mentions]]`, promotes shared knowledge from Cells to Company Hive spaces, calculates page importance, refreshes `llms.txt` indexes, vacuums partitions, and verifies encrypted backups.
 - **Contradictions Become Decisions, Not Confusion:** When Sales' cell says *"120 seats"* and Support's cell says *"150 seats"*, HiveVault does not silently pick one. It highlights the conflict on the Hive page and routes it to the **Curator Queue** so the right human makes the call — once, with full provenance.
 
-### 2. True Data Sovereignty & Compliance by Design
-- **Original Documents Never Leave Your Server:** PDFs, Word docs, Excel sheets, PowerPoints, emails (EML/MSG/MBOX), HTML, ZIPs, code, and scanned images (with optional local OCR) are parsed locally and stored encrypted with **AES-256-GCM** using per-vault keys and HMAC-obfuscated filenames.
-- **100% Local AI Processing:** Embeddings, reranking, OCR, and wiki compilation run on your own hardware or LAN `llama-server` hosts — never on third-party APIs. An outbound **EgressGuard** blocks unauthorized network traffic at the socket level.
-- **Enterprise-Grade Security:** Passwordless authentication (TOTP, WebAuthn passkeys, Ed25519/P-256/X.509 signature login, scoped API keys), **ACL before ranking** (partition pruning + Postgres RLS), append-only **SHA-256 hash-chained audit log**, **GDPR/privacy compliance checklists** ([docs/security/privacy.md](docs/security/privacy.md)), and an **OWASP ASVS 4.0.3 Level 2** security review ([docs/security/asvs-l2.md](docs/security/asvs-l2.md)).
+### 2. Data Sovereignty and Privacy by Design
+- **Original Documents Stay on Your Server by Design:** PDFs, Word docs, Excel sheets, PowerPoints, emails (EML/MSG/MBOX), HTML, ZIPs, code, and scanned images (with optional local OCR) are parsed locally and stored encrypted with **AES-256-GCM** using per-vault keys and HMAC-obfuscated filenames.
+- **Local AI Processing:** Embeddings, reranking, OCR, and wiki compilation are designed to run on your own hardware or LAN `llama-server` hosts, not on third-party APIs. An outbound **EgressGuard** is designed to block connections to hosts that are not allowed.
+- **Layered Security Controls:** Passwordless authentication (TOTP, WebAuthn passkeys, Ed25519/P-256/X.509 signature login, scoped API keys), **ACL before ranking** (partition pruning + Postgres RLS), append-only **SHA-256 hash-chained audit log**, **GDPR/privacy compliance checklists** ([docs/security/privacy.md](docs/security/privacy.md)), and an internal review against **OWASP ASVS 4.0.3 Level 2**, not a third-party certification ([docs/security/asvs-l2.md](docs/security/asvs-l2.md)).
 - **Complete Transparency:** Every user sees a **"What the cloud agent read"** panel showing every MCP read of their cell's pages, and every page clearly displays whether cloud agents can consult it.
 
 ### 3. A Workspace People Actually Enjoy Opening
@@ -83,9 +103,9 @@ HiveVault is not just a developer toy — it is built to become **your organizat
 
 ---
 
-## Proof, Not Promises: Verified Benchmarks
+## Internal Benchmark Results
 
-Every core engineering claim is backed by reproducible benchmarks in [`docs/spikes/`](docs/spikes/README.md):
+These results come from internal tests on synthetic data, each in one specific environment. They are not a guarantee of the results on your installation. Scripts and reports are in the repository, so you can run the tests again on your own hardware ([`docs/spikes/`](docs/spikes/README.md)):
 
 | Benchmark | Measured Result | Details |
 |---|---|---|

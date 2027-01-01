@@ -523,3 +523,14 @@ Latency on 1,000,000 chunks, same data and same queries, p95 in ms (60 queries f
 | Question with words of different documents | 54 → 75 | 513 → 295 |
 
 On 20 vaults most of the time goes to the ranking of a proper name that many chunks write. The search now turns off the JIT compilation of Postgres, which took about 0.5 s on queries with many partitions.
+
+## Part of the text given to the reranker and to the agent
+
+The best chunk of a result now shows the lines that hold the rarest words of the question, up to 480 characters, and the reranker reads the same lines without marks. Before, both got one window of 240 characters. Measured on 96 questions (one in three) with the hybrid search and the real reranker on a CPU host:
+
+| Candidates | recall@5 before → after | hit@1 before → after | Answer in the returned text | Tokens of the results | Whole search p50 / p95 |
+|---|---|---|---|---|---|
+| 20 | 0.885 → **0.938** | 0.708 → 0.729 | 0.719 → **0.854** | 474 → 684 | 2.4 / 3.9 s → 2.5 / 4.0 s |
+| 10 | 0.885 → 0.917 | 0.677 → 0.740 | 0.708 → 0.844 | 483 → 669 | 1.2 / 1.5 s → 1.3 / 1.6 s |
+
+Both stay within the timeout of the reranker (5 s), and no search lost the reranker in these runs.

@@ -123,6 +123,8 @@ const log = createLogger("brain.search");
 const RRF_K = 60;
 /** The full-text branch asks for all the words of the query. With fewer chunks than this, some of the words are enough. */
 const FEW_STRICT = 5;
+/** Characters of the best chunk given to the reranker and shown; the other chunks show 240. */
+const BEST_PASSAGE = 480;
 /** Chunks examined by the search for some of the words: a word is used while the sum of their chunks stays below. */
 const LOOSE_CHUNKS = 2000;
 /** A chunk must hold at least this share of the weight of the words (rare words weigh more): one common word is noise. */
@@ -201,7 +203,7 @@ export class SearchEngine {
       try {
         const n = Math.max(2, opts.rerankTop ?? 20);
         const top = hits.slice(0, n);
-        const r = await this.dispatcher.rerank(q, top.map((h) => `${h.title}\n${h.chunks[0]?.snippet ?? h.tldr}`), {
+        const r = await this.dispatcher.rerank(q, top.map((h) => `${h.title}\n${h.chunks[0]?.snippet.replace(/[«»]/g, "") ?? h.tldr}`), {
           priority: 0,
           signal: AbortSignal.timeout(this.o.rerankTimeoutMs ?? 5000),
         });
@@ -448,7 +450,7 @@ export class SearchEngine {
 
   /** Groups chunk rows into page/source hits, with boosts and snippets. */
   private group(rows: Row[], q: string): SearchHit[] {
-    const terms = queryTerms(q);
+    const terms = termWeights(queryTerms(q), rows.map((r) => r.text));
     const byKey = new Map<string, SearchHit>();
     for (const r of rows) {
       const kind = r.page_id ? "page" : "source";
@@ -476,7 +478,7 @@ export class SearchEngine {
       h.matchedTitle ||= r.title_hit;
       h.matchedName ||= r.name_hit;
       if (!r.id.endsWith(":title")) {
-        h.chunks.push({ id: r.id, heading: r.heading, blockId: r.block_id, snippet: snippet(r.text, terms), score: Number(r.score) });
+        h.chunks.push({ id: r.id, heading: r.heading, blockId: r.block_id, snippet: r.text, score: Number(r.score) });
         if (kind === "source") h.tokens += estimateTokens(r.text);
       }
       // A page collects the evidence of its chunks: best chunk + a share of the others.
@@ -484,7 +486,8 @@ export class SearchEngine {
     }
     for (const h of byKey.values()) {
       h.chunks.sort((a, b) => b.score - a.score);
-      h.chunks = h.chunks.slice(0, 3);
+      // the best chunk shows more: it is the one that answers, and the one the reranker reads
+      h.chunks = h.chunks.slice(0, 3).map((c, i) => ({ ...c, snippet: mark(passage(c.snippet, terms, i ? 240 : BEST_PASSAGE), [...terms.keys()]) }));
       if (h.chunks[0]?.blockId) h.cite = `${h.id}#${h.chunks[0].blockId}`;
       // Compiled pages are the preferred answer; raw sources remain the evidence.
       if (h.kind === "page") h.score *= 1.15;
@@ -495,13 +498,64 @@ export class SearchEngine {
   }
 }
 
-/** Query words for snippets: lower case, no accents, 3+ characters, 5-letter prefixes (≈ stems). */
+/** Query words for snippets: lower case, no accents, 3+ characters, 5-letter prefixes (≈ stems). The words that ask are left out. */
 export function queryTerms(q: string): string[] {
-  return [...new Set(normalizeTitle(q).split(" ").filter((w) => w.length >= 3).map((w) => w.slice(0, 5)))];
+  const words = (s: string) => [...new Set(normalizeTitle(s).split(" ").filter((w) => w.length >= 3).map((w) => w.slice(0, 5)))];
+  const subject = words(looseWords(q).join(" "));
+  return subject.length ? subject : words(q);
+}
+
+/** Lower case without accents: the same length as the text, or "" when a letter has no such form. */
+const plain = (text: string) => {
+  const n = text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+  return n.length === text.length ? n : "";
+};
+const termRe = (t: string) => new RegExp(`(?<![\\p{L}\\p{N}])${t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "u");
+
+/** Weight of each word: the fewer texts of the result hold it, the more it says which part answers. */
+export function termWeights(terms: string[], texts: string[]): Map<string, number> {
+  const norm = texts.map((t) => plain(t) || t.toLowerCase());
+  return new Map(terms.map((t) => [t, Math.log(1 + Math.max(1, texts.length) / Math.max(1, norm.filter((x) => termRe(t).test(x)).length))]));
+}
+
+/**
+ * The parts of a text that answer the query, within `width` characters: the lines (or the sentences
+ * of a long line) with the rarest words, then the ones next to the best, in the order of the text.
+ */
+export function passage(text: string, terms: Map<string, number>, width: number): string {
+  const whole = text.replace(/\s+/g, " ").trim();
+  if (whole.length <= width) return whole;
+  const units = text
+    .split(/\n+/)
+    .flatMap((l) => (l.length > 200 ? l.split(/(?<=[.!?;])\s+/) : [l]))
+    .map((u) => u.replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+  const res = [...terms].map(([t, w]) => ({ re: termRe(t), w }));
+  const score = units.map((u) => {
+    const n = plain(u) || u.toLowerCase();
+    return res.reduce((a, t) => a + (t.re.test(n) ? t.w : 0), 0);
+  });
+  const best = score.indexOf(Math.max(...score));
+  // one long sentence, or a table row: the window around the words
+  if (units[best]!.length > width) return snippet(units[best]!, [...terms.keys()], width, false);
+  const chosen = new Set([best]);
+  let left = width - units[best]!.length;
+  const take = (i: number) => {
+    if (i < 0 || i >= units.length || chosen.has(i) || units[i]!.length + 3 > left) return;
+    chosen.add(i);
+    left -= units[i]!.length + 3;
+  };
+  for (const i of units.map((_, i) => i).filter((i) => score[i]! > 0).sort((a, b) => score[b]! - score[a]! || a - b)) take(i);
+  for (let d = 1; d < units.length && left > 20; d++) {
+    take(best + d);
+    take(best - d);
+  }
+  const order = [...chosen].sort((a, b) => a - b);
+  return order.map((i, k) => (k === 0 ? (i > 0 ? "… " : "") : order[k - 1] === i - 1 ? " " : " … ") + units[i]).join("") + (order.at(-1)! < units.length - 1 ? " …" : "");
 }
 
 /** A ~240-character window around the densest group of query words; matches marked «...». */
-export function snippet(text: string, terms: string[], width = 240): string {
+export function snippet(text: string, terms: string[], width = 240, marked = true): string {
   const flat = text.replace(/\s+/g, " ").trim();
   if (flat.length <= width && terms.length === 0) return flat;
   const norm = flat.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
@@ -530,6 +584,11 @@ export function snippet(text: string, terms: string[], width = 240): string {
   let out = flat.slice(start, start + width);
   if (start + width < flat.length) out = out.replace(/\s+\S*$/, "") + "…";
   if (start > 0) out = "…" + out;
+  return marked ? mark(out, terms) : out;
+}
+
+/** The query words of a text between «…». */
+function mark(out: string, terms: string[]): string {
   if (terms.length) {
     const re = new RegExp(`(?<![\\p{L}\\p{N}])((?:${terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})[\\p{L}\\p{N}]*)`, "giu");
     // match on the accent-free copy, mark on the original (same length after NFD folding of Latin text)

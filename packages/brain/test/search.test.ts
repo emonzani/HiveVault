@@ -8,7 +8,7 @@ import type { Sql } from "@cb/db";
 import { setupTestDb } from "@cb/db/testing";
 import { MockEndpoint, ModelDispatcher, MOCK_EMBED_MODEL } from "@cb/models";
 import { ulid } from "@cb/shared";
-import { EmbeddingIndexer, neighbors, PageStore, readPage, SearchEngine, snippet, VaultStore, type Principal } from "../src/index.ts";
+import { EmbeddingIndexer, neighbors, PageStore, passage, readPage, SearchEngine, snippet, termWeights, VaultStore, type Principal } from "../src/index.ts";
 
 const sql: Sql | undefined = await setupTestDb();
 const DIMS = 64;
@@ -128,6 +128,34 @@ Abbiamo firmato il contratto. Per gli aspetti tecnici il vostro riferimento sar�
     const none = await vaultWith("none", [PERSON_CCC], { vectorIndex: "none" });
     const r = await engine().search({ id: "u", vaults: [full.v.id, none.v.id], clearance: 1 }, "referente tecnico Company example 2");
     expect(new Set(r.hits.map((h) => h.vaultId))).toEqual(new Set([full.v.id, none.v.id]));
+  });
+
+  db()("gives the reranker and the agent the part that answers, without marks for the reranker, within the budget", async () => {
+    const filler = Array.from({ length: 12 }, (_, i) => `Il fornitore ha consegnato il lotto ${i} nei tempi previsti e senza rilievi.`);
+    const body = [...filler.slice(0, 6), "La penale per ritardo è di 900 euro al giorno.", ...filler.slice(6)].join("\n");
+    const { v } = await vaultWith("passages", [`---\ntitle: Capitolato\ntype: note\n---\n${body}`, PERSON_CCC.replace("referente", "fornitore referente")]);
+    const seen: string[] = [];
+    const rr = new ModelDispatcher({ expected: { embed: { model: MOCK_EMBED_MODEL, dimensions: DIMS } } });
+    await rr.addEndpoint(ep);
+    const endpoint = new MockEndpoint({ kind: "rerank" });
+    const rerank = endpoint.rerank!.bind(endpoint);
+    endpoint.rerank = (req, signal) => {
+      seen.push(...req.documents);
+      return rerank(req, signal);
+    };
+    await rr.addEndpoint(endpoint);
+    try {
+      const e = new SearchEngine(sql!, rr, { dims: DIMS, embedModel: MOCK_EMBED_MODEL });
+      const r = await e.search({ id: "u", vaults: [v.id], clearance: 1 }, "quanto è la penale del fornitore", { rerank: true, maxTokens: 300 });
+      expect(r.degraded).toEqual([]);
+      const doc = seen.find((d) => d.startsWith("Capitolato"))!;
+      expect(doc).toContain("La penale per ritardo è di 900 euro al giorno.");
+      expect(seen.join("")).not.toMatch(/[«»]/);
+      expect(r.hits.find((h) => h.title === "Capitolato")!.chunks[0]!.snippet).toContain("«penale» per ritardo è di 900 euro");
+      expect(r.totalTokens).toBeLessThanOrEqual(300);
+    } finally {
+      rr.stop();
+    }
   });
 
   db()("keeps the fused order when the reranker does not answer in time", async () => {
@@ -301,4 +329,25 @@ describe("corpus retrieval", () => {
     // depends on the plan (54-57% over many runs), so the floor stays below that range
     expect(rate).toBeGreaterThan(0.5);
   }, 120_000);
+});
+
+describe("passage", () => {
+  const text = ["Premessa generale del contratto.", "Il contratto è stato letto.", "Il contratto è stato firmato.", "Canone: 45 euro al mese.", "Durata: 12 mesi.", "Allegati al contratto."].join("\n");
+  it("prefers the line with the rare word, then its neighbours, in the order of the text", () => {
+    const w = termWeights(["contr", "canon"], [text, "Altro contratto", "Un contratto ancora"]);
+    expect(w.get("canon")!).toBeGreaterThan(w.get("contr")!);
+    expect(passage(text, w, 45)).toBe("… Canone: 45 euro al mese. Durata: 12 mesi. …");
+    expect(passage(text, w, 1000)).toBe(text.replace(/\n/g, " "));
+    expect(passage(text, new Map(), 40)).toBe("Premessa generale del contratto. …");
+  });
+  it("cuts a single long line around the words, and stays fast on a hostile text", () => {
+    const long = `${"parola ".repeat(200)}penale di 900 euro ${"parola ".repeat(200)}`;
+    const p = passage(long, new Map([["penal", 1]]), 240);
+    expect(p).toContain("penale di 900 euro");
+    expect(p.length).toBeLessThanOrEqual(250);
+    const t0 = performance.now();
+    passage("a.\n".repeat(30_000), new Map([["a", 1]]), 480);
+    passage(" ".repeat(50_000) + ". ".repeat(50_000), new Map([["a", 1]]), 480);
+    expect(performance.now() - t0).toBeLessThan(1000);
+  });
 });

@@ -317,9 +317,7 @@ describe("ingestion pipeline", () => {
     expect(await demand()).toBe(1);
     // the threshold: queued once, whatever comes after
     await Promise.all([1, 2, 3].map(() => brainSearch(ctx(service!), { query: "consegne" })));
-    await expect.poll(async () => (await store!.get(r.source.id))!.compile).toBe(true);
-    await settle(v.id);
-    expect((await store!.get(r.source.id))!.level).toBe(3);
+    await expect.poll(async () => (await store!.get(r.source.id))!.level, { timeout: 30_000 }).toBe(3);
     const [n] = await sql!<{ n: number }[]>`select count(*)::int as n from tasks where request_id = ${`compile:${r.source.id}`}`;
     expect(n!.n).toBe(1);
   }, 60_000);

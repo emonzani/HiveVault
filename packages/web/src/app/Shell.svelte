@@ -146,7 +146,15 @@
       <PaneView {pane} index={i} />
     {/each}
   </main>
-  {#if right}<Inspector />{/if}
+  {#if right}
+    <!-- a page that breaks the panel must not stop the rest of the screen -->
+    <svelte:boundary onerror={(e) => console.error(e)}>
+      <Inspector />
+      {#snippet failed(_error, reset)}
+        <aside class="broken"><p>{t("Il pannello dei dettagli non si apre per questa pagina.")}</p><button class="chip" onclick={reset}>{t("Riprova")}</button></aside>
+      {/snippet}
+    </svelte:boundary>
+  {/if}
 </div>
 
 {#if dragging > 0}
@@ -166,6 +174,13 @@
 <Toasts />
 
 <style>
+  .broken {
+    padding: 1rem 0.75rem;
+    border-left: 1px solid var(--line);
+    background: var(--sidebar-bg);
+    color: var(--text-dim);
+    font-size: var(--fs-sm);
+  }
   .shell {
     height: 100%;
     display: grid;

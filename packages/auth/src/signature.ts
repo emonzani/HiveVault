@@ -1,7 +1,7 @@
 /**
  * Challenge login (plan §8.1): the client proves it holds the private key of the user.
  *
- *   1. GET  /auth/challenge?username=…   -> { challengeId, nonce, expiresAt }
+ *   1. POST /auth/challenge/new           { username } -> { challengeId, nonce, expiresAt }
  *   2. the client signs   "cb-auth-v2|<origin>|<username>|<nonce>|<ts>"   (ts = Unix seconds)
  *   3. POST /auth/challenge               { username, challengeId, ts, signature, origin? }
  *

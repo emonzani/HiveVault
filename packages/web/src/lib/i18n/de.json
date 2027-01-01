@@ -1505,5 +1505,7 @@
   "Non collegare": "Nicht verlinken",
   "Una persona ha chiesto di ritirare questo documento, ma lo citano {n} pagine che non può leggere. Se la richiesta è giusta, apri il documento e ritiralo.": "Eine Person möchte dieses Dokument zurückziehen, aber {n} Seiten, die sie nicht lesen kann, zitieren es. Wenn die Anfrage richtig ist, öffnen Sie das Dokument und ziehen Sie es zurück.",
   "Un documento citato da questa pagina non esiste più nel suo vault. Controlla le frasi che lo citano.": "Ein von dieser Seite zitiertes Dokument gibt es in seinem Vault nicht mehr. Prüfen Sie die Sätze, die es zitieren.",
-  "Con http:// la password e i file viaggiano in chiaro sulla rete. Usa https://.": "Mit http:// werden Passwort und Dateien unverschlüsselt über das Netzwerk übertragen. Verwenden Sie https://."
+  "Con http:// la password e i file viaggiano in chiaro sulla rete. Usa https://.": "Mit http:// werden Passwort und Dateien unverschlüsselt über das Netzwerk übertragen. Verwenden Sie https://.",
+  "Immagine non mostrata": "Bild nicht angezeigt",
+  "Il pannello dei dettagli non si apre per questa pagina.": "Der Detailbereich lässt sich für diese Seite nicht öffnen."
 }

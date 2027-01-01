@@ -27,6 +27,8 @@ const sentCsrf = (call: number) => (fetchMock.mock.calls[call]![1] as { headers:
 
 beforeAll(async () => {
   vi.stubGlobal("$state", <T>(v: T) => v);
+  vi.stubGlobal("location", { hash: "" });
+  vi.stubGlobal("history", { replaceState: () => {} });
   vi.useFakeTimers({ toFake: ["setTimeout"] });
   const session = (await import(LIB + "session.svelte.ts")) as Pick<Lib, "session">;
   const ui = (await import(LIB + "ui.svelte.ts")) as Pick<Lib, "ui">;

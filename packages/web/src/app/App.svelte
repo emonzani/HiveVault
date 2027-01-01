@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
+  import { api } from "../lib/api.ts";
   import { sourceEvents } from "../lib/events.svelte.ts";
   import { working } from "../lib/working.svelte.ts";
   import { pageCache, previewCache } from "../lib/pages.svelte.ts";
@@ -15,7 +16,9 @@
   // The event stream and the caches belong to one logged-in user
   $effect(() => {
     if (session.me) {
-      ui.loadFavorites(session.me.principal.id);
+      const user = session.me.principal.id;
+      // (untracked: the list it fills must not run this effect again)
+      untrack(() => void ui.loadFavorites(user, (ids) => api.post<{ id: string; title: string }[]>("/api/pages/titles", { ids })));
       // M14: a document uploaded from this tab reached I3
       sourceEvents.onCompiled = (id, name) => ui.toast(t("«{name}» è compilato nel wiki.", { name }), "ok", { label: t("Apri il documento"), run: () => ws.open({ kind: "source", id }) });
       sourceEvents.start();

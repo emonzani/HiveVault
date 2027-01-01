@@ -1,4 +1,5 @@
 // Global UI state: dialogs, palette, sidebars, toasts, favorites.
+import { FAVORITES, favoriteIds } from "./userdata.ts";
 import type { View } from "./workspace.svelte.ts";
 
 export interface Toast {
@@ -43,12 +44,34 @@ class Ui {
     this.toasts = this.toasts.filter((t) => t.id !== id);
   }
 
-  loadFavorites(userId: string) {
-    this.favKey = `cb-favorites-${userId}`;
+  /** Ids of favorites whose page cannot be read now (access taken away): not shown, still kept. */
+  private hiddenFavorites: string[] = [];
+
+  /** The browser keeps the ids only: `titles` asks the server for the titles the user may read. */
+  async loadFavorites(userId: string, titles: (ids: string[]) => Promise<Favorite[]>): Promise<void> {
+    const key = (this.favKey = FAVORITES + userId);
+    this.favorites = [];
+    this.hiddenFavorites = [];
+    let ids: string[] = [];
     try {
-      this.favorites = JSON.parse(localStorage.getItem(this.favKey) ?? "[]") as Favorite[];
+      ids = favoriteIds(localStorage.getItem(key));
     } catch {
-      this.favorites = [];
+      /* storage unavailable */
+    }
+    if (!ids.length) return;
+    this.hiddenFavorites = ids;
+    const known = new Map((await titles(ids.slice(0, 200)).catch(() => [])).map((f) => [f.id, f]));
+    if (this.favKey !== key) return; // another user meanwhile
+    const added = this.favorites;
+    this.favorites = [...ids.flatMap((id) => known.get(id) ?? []), ...added.filter((f) => !known.has(f.id))];
+    this.hiddenFavorites = ids.filter((id) => !known.has(id));
+    this.saveFavorites();
+  }
+  private saveFavorites() {
+    try {
+      localStorage.setItem(this.favKey, JSON.stringify([...new Set([...this.favorites.map((f) => f.id), ...this.hiddenFavorites])]));
+    } catch {
+      /* ignore */
     }
   }
   isFavorite(id: string) {
@@ -56,11 +79,8 @@ class Ui {
   }
   toggleFavorite(f: Favorite) {
     this.favorites = this.isFavorite(f.id) ? this.favorites.filter((x) => x.id !== f.id) : [...this.favorites, f];
-    try {
-      localStorage.setItem(this.favKey, JSON.stringify(this.favorites));
-    } catch {
-      /* ignore */
-    }
+    this.hiddenFavorites = this.hiddenFavorites.filter((id) => id !== f.id);
+    this.saveFavorites();
   }
 }
 

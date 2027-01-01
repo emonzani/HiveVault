@@ -22,6 +22,7 @@ interface Workspace {
   focused: number;
   readonly tab: Tab;
   setOwner(id: string | null): void;
+  forget(): void;
   open(view: View, where?: "here" | "tab" | "split"): void;
   setTitle(id: string, title: string): void;
   focus(pane: number): void;
@@ -55,11 +56,9 @@ const titles = () => ws.panes.flatMap((p) => p.tabs.map((t) => t.title));
 
 beforeAll(() => {
   vi.stubGlobal("$state", <T>(v: T) => v);
-  vi.stubGlobal("localStorage", {
-    getItem: (k: string) => store.get(k) ?? null,
-    setItem: (k: string, v: string) => void store.set(k, String(v)),
-    removeItem: (k: string) => void store.delete(k),
-  });
+  // like the browser's: the stored keys are its own enumerable properties
+  const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, String(v)), removeItem: (k: string) => void store.delete(k) };
+  vi.stubGlobal("localStorage", new Proxy(storage, { ownKeys: () => [...store.keys()], getOwnPropertyDescriptor: () => ({ enumerable: true, configurable: true, value: "" }) }));
   vi.stubGlobal("location", loc);
   vi.stubGlobal("history", { replaceState: (_s: unknown, _t: string, url: string) => void (loc.hash = url) });
 });
@@ -90,7 +89,6 @@ describe("workspace of the logged-in principal", () => {
 
   it("after a reload each user gets only their own saved tabs", async () => {
     workOfA();
-    ws.setOwner(null);
     await reload("#/");
     ws.setOwner("usr_b");
     expect(titles()).toEqual(["Nuova scheda"]);
@@ -106,14 +104,30 @@ describe("workspace of the logged-in principal", () => {
     ws.open({ kind: "graph" }, "split");
     const panes = ws.panes;
     expect(ws.focused).toBe(1);
-    ws.setOwner(null); // logout or expired session (401)
+    ws.setOwner(null); // expired session (401): the saved tabs go (userdata.ts)
+    store.clear();
     ws.setOwner("usr_a");
+    expect(store.has("cb-workspace-usr_a")).toBe(true);
     expect(ws.panes).toBe(panes);
     expect(ws.focused).toBe(1);
     expect(loc.hash).toBe("#/grafo");
     ws.focus(0);
     ws.back();
     expect(ws.tab.view).toEqual({ kind: "page", id: "p1" });
+  });
+
+  it("a logout leaves nothing: no tabs in memory, none in the browser, a clean address", async () => {
+    workOfA();
+    ws.setOwner("usr_a");
+    store.set("cb-open-vlt_1", JSON.stringify({ "Trattative riservate": true }));
+    store.set("cb-favorites-usr_a", JSON.stringify([{ id: "pag_1", title: "Diario" }, "pag_2"]));
+    store.set("cb-theme", "scuro");
+    ws.forget();
+    const { clearUserData } = (await import("../src/lib/" + "userdata.ts")) as { clearUserData(): void };
+    clearUserData();
+    expect(titles()).toEqual(["Nuova scheda"]);
+    expect(loc.hash).toBe("#/");
+    expect(Object.fromEntries(store)).toEqual({ "cb-favorites-usr_a": '["pag_1","pag_2"]', "cb-theme": "scuro" });
   });
 
   it("saves nothing while logged out", () => {

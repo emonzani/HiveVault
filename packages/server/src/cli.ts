@@ -152,7 +152,7 @@ try {
     const url = (flag("url") ?? cfg.publicUrl).replace(/\/+$/, "");
     // the signature names the server this command talks to (--url or PUBLIC_URL), never a value the server sends
     const origin = signatureOrigin(url);
-    const ch = (await (await fetch(`${url}/api/auth/challenge?username=${encodeURIComponent(user)}`)).json()) as { challengeId: string; nonce: string };
+    const ch = (await (await fetch(`${url}/api/auth/challenge/new`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ username: user }) })).json()) as { challengeId: string; nonce: string };
     const signed = signLogin(readFileSync(keyFile, "utf8"), origin, user, ch.nonce);
     const res = await fetch(`${url}/api/auth/challenge`, {
       method: "POST",

@@ -198,23 +198,34 @@ class Workspace {
   focused = $state(0);
   /** Principal whose tabs are saved: null while nobody is logged in. */
   private owner: string | null = null;
-  /** Principal whose tabs the panes hold: they stay in memory, unsaved, through a logout. */
+  /** Principal whose tabs the panes hold: they stay in memory, unsaved, when the session expires. */
   private holder: string | null = null;
 
   /**
-   * The logged-in principal, or null after a logout or an expired session. The shell is not
+   * The logged-in principal, or null after an expired session. The shell is not
    * shown while logged out, so the panes stay: the same user who logs in again finds tabs,
    * history and focus unchanged. Another user gets their own saved tabs, never these.
    */
   setOwner(id: string | null) {
     this.owner = id;
-    if (id === null || id === this.holder) return;
+    if (id === null) return;
+    // the saved tabs went with the session (userdata.ts)
+    if (id === this.holder) return this.save();
     // the address still shows the previous user's active view: it was not chosen by this user
     const left = this.holder === null ? null : viewToHash(this.tab.view);
     this.holder = id;
     this.panes = load(id);
     this.focused = 0;
     if (left !== null && location.hash === left) history.replaceState(null, "", viewToHash(this.tab.view));
+  }
+
+  /** A logout: nothing of the user stays, neither here nor in the address. */
+  forget() {
+    this.owner = null;
+    this.holder = null;
+    this.panes = home();
+    this.focused = 0;
+    history.replaceState(null, "", viewToHash(this.tab.view));
   }
 
   get pane(): Pane {

@@ -181,6 +181,16 @@ export function workspaceRoutes(app: FastifyInstance, sql: Sql, auth: AuthServic
   // ---------------------------------------------------------------------------
   // Pages
   // ---------------------------------------------------------------------------
+  /** Titles of known pages (the favorites): the ones the caller may not read are missing. */
+  app.post<{ Body: { ids: string[] } }>(
+    "/api/pages/titles",
+    { schema: { body: { type: "object", required: ["ids"], properties: { ids: { type: "array", items: str(64), maxItems: 200 } }, additionalProperties: false } } },
+    async (req) => {
+      const { p } = reader(req);
+      return withReader(sql, p, (tx) => tx`select id, title from pages where id = any(${req.body.ids})`);
+    },
+  );
+
   app.get<{ Params: { id: string } }>("/api/pages/:id/full", async (req) => {
     const { a, p } = reader(req);
     const page = await fullPage(sql, p, req.params.id);

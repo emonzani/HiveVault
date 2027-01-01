@@ -215,7 +215,7 @@
       <button class="sh" aria-expanded={!folds.props} onclick={() => toggle("props")}><Icon name="props" size={14} /><span>{t("Proprietà")}</span></button>
       {#if !folds.props}
         <dl class="props">
-          {#each props as p (p.k)}
+          {#each props as p, i (i)}
             <dt>{p.k}</dt>
             {#if p.mono}
               <!-- long ids on one line: the full value is in the title and one click copies it -->

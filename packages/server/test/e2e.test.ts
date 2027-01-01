@@ -138,14 +138,14 @@ describe("login methods over HTTP", () => {
     const added = await admin.call("POST", `/api/admin/principals/${id}/public-keys`, { pem: kp.publicKey.export({ type: "spki", format: "pem" }), name: "Edge 1" });
     expect(added.statusCode).toBe(201);
     const c = new Client();
-    const ch = (await c.call("GET", `/api/auth/challenge?username=edge-${run}`)).json();
+    const ch = (await c.call("POST", "/api/auth/challenge/new", { username: `edge-${run}` })).json();
     expect(ch.format).toMatch(/^cb-auth-v2\|<origin/);
     const priv = kp.privateKey.export({ type: "pkcs8", format: "pem" }) as string;
     // a signature for another server (a relay) does not log in; the origin it names explains why
     const relayed = await c.call("POST", "/api/auth/challenge", { username: `edge-${run}`, challengeId: ch.challengeId, origin: "https://relay.example", ...signLogin(priv, "https://relay.example", `edge-${run}`, ch.nonce) });
     expect(relayed.statusCode).toBe(401);
     expect(relayed.json().error.code).toBe("origin_mismatch");
-    const ch2 = (await c.call("GET", `/api/auth/challenge?username=edge-${run}`)).json();
+    const ch2 = (await c.call("POST", "/api/auth/challenge/new", { username: `edge-${run}` })).json();
     const signed = signLogin(priv, ORIGIN, `edge-${run}`, ch2.nonce);
     const login = await c.call("POST", "/api/auth/challenge", { username: `edge-${run}`, challengeId: ch2.challengeId, origin: ORIGIN, ...signed });
     expect(login.statusCode).toBe(200);
@@ -288,12 +288,12 @@ describe("rate limiting", () => {
     const limited = await buildApp({ sql: sql!, auth: auth!, vaults: vaults!, search: new SearchEngine(sql!, dispatcher, { dims: DIMS, embedModel: MOCK_EMBED_MODEL }), secureCookies: false, loginRateLimitPerMin: 3 });
     const codes: number[] = [];
     for (let i = 0; i < 5; i++) {
-      codes.push((await limited.inject({ method: "GET", url: `/api/auth/challenge?username=rl-${run}`, remoteAddress: "10.9.9.9" })).statusCode);
+      codes.push((await limited.inject({ method: "POST", url: "/api/auth/challenge/new", payload: { username: `rl-${run}` }, remoteAddress: "10.9.9.9" })).statusCode);
     }
     expect(codes.slice(0, 3)).toEqual([200, 200, 200]);
     expect(codes[4]).toBe(429);
     // the same handler with an encoded path counts in the same bucket
-    expect((await limited.inject({ method: "GET", url: `/api/%61uth/challenge?username=rl-${run}`, remoteAddress: "10.9.9.9" })).statusCode).toBe(429);
+    expect((await limited.inject({ method: "POST", url: "/api/%61uth/challenge/new", payload: { username: `rl-${run}` }, remoteAddress: "10.9.9.9" })).statusCode).toBe(429);
     await limited.close();
   });
 
@@ -309,7 +309,7 @@ describe("rate limiting", () => {
       expect((await limited.inject({ method: "GET", url: "/api/auth/me", headers: { cookie }, remoteAddress: ip })).statusCode).toBe(200);
     }
     // the login bucket of this IP is untouched
-    expect((await limited.inject({ method: "GET", url: `/api/auth/challenge?username=rlme-${run}`, remoteAddress: ip })).statusCode).toBe(200);
+    expect((await limited.inject({ method: "POST", url: "/api/auth/challenge/new", payload: { username: `rlme-${run}` }, remoteAddress: ip })).statusCode).toBe(200);
     // logout still needs the CSRF token
     expect((await limited.inject({ method: "POST", url: "/api/auth/logout", headers: { cookie }, remoteAddress: ip })).statusCode).toBe(403);
     expect((await limited.inject({ method: "POST", url: "/api/auth/logout", headers: { cookie, "x-cb-csrf": session.csrf }, remoteAddress: ip })).statusCode).toBe(200);

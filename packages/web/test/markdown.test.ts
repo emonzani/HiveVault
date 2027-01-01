@@ -66,3 +66,34 @@ describe("page rendering", () => {
     expect(stripHead("# A\n\n> sintesi\n\n# A\n\n## Stato attuale\n- x")).toBe("## Stato attuale\n- x");
   });
 });
+
+describe("text of an unknown author", () => {
+  it("sends no request for an image: only images inside the text are shown", () => {
+    for (const src of ["/api/auth/challenge?username=x", "https://evil.example/x.png", "//evil.example/x", "x.png"]) {
+      const html = renderMarkdown(`![pianta](${src})`);
+      expect(html, src).not.toContain("<img");
+      expect(html, src).toContain("pianta");
+    }
+    expect(renderMarkdown("![punto](data:image/png;base64,iVBORw0KGgo=)")).toContain('<img src="data:image/png;base64,iVBORw0KGgo=" alt="punto">');
+    expect(renderMarkdown('![a"><script>](x "t")')).not.toContain("<script");
+  });
+
+  it.each([
+    ["false links", "///a.bb".repeat(9_400)],
+    ["open citations", "^[".repeat(32_000)],
+    ["open links", "[[".repeat(32_000)],
+    ["a title of blanks", `#${" ".repeat(64_000)}`],
+    ["carets", " ^a".repeat(21_000)],
+  ])("64 KB of %s take less than a second", (_name, text) => {
+    const t0 = performance.now();
+    renderPage(text, [], []);
+    stripHead(text);
+    expect(performance.now() - t0).toBeLessThan(1000);
+  });
+
+  it("a text longer than the limit is shown whole, its end as plain text", () => {
+    const html = renderMarkdown(`${"riga **forte**\n".repeat(30_000)}fine <b>`);
+    expect(html).toContain("<pre>");
+    expect(html).toContain("fine &lt;b&gt;");
+  });
+});

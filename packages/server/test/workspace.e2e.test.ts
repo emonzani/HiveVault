@@ -185,6 +185,9 @@ describe("web interface API", () => {
     const hidden = await w.call("POST", `/api/vaults/${v.id}/pages`, { title: `Phoenix ${run}` });
     expect(hidden.statusCode).toBe(409);
     expect(hidden.json().error.message).toContain("già usato in questo vault");
+    // the titles of the favorites: only the pages the caller may read
+    const secretId = (await sql!`select id from pages where vault_id = ${v.id} and classification = 3`)[0]!.id as string;
+    expect((await w.call("POST", "/api/pages/titles", { ids: [id, secretId, "pag_nessuna"] })).json()).toEqual([{ id, title: `Bozza ${run}` }]);
     const cleared = await user([[v.id, "write"]], 3);
     const shown = await cleared.call("POST", `/api/vaults/${v.id}/pages`, { title: `Phoenix ${run}` });
     expect(shown.statusCode).toBe(409);

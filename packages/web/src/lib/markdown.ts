@@ -51,10 +51,13 @@ function wikilinkRule(state: StateInline, silent: boolean): boolean {
 
 function citationRule(state: StateInline, silent: boolean): boolean {
   if (state.src.charCodeAt(state.pos) !== 0x5e /* ^ */ || state.src.charCodeAt(state.pos + 1) !== 0x5b /* [ */) return false;
-  const end = state.src.indexOf("]", state.pos + 2);
-  if (end < 0) return false;
-  const ref = state.src.slice(state.pos + 2, end);
-  if (!ref || ref.includes("\n") || ref.length > 200) return false;
+  // only as far as a citation can be long: searching to the end for each "^[" is quadratic
+  const near = state.src.slice(state.pos + 2, state.pos + 203);
+  const length = near.indexOf("]");
+  if (length < 1) return false;
+  const end = state.pos + 2 + length;
+  const ref = near.slice(0, length);
+  if (ref.includes("\n")) return false;
   if (!silent) {
     const t = state.push("citation", "", 0);
     t.meta = { ref: ref.trim() };
@@ -210,6 +213,18 @@ md.renderer.rules.blockquote_open = (tokens, idx, o, env, self) => {
   return `<blockquote class="callout callout-${esc(meta.callout)}"><p class="callout-title">${esc(meta.title ?? "")}</p>`;
 };
 
+/**
+ * Images: only the ones inside the text itself (data:). An address makes the browser of each reader
+ * send a request the reader did not ask for, to the API too. Anything else is its description.
+ */
+md.renderer.rules.image = (tokens, idx, o, env, self) => {
+  const token = tokens[idx]!;
+  const alt = self.renderInlineAsText(token.children ?? [], o, env);
+  const src = String(token.attrGet("src") ?? "");
+  if (/^data:image\/(?:png|jpeg|gif|webp);base64,/i.test(src)) return `<img src="${esc(src)}" alt="${esc(alt)}">`;
+  return `<span class="img-off" title="${esc(src)}">${esc(alt || t("Immagine non mostrata"))}</span>`;
+};
+
 // external links open in a new tab, without referrer
 const defaultLink = md.renderer.rules.link_open ?? ((t, i, o, _e, s) => s.renderToken(t, i, o));
 md.renderer.rules.link_open = (tokens, idx, o, env, self) => {
@@ -222,10 +237,17 @@ md.renderer.rules.link_open = (tokens, idx, o, env, self) => {
   return defaultLink(tokens, idx, o, env, self);
 };
 
+/** Longest text rendered as Markdown: the work is done while the tab waits. The rest is shown as it is. */
+export const MAX_RENDERED = 300_000;
+
 export function renderMarkdown(body: string, env: RenderEnv = {}): string {
   env.citeOrder ??= new Map();
   env.headings ??= [];
-  return md.render(body, env as Parameters<typeof md.render>[1]);
+  const render = (text: string) => md.render(text, env as Parameters<typeof md.render>[1]);
+  if (body.length <= MAX_RENDERED) return render(body);
+  const line = body.lastIndexOf("\n", MAX_RENDERED);
+  const cut = line > 0 ? line : MAX_RENDERED;
+  return `${render(body.slice(0, cut))}<pre>${esc(body.slice(cut))}</pre>`;
 }
 
 export interface RenderedPage {
@@ -243,7 +265,7 @@ export function renderPage(body: string, links: OutLink[], citations: CitationRe
     citeOrder: new Map(),
     headings: [],
   };
-  const html = renderMarkdown(body.replace(/^\s*#\s+[^\n]*\n/, ""), env);
+  const html = renderMarkdown(body.replace(/^\s*#[ \t][^\n]*\n/, ""), env);
   return { html, headings: env.headings!, citeOrder: env.citeOrder! };
 }
 
@@ -252,7 +274,7 @@ export function renderPage(body: string, links: OutLink[], citations: CitationRe
  * repeats "# Title": previews show title and tldr themselves, so all three go.
  */
 export function stripHead(content: string): string {
-  return content.replace(/^#\s+[^\n]*\n+(?:>\s[^\n]*\n+)?(?:#\s+[^\n]*\n+)?/, "");
+  return content.replace(/^#[ \t][^\n]*\n+(?:>\s[^\n]*\n+)?(?:#[ \t][^\n]*\n+)?/, "");
 }
 
 /** Splits "---\nfrontmatter\n---\nbody" (the editor works on the full Markdown file). */

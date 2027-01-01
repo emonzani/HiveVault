@@ -45,10 +45,12 @@ export function authRoutes(app: FastifyInstance, auth: AuthService, secure: bool
   );
 
   // Challenge (signature) login: used by the CLI and by edge devices, so the token is also in the body.
-  app.get<{ Querystring: { username: string } }>(
-    "/api/auth/challenge",
-    { schema: { querystring: { type: "object", required: ["username"], properties: { username: str(64) } } } },
-    async (req) => auth.signature.challenge(req.query.username),
+  // POST: an image in a page, or on another site, sends a GET and would use up the login attempts of
+  // the address of who looks at it.
+  app.post<{ Body: { username: string } }>(
+    "/api/auth/challenge/new",
+    { schema: { body: { type: "object", required: ["username"], properties: { username: str(64) }, additionalProperties: false } } },
+    async (req) => auth.signature.challenge(req.body.username),
   );
 
   // `origin`: the origin the client signed; optional, it only explains a refusal (origin_mismatch)

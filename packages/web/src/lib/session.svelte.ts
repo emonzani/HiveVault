@@ -2,6 +2,7 @@
 import { api, ApiError, setCsrf, setUnauthenticatedHandler } from "./api.ts";
 import type { Me, Vault } from "./types.ts";
 import { ui } from "./ui.svelte.ts";
+import { clearUserData } from "./userdata.ts";
 import { ws } from "./workspace.svelte.ts";
 
 class Session {
@@ -29,6 +30,7 @@ class Session {
     setUnauthenticatedHandler(() => {
       if (this.me) this.me = null;
       ws.setOwner(null);
+      clearUserData();
     });
   }
 
@@ -37,9 +39,11 @@ class Session {
       const me = await api.get<Me>("/api/auth/me", { quiet401: true });
       this.apply(me);
     } catch (e) {
-      if (!(e instanceof ApiError) || e.status !== 401) console.error(e);
+      const expired = e instanceof ApiError && e.status === 401;
+      if (!expired) console.error(e);
       this.me = null;
       ws.setOwner(null);
+      if (expired) clearUserData();
       this.ready = true;
       return;
     }
@@ -94,7 +98,9 @@ class Session {
     }
     this.me = null;
     setCsrf(null);
-    ws.setOwner(null);
+    ws.forget();
+    ui.favorites = [];
+    clearUserData();
   }
 }
 

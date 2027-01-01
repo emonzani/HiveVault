@@ -1505,5 +1505,7 @@
   "Non collegare": "Do not link",
   "Una persona ha chiesto di ritirare questo documento, ma lo citano {n} pagine che non può leggere. Se la richiesta è giusta, apri il documento e ritiralo.": "A person asked to retract this document, but {n} pages that they cannot read cite it. If the request is right, open the document and retract it.",
   "Un documento citato da questa pagina non esiste più nel suo vault. Controlla le frasi che lo citano.": "A document cited by this page no longer exists in its vault. Check the sentences that cite it.",
-  "Con http:// la password e i file viaggiano in chiaro sulla rete. Usa https://.": "With http:// the password and the files travel unencrypted on the network. Use https://."
+  "Con http:// la password e i file viaggiano in chiaro sulla rete. Usa https://.": "With http:// the password and the files travel unencrypted on the network. Use https://.",
+  "Immagine non mostrata": "Image not shown",
+  "Il pannello dei dettagli non si apre per questa pagina.": "The details panel does not open for this page."
 }

@@ -362,6 +362,14 @@ test("schede e link salvati prima di una rinomina aprono la vista nuova", async 
   await expect(page).toHaveURL(/#\/agente$/);
 });
 
+test("due proprietà con lo stesso nome leggibile stanno entrambe nel pannello", async ({ page }) => {
+  await page.goto("/");
+  await openBySwitcher(page, `Appunti ${seed.run}`);
+  const panel = page.getByRole("complementary", { name: "Dettagli della pagina" });
+  await expect(panel).toContainText("primo");
+  await expect(panel).toContainText("secondo");
+});
+
 test.describe("lingua del browser", () => {
   test.describe("inglese", () => {
     test.use({ locale: "en-US" });

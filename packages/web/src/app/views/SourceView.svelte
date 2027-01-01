@@ -160,7 +160,7 @@
             <p><span class="spin" aria-hidden="true"></span>{phaseLabel(work)}</p>
           </div>
         {/if}
-        {#each warnings as w (w)}<p class="notice warn small">{w}</p>{/each}
+        {#each warnings as w, i (i)}<p class="notice warn small">{w}</p>{/each}
         {#if src.error}<p class="notice error small">{src.error}</p>{/if}
       </div>
       <div class="actions">

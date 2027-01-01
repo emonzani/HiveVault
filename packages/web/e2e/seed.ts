@@ -60,7 +60,8 @@ const beta = await pages.upsert({
   markdown: md(`Beta ${run}`, "entity/company", `## Stato attuale\n- Cliente con 120 postazioni\n- Collegato a [[Alfa ${run}]]\n\n> [!conflict] Postazioni\n> Una email parla di 150 postazioni.`, ["clienti"]),
 });
 await pages.upsert({ vaultId: space.id, markdown: md(`Gamma ${run}`, "entity/person", `## Stato attuale\n- Lavora su [[Alfa ${run}]]`, ["clienti", "persone"]) });
-await pages.upsert({ vaultId: cell.id, markdown: md(`Appunti ${run}`, "note", `- [ ] Chiamare [[Beta ${run}]]`) });
+// two keys of the frontmatter that read the same once humanized
+await pages.upsert({ vaultId: cell.id, markdown: md(`Appunti ${run}`, "note", `- [ ] Chiamare [[Beta ${run}]]`).replace("type: note\n", "type: note\ncodice_interno: primo\ncodice-interno: secondo\n") });
 
 // hive: two cells disagree on one value; the main user curates the space
 const hive = await s.vaults.create({ kind: "space", slug: `e2e-${run}-alveare`, name: `Alveare ${run}` });
@@ -91,7 +92,7 @@ await upsertCuratorItem(s.sql, space.id, "proposal", `prop-${run}`, `gamma ${run
   before: gammaId.body,
   rationale: "Email del 2026-10-01",
   by: "agent-test",
-});
+}, 1);
 await s.sql`update curator_items set page_id = ${gammaId.id} where fingerprint = ${`prop-${run}`}`;
 await s.auth.access.grant(main.id, space.id, "admin", null);
 // "Da rivedere": one link with little text per theme, uploaded by the main user

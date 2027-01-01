@@ -1505,5 +1505,7 @@
   "Non collegare": "Não ligar",
   "Una persona ha chiesto di ritirare questo documento, ma lo citano {n} pagine che non può leggere. Se la richiesta è giusta, apri il documento e ritiralo.": "Uma pessoa pediu para retirar este documento, mas {n} páginas que não pode ler citam-no. Se o pedido estiver certo, abra o documento e retire-o.",
   "Un documento citato da questa pagina non esiste più nel suo vault. Controlla le frasi che lo citano.": "Um documento citado por esta página já não existe no seu vault. Verifique as frases que o citam.",
-  "Con http:// la password e i file viaggiano in chiaro sulla rete. Usa https://.": "Com http:// a palavra-passe e os ficheiros circulam sem cifra na rede. Use https://."
+  "Con http:// la password e i file viaggiano in chiaro sulla rete. Usa https://.": "Com http:// a palavra-passe e os ficheiros circulam sem cifra na rede. Use https://.",
+  "Immagine non mostrata": "Imagem não mostrada",
+  "Il pannello dei dettagli non si apre per questa pagina.": "O painel de detalhes não abre para esta página."
 }

@@ -3,10 +3,12 @@
  * regular expression with every name of the vault for every page: its cost grew as pages ×
  * names. The automaton is built once per pass and finds every name in one scan of a page.
  *
- * Matching is on lower-case text, at the same positions as the original: `lower` returns null
- * for a text whose lower case has another length (a few Unicode letters), and the caller then
- * uses the regular expression.
+ * Matching is on lower-case text, at the same positions as the original: `lower` leaves as they
+ * are the few Unicode letters whose lower case has another length.
  */
+
+/** A letter, a digit or "_": a name inside a longer word is not a mention. */
+const WORD = /[\p{L}\p{N}_]/u;
 
 interface Node {
   next: Map<string, number>;
@@ -31,7 +33,7 @@ export class NameAutomaton {
     patterns.forEach((p, i) => {
       let n = 0;
       // UTF-16 units, as the scan of the text: the positions stay the positions of the string
-      const lp = p.toLowerCase();
+      const lp = NameAutomaton.lower(p);
       for (let k = 0; k < lp.length; k++) {
         const ch = lp[k]!;
         let c = this.nodes[n]!.next.get(ch);
@@ -60,21 +62,47 @@ export class NameAutomaton {
     for (const n of this.nodes) n.out.sort((a, b) => this.lengths[b]! - this.lengths[a]!);
   }
 
-  /** Lower case of `text` with the same length, or null. */
-  static lower(text: string): string | null {
+  /** Lower case of `text` with the same length. */
+  static lower(text: string): string {
     const l = text.toLowerCase();
-    return l.length === text.length ? l : null;
+    if (l.length === text.length) return l;
+    return Array.from(text, (c) => {
+      const x = c.toLowerCase();
+      return x.length === c.length ? x : c;
+    }).join("");
   }
 
-  /** Every occurrence of every pattern in a lower-case text (overlapping ones too). */
-  all(lowerText: string): Match[] {
-    const out: Match[] = [];
+  /**
+   * The occurrences of the patterns as whole words, left to right and without overlaps, the
+   * longest pattern first at one position. `allowed` leaves patterns out. The memory is four bytes
+   * per character of the text, whatever the number of occurrences: names that contain each other
+   * ("aaaaa", "aaaaaa", …) on a long run of the same letter would give hundreds of millions.
+   */
+  words(lowerText: string, allowed: (pattern: number) => boolean = () => true): Match[] {
+    /** Longest pattern that starts at each position, plus one; 0 = none. */
+    const best = new Int32Array(lowerText.length);
     let n = 0;
     for (let i = 0; i < lowerText.length; i++) {
       const ch = lowerText[i]!;
       while (n && !this.nodes[n]!.next.has(ch)) n = this.nodes[n]!.fail;
       n = this.nodes[n]!.next.get(ch) ?? 0;
-      for (const p of this.nodes[n]!.out) out.push({ start: i + 1 - this.lengths[p]!, pattern: p, length: this.lengths[p]! });
+      const ends = this.nodes[n]!.out;
+      if (!ends.length || WORD.test(lowerText[i + 1] ?? "")) continue;
+      for (const p of ends) {
+        const start = i + 1 - this.lengths[p]!;
+        // a later end at the same start is a longer pattern; of equal ones the first stays
+        const have = best[start]!;
+        if (have && this.lengths[have - 1]! >= this.lengths[p]!) continue;
+        if (!WORD.test(lowerText[start - 1] ?? "") && allowed(p)) best[start] = p + 1;
+      }
+    }
+    const out: Match[] = [];
+    for (let i = 0; i < best.length; i++) {
+      if (!best[i]) continue;
+      const pattern = best[i]! - 1;
+      const length = this.lengths[pattern]!;
+      out.push({ start: i, pattern, length });
+      i += length - 1;
     }
     return out;
   }

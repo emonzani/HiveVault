@@ -9,14 +9,22 @@ const both = (body: string, targets: LinkTarget[], linked = new Set<string>(), s
 };
 
 describe("NameAutomaton", () => {
-  it("finds every occurrence, overlapping ones too", () => {
+  it("finds the whole words, the longest name at one position", () => {
     const a = new NameAutomaton(["Orbit", "Orbit Analytics", "bit"]);
-    const m = a.all("orbit analytics e orbit").map((x) => [x.start, x.length]);
-    expect(m).toEqual(expect.arrayContaining([[0, 5], [0, 15], [2, 3], [18, 5], [20, 3]]));
+    expect(a.words("orbit analytics e orbit").map((x) => [x.start, x.length])).toEqual([[0, 15], [18, 5]]);
+    expect(a.words("orbit analytics e orbit", (p) => p !== 1).map((x) => [x.start, x.length])).toEqual([[0, 5], [18, 5]]);
   });
 
-  it("refuses a text whose lower case has another length", () => {
-    expect(NameAutomaton.lower("İstanbul")).toBeNull();
+  it("names inside each other on a long run of one letter: no memory for each occurrence", () => {
+    const a = new NameAutomaton(Array.from({ length: 195 }, (_, i) => "a".repeat(i + 5)));
+    const t0 = performance.now();
+    expect(a.words("a".repeat(2_000_000))).toEqual([]);
+    expect(a.words("aaaaaa ".repeat(200_000))).toHaveLength(200_000);
+    expect(performance.now() - t0).toBeLessThan(5000);
+  });
+
+  it("keeps the length of a text whose lower case has another one", () => {
+    expect(NameAutomaton.lower("İstanbul")).toBe("İstanbul");
     expect(NameAutomaton.lower("Città")).toBe("città");
   });
 });
@@ -70,7 +78,7 @@ describe("crosslink with the automaton", () => {
     }
   });
 
-  it("a text with letters that change length in lower case uses the regular expression", () => {
+  it("a text with letters that change length in lower case gives the same links", () => {
     const { plain, fast } = both("İstanbul ospita Progetto Orione.", targets);
     expect(fast).toEqual(plain);
     expect(fast.added).toBe(1);

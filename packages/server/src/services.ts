@@ -224,13 +224,14 @@ export async function createServices(cfg: ServerConfig, o: { models?: boolean; w
     // the server writes metrics; the leader among the processes also samples and rolls up
     metricsService.start();
     await engine.start();
+    // the tasks below never end by themselves: one that failed starts again with the server
     // one scheduler for the whole installation: it sleeps until every night window
-    if (cfg.dream.enabled) await engine.submit(dreamScheduler, {}, { requestId: "dream-scheduler", priority: 5 });
+    if (cfg.dream.enabled) await engine.submit(dreamScheduler, {}, { requestId: "dream-scheduler", restart: ["failed"], priority: 5 });
     // links of the pages written during the day: minutes after a compilation, not the next night
-    if (cfg.linkIntervalMinutes > 0) await engine.submit(linkTask, {}, { requestId: "links", priority: 4 });
-    if (cfg.idleCompile) await engine.submit(idleTask, {}, { requestId: "idle-compile", priority: 4 });
+    if (cfg.linkIntervalMinutes > 0) await engine.submit(linkTask, {}, { requestId: "links", restart: ["failed"], priority: 4 });
+    if (cfg.idleCompile) await engine.submit(idleTask, {}, { requestId: "idle-compile", restart: ["failed"], priority: 4 });
     // weekly digest by email: only with an SMTP server
-    if (mailer) await engine.submit(digestTask, {}, { requestId: "weekly-digest", priority: 5 });
+    if (mailer) await engine.submit(digestTask, {}, { requestId: "weekly-digest", restart: ["failed"], priority: 5 });
   }
 
   return {

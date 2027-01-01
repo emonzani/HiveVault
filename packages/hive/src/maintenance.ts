@@ -6,7 +6,7 @@
 import { createHash } from "node:crypto";
 import type { Sql, TransactionSql } from "@cb/db";
 import { createLogger } from "@cb/shared";
-import { CLASSIFICATIONS, PERSONAL, classificationLevel, documentCodes, extractCitations, maskCode, normalizeTitle, pageFolder, PageStore, parseProcess, processProblems, PageVersionError, reliability, shortForms, type Page } from "@cb/brain";
+import { CLASSIFICATIONS, PERSONAL, classificationLevel, documentCodes, extractCitations, maskCode, normalizeTitle, pageFolder, PageStore, parseProcess, processProblems, PageVersionError, reliability, shortForms, type Page, withoutTitle } from "@cb/brain";
 import { claimHash, NOTE } from "./claims.ts";
 import { NameAutomaton } from "./matcher.ts";
 import { upsertCuratorItem } from "./promote.ts";
@@ -42,13 +42,15 @@ export interface DuplicatePair {
   similarity: number;
   /** Same key after removing the legal form: merged without asking. */
   certain: boolean;
+  /** Highest classification of the two pages. */
+  classification: number;
 }
 
 /** Pairs of pages of the same folder with similar titles (trigram), in id order after `after`. */
 export async function findDuplicates(sql: Sql, vaultId: string, o: { after?: string; limit?: number; threshold?: number } = {}): Promise<{ pairs: DuplicatePair[]; next: string | null }> {
   const limit = o.limit ?? 100;
-  const pagesBatch = await sql<{ id: string; title: string; type: string; tldr: string }[]>`
-    select id, title, type, tldr from pages
+  const pagesBatch = await sql<{ id: string; title: string; type: string; tldr: string; classification: number }[]>`
+    select id, title, type, tldr, classification from pages
     where vault_id = ${vaultId} and ${sql.unsafe(notGenerated())} and id > ${o.after ?? ""}
       and classification <> ${PERSONAL} -- a pair goes to the curator queue, which administrators read
     order by id limit ${limit}`;
@@ -57,15 +59,15 @@ export async function findDuplicates(sql: Sql, vaultId: string, o: { after?: str
   await sql.begin(async (tx) => {
     await tx`select set_limit(${o.threshold ?? 0.55})`;
     for (const p of pagesBatch) {
-      const similar = await tx<{ id: string; title: string; tldr: string; s: number }[]>`
-        select id, title, tldr, similarity(title, ${p.title}) as s from pages
+      const similar = await tx<{ id: string; title: string; tldr: string; classification: number; s: number }[]>`
+        select id, title, tldr, classification, similarity(title, ${p.title}) as s from pages
         where vault_id = ${vaultId} and id > ${p.id} and title % ${p.title}
           and split_part(type, '/', 1) = ${p.type.split("/")[0]!} and ${tx.unsafe(notGenerated())}
           and classification <> ${PERSONAL}
         order by s desc limit 5`;
       for (const q of similar) {
         if (!sameNumbers(p.title, q.title)) continue;
-        pairs.push({ a: { id: p.id, title: p.title, tldr: p.tldr }, b: { id: q.id, title: q.title, tldr: q.tldr }, similarity: q.s, certain: entityKey(p.title) === entityKey(q.title) });
+        pairs.push({ a: { id: p.id, title: p.title, tldr: p.tldr }, b: { id: q.id, title: q.title, tldr: q.tldr }, similarity: q.s, certain: entityKey(p.title) === entityKey(q.title), classification: Math.max(p.classification, q.classification) });
       }
     }
   });
@@ -98,7 +100,7 @@ export async function mergePages(sql: Sql, pages: PageStore, keepId: string, dro
     ...list(drop.frontmatter.aliases),
   ]);
   aliases.delete(keep.title);
-  const dropBody = drop.body.replace(/^\s*#\s+[^\n]*\n+/, "").trim();
+  const dropBody = withoutTitle(drop.body).trim();
   // a merge interrupted before the delete already has the text
   const merged = list(keep.frontmatter.merged_from);
   const body = dropBody && !merged.includes(drop.id) && !keep.body.includes(dropBody) ? `${keep.body.trimEnd()}\n\n## Unito da «${drop.title}»\n\n${dropBody.replace(/^(#{1,5}) /gm, "#$1 ")}\n` : keep.body;
@@ -160,7 +162,9 @@ export interface LinkTarget {
   classification?: number;
 }
 
-const worthLinking = (n: string) => n.length >= 5 && (/^\p{Lu}/u.test(n) || n.includes(" "));
+/** Longest name looked for in the pages: nobody writes a longer one in a sentence. */
+const MAX_NAME = 200;
+const worthLinking = (n: string) => n.length >= 5 && n.length <= MAX_NAME && (/^\p{Lu}/u.test(n) || n.includes(" "));
 /**
  * A name a wikilink can carry (`WIKILINK` in @cb/brain): no `[ ] | # ^`, no final ".md" (the
  * parser drops it). File names of documents can have them: "Verbale [bozza].docx" would give a
@@ -345,32 +349,19 @@ export function crosslinkBody(
   return { body: out, added: edits.length };
 }
 
-const WORD = /[\p{L}\p{N}_]/u;
-
 /**
  * The mentions of the candidates in a masked text, left to right, without overlaps, the longest
- * name first at one position: what the regular expression of the names finds. With the
- * automaton of a pass (M11) one scan finds them; else, or for a text whose lower case has
- * another length, the regular expression.
+ * name first at one position. With the automaton of a pass (M11) one scan finds them; else the
+ * regular expression of the names.
  */
 function mentions(masked: string, candidates: LinkTarget[], index: TargetIndex | undefined, allowed: (t: LinkTarget) => boolean): { 0: string; index: number }[] {
-  const lower = index ? NameAutomaton.lower(masked) : null;
-  if (!index || lower === null) {
+  if (!index) {
     const re = new RegExp(`(?<![\\p{L}\\p{N}_])(${candidates.map((t) => escapeRe(t.name)).join("|")})(?![\\p{L}\\p{N}_])`, "giu");
     return [...masked.matchAll(re)].map((m) => ({ 0: m[0], index: m.index! }));
   }
-  const found = index.automaton
-    .all(lower)
-    .filter((m) => allowed(index.targets[m.pattern]!) && !WORD.test(masked[m.start - 1] ?? "") && !WORD.test(masked[m.start + m.length] ?? ""))
-    .sort((a, b) => a.start - b.start || b.length - a.length);
-  const out: { 0: string; index: number }[] = [];
-  let pos = 0;
-  for (const m of found) {
-    if (m.start < pos) continue;
-    out.push({ 0: masked.slice(m.start, m.start + m.length), index: m.start });
-    pos = m.start + m.length;
-  }
-  return out;
+  return index.automaton
+    .words(NameAutomaton.lower(masked), (p) => allowed(index.targets[p]!))
+    .map((m) => ({ 0: masked.slice(m.start, m.start + m.length), index: m.start }));
 }
 
 /**
@@ -519,12 +510,12 @@ export async function lintVault(sql: Sql, pages: PageStore, vaultId: string): Pr
       and p.created_at < now() - interval '7 days'
       and not exists (select 1 from links l where l.dst_page = p.id and l.src_page <> p.id)
     order by p.importance desc, p.title limit 500`;
-  // unresolved links whose name exists in no vault
+  // unresolved links: no page of the vault has the name. A name that exists in another vault is
+  // listed like the others: leaving it out would say that the page exists to who cannot read it
   const broken = await sql<{ src: string; title: string; target: string; classification: number }[]>`
     select distinct on (l.src_page, l.target_norm) l.src_page as src, p.title, l.target_raw as target, p.classification
     from links l join pages p on p.id = l.src_page
     where l.vault_id = ${vaultId} and l.dst_page is null
-      and not exists (select 1 from aliases a where a.alias_norm = l.target_norm)
     order by l.src_page, l.target_norm limit 500`;
   // compiled pages older than one of their sources
   const stale = await sql<{ id: string; title: string; classification: number }[]>`
@@ -551,7 +542,7 @@ export async function lintVault(sql: Sql, pages: PageStore, vaultId: string): Pr
         refs: c.values.filter((v) => v.valueNorm === g.valueNorm).map((v) => ({ pageId: v.pageId, blockId: v.blockId, vault: vaultId })),
       })),
       origin: "lint",
-    });
+    }, c.classification);
   }
 
   // a contradiction solved in the pages leaves the queue (a full list may not hold them all)
@@ -567,7 +558,7 @@ export async function lintVault(sql: Sql, pages: PageStore, vaultId: string): Pr
   for (const r of review.filter((x) => x.classification !== PERSONAL)) {
     const fp = claimHash(`${vaultId}|review|${r.id}|${r.reviewAfter}`);
     fps.push(fp);
-    const item = await upsertCuratorItem(sql, vaultId, "review", fp, normalizeTitle(r.title), null, { title: r.title, pageId: r.id, reviewAfter: r.reviewAfter });
+    const item = await upsertCuratorItem(sql, vaultId, "review", fp, normalizeTitle(r.title), null, { title: r.title, pageId: r.id, reviewAfter: r.reviewAfter }, r.classification);
     if (item.status === "open") await sql`update curator_items set page_id = ${r.id} where id = ${item.id} and page_id is distinct from ${r.id}`;
   }
   // a page confirmed or changed meanwhile is no longer due

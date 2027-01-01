@@ -4,7 +4,8 @@
  * 1. The claims of the cells that feed the space (`hive_feeds`) are synced with their pages.
  *    Only pages with visibility "team" or "azienda" are promoted: a private page never leaves
  *    its cell.
- * 2. Pages of different cells about the same subject are grouped by title and aliases.
+ * 2. Pages of different cells about the same subject are grouped by title and aliases. An alias that
+ *    would join subjects of other cells waits for a curator (`groupPages`).
  * 3. For every predicate: one value → merged, with the number of sources; more values → a
  *    `> [!conflict]` block and an item in the curator queue. A curator decision (a value, a
  *    new value, or "both are valid") is applied at every later promotion, until the values
@@ -16,7 +17,7 @@
  * idempotent (an unchanged page gets no new version).
  */
 import type { Sql } from "@cb/db";
-import { CLASSIFICATIONS, isMassChange, normalizeTitle, PageStore, slugify, VISIBILITIES } from "@cb/brain";
+import { CLASSIFICATIONS, extractCitations, isMassChange, normalizeTitle, PageStore, slugify, stripCitations, VISIBILITIES } from "@cb/brain";
 import { newId, metrics } from "@cb/shared";
 import { claimHash, NOTE, syncClaims } from "./claims.ts";
 
@@ -104,26 +105,171 @@ export async function setFeeds(sql: Sql, spaceId: string, feeds: { cellId: strin
   });
 }
 
-/** Groups the pages that share a title or an alias (union-find). Returns page id → group root. */
-function groupPages(pageIds: string[], aliases: { pageId: string; alias: string }[]): Map<string, string> {
-  const parent = new Map(pageIds.map((id) => [id, id]));
+/** One name joins subjects of several cells: a curator confirms it (curator item "mass_change", action "join"). */
+interface Join {
+  /** The subject whose pages have the aliases, then the ones they join (normalized titles). */
+  subjects: string[];
+}
+
+/**
+ * Groups the pages about one subject: the same title, or an alias of one that is a name of the
+ * other. Returns page id → group root, and the joins left out.
+ *
+ * An alias can join the subjects of other cells: "Acme S.p.A." with the alias "Acme" is the "Acme"
+ * of another cell. One name does that by itself. A page that joins two subjects which are
+ * separate without it ("Acme" and "Beta" as aliases of one page) would take the page of one of them
+ * out of the hive and give both the classification of the highest: those joins are left out until a
+ * curator confirms them. So are the aliases that only some cells of a subject write.
+ */
+function groupPages(
+  pages: { id: string; vaultId: string; title: string }[],
+  aliases: { pageId: string; alias: string }[],
+  confirmed: (j: Join) => boolean,
+): { root: Map<string, string>; held: Join[] } {
+  interface Group {
+    pages: { id: string; vaultId: string; names: Set<string> }[];
+    names: Set<string>;
+  }
+  const names = new Map<string, string[]>();
+  for (const a of aliases) names.set(a.pageId, [...(names.get(a.pageId) ?? []), a.alias]);
+  const groups = new Map<string, Group>();
+  const holders = new Map<string, Set<string>>();
+  for (const p of pages) {
+    const key = normalizeTitle(p.title);
+    const g = groups.get(key) ?? { pages: [], names: new Set([key]) };
+    const own = new Set([key, ...(names.get(p.id) ?? [])]);
+    g.pages.push({ id: p.id, vaultId: p.vaultId, names: own });
+    for (const n of own) {
+      g.names.add(n);
+      const h = holders.get(n);
+      if (h) h.add(key);
+      else holders.set(n, new Set([key]));
+    }
+    groups.set(key, g);
+  }
+
+  const parent = new Map([...groups.keys()].map((k) => [k, k]));
   const find = (x: string): string => {
     let r = x;
     while (parent.get(r) !== r) r = parent.get(r)!;
     parent.set(x, r);
     return r;
   };
-  const owner = new Map<string, string>();
-  for (const a of aliases) {
-    if (!parent.has(a.pageId)) continue;
-    const o = owner.get(a.alias);
-    if (!o) owner.set(a.alias, a.pageId);
-    else {
-      const [x, y] = [find(o), find(a.pageId)];
-      if (x !== y) parent.set(x < y ? y : x, x < y ? x : y);
+  const union = (a: string, b: string) => {
+    const [x, y] = [find(a), find(b)];
+    if (x !== y) parent.set(x < y ? y : x, x < y ? x : y);
+  };
+  const components = () => {
+    const out = new Map<string, string[]>();
+    for (const k of groups.keys()) out.set(find(k), [...(out.get(find(k)) ?? []), k]);
+    return [...out.values()];
+  };
+  for (const h of holders.values()) {
+    const [first, ...rest] = h;
+    for (const k of rest) union(first!, k);
+  }
+
+  const held: Join[] = [];
+  for (const keys of components()) {
+    if (keys.length === 1) continue;
+    // one cell decides alone what its pages are about
+    if (new Set(keys.flatMap((k) => groups.get(k)!.pages.map((p) => p.vaultId))).size === 1) continue;
+    const declares = new Map<string, string[]>();
+    for (const k of keys.sort()) {
+      const g = groups.get(k)!;
+      const reach = new Map([...g.names].filter((n) => n !== k).map((n) => [n, [...holders.get(n)!].filter((o) => o !== k)] as const).filter(([, o]) => o.length));
+      const all = new Set([...reach.values()].flat());
+      if (!all.size) continue;
+      const cells = new Set(g.pages.map((p) => p.vaultId));
+      // the names that reach every one of them, written by every cell of the subject; and the title of
+      // one other subject at most
+      const clear = [...reach]
+        .filter(([n, o]) => o.length === all.size && new Set(g.pages.filter((p) => p.names.has(n)).map((p) => p.vaultId)).size === cells.size)
+        .map(([n]) => n);
+      const join: Join = { subjects: [k, ...[...all].sort()] };
+      if (confirmed(join)) declares.set(k, [...reach.keys()]);
+      else if (clear.length && [...reach.keys()].filter((n) => groups.has(n)).length <= 1) declares.set(k, clear);
+      else held.push(join);
+    }
+    for (const k of keys) parent.set(k, k);
+    const by = new Map<string, string>();
+    const join = (name: string, k: string) => {
+      const o = by.get(name);
+      if (o) union(o, k);
+      else by.set(name, k);
+    };
+    for (const k of keys) {
+      join(k, k);
+      for (const n of declares.get(k) ?? []) join(n, k);
     }
   }
-  return new Map(pageIds.map((id) => [id, find(id)]));
+  const first = new Map<string, string>();
+  const root = new Map<string, string>();
+  for (const [k, g] of groups) {
+    const r = find(k);
+    if (!first.has(r)) first.set(r, g.pages[0]!.id);
+    for (const p of g.pages) root.set(p.id, first.get(r)!);
+  }
+  return { root, held };
+}
+
+const joinFingerprint = (spaceId: string, j: Join) => claimHash(`${spaceId}|join|${j.subjects.join("|")}`);
+
+/** A value written by a curator: one line, without citations (it would show the text as said by a cell). */
+export const curatorText = (v: string) => stripCitations(v.replace(/\s+/g, " ")).replace(/\^+(?=\[)/g, "").trim();
+
+/** The cited pages (not documents) that no cell shows any more: gone, private or "personale". */
+async function withdrawn(sql: Sql, body: string): Promise<string[]> {
+  const cited = [...new Set(extractCitations(body).map((c) => c.source))].filter((id) => !id.startsWith("src_"));
+  if (!cited.length) return [];
+  const live = new Set((await sql<{ id: string }[]>`select id from pages where id = any(${cited}) and visibility >= 1 and classification < 4`).map((r) => r.id));
+  return cited.filter((id) => !live.has(id));
+}
+
+/**
+ * The history of a hive page follows its sources: the versions that cite a page withdrawn from the
+ * hive go, and the others are never below the level of the page.
+ */
+async function cleanHistory(sql: Sql, pageId: string, gone: string[], classification: number): Promise<void> {
+  if (gone.length) await sql`delete from page_versions where page_id = ${pageId} and body like any(${gone.map((id) => `%^[${id}%`)})`;
+  await sql`update page_versions set classification = ${classification} where page_id = ${pageId} and classification < ${classification}`;
+}
+
+/**
+ * A page an administrator rectified keeps its text until a curator closes the item, but what the
+ * cells withdraw goes at once: the lines that cite only withdrawn pages, and a lower level or a wider
+ * visibility than the sources have now.
+ */
+async function tightenRectified(sql: Sql, pages: PageStore, pageId: string, claims: ClaimRow[]): Promise<boolean> {
+  const page = await PageStore.get(sql, pageId);
+  if (!page) return false;
+  const gone = await withdrawn(sql, page.body);
+  const lost = new Set(gone);
+  const body = gone.length
+    ? page.body
+        .split("\n")
+        .filter((l) => {
+          const c = extractCitations(l);
+          return !c.length || !c.every((x) => lost.has(x.source));
+        })
+        .join("\n")
+    : page.body;
+  const classification = Math.max(page.classification, ...claims.map((c) => c.classification));
+  const visibility = Math.min(page.visibility, ...claims.map((c) => c.visibility));
+  const changed = body !== page.body || classification !== page.classification || visibility !== page.visibility;
+  if (changed) {
+    await pages.upsert({
+      vaultId: page.vaultId,
+      id: page.id,
+      path: page.path,
+      frontmatter: { ...page.frontmatter, classification: CLASSIFICATIONS[classification], visibility: VISIBILITIES[visibility] },
+      body,
+      author: "dream:promote",
+      ifVersion: page.version,
+    });
+  }
+  await cleanHistory(sql, page.id, gone, classification);
+  return changed;
 }
 
 export async function promoteSpace(sql: Sql, pages: PageStore, spaceId: string, o: PromoteOptions = {}): Promise<PromoteResult> {
@@ -148,7 +294,13 @@ export async function promoteSpace(sql: Sql, pages: PageStore, spaceId: string, 
   const aliases = pageIds.length
     ? await sql<{ pageId: string; alias: string; isTitle: boolean }[]>`select page_id as "pageId", alias_norm as alias, is_title as "isTitle" from aliases where page_id = any(${pageIds})`
     : [];
-  const root = groupPages(pageIds, aliases);
+  const pageRows = [...new Map(claims.map((c) => [c.pageId, { id: c.pageId, vaultId: c.vaultId, title: c.pageTitle }])).values()];
+  const confirmed = new Set(
+    (await sql<{ f: string }[]>`
+      select fingerprint as f from curator_items where space_id = ${spaceId} and kind = 'mass_change' and data->>'action' = 'join' and status = 'resolved'`).map((r) => r.f),
+  );
+  const { root, held: joins } = groupPages(pageRows, aliases, (j) => confirmed.has(joinFingerprint(spaceId, j)));
+  const levelOf = (titles: string[]) => Math.max(0, ...claims.filter((c) => titles.includes(normalizeTitle(c.pageTitle))).map((c) => c.classification));
 
   // subject key: the most frequent title of the group (ties: the longest, e.g. with the legal form)
   const groups = new Map<string, ClaimRow[]>();
@@ -170,8 +322,8 @@ export async function promoteSpace(sql: Sql, pages: PageStore, spaceId: string, 
     subjects.set(key, { title: prev?.title ?? title, claims: [...(prev?.claims ?? []), ...cs], aliases: names });
   }
 
-  const existing = await sql<{ id: string; path: string; subject: string }[]>`
-    select id, path, frontmatter->>'hive_subject' as subject from pages where vault_id = ${spaceId} and frontmatter ? 'hive_subject'`;
+  const existing = await sql<{ id: string; path: string; subject: string; classification: number }[]>`
+    select id, path, frontmatter->>'hive_subject' as subject, classification from pages where vault_id = ${spaceId} and frontmatter ? 'hive_subject'`;
   const bySubject = new Map(existing.map((e) => [e.subject, e]));
   // pages an administrator rectified: kept as written until a curator closes the item (the
   // sources are corrected), otherwise the old text would come back tonight
@@ -179,6 +331,23 @@ export async function promoteSpace(sql: Sql, pages: PageStore, spaceId: string, 
     (await sql<{ pageId: string }[]>`
       select page_id as "pageId" from curator_items where space_id = ${spaceId} and kind = 'rectification' and status = 'open' and page_id is not null`).map((r) => r.pageId),
   );
+
+  // joins that wait for a curator; the ones of earlier nights that the pages no longer ask for go
+  if (!o.cleanup) {
+    for (const j of joins) {
+      if (o.subjects && !j.subjects.some((s) => o.subjects!.includes(s))) continue;
+      await upsertItem(sql, spaceId, "mass_change", joinFingerprint(spaceId, j), `Unione di ${j.subjects.length} soggetti di celle diverse`, null, {
+        action: "join",
+        subjects: j.subjects,
+      }, levelOf(j.subjects));
+    }
+    if (!o.subjects) {
+      await sql`
+        update curator_items set status = 'superseded'
+        where space_id = ${spaceId} and kind = 'mass_change' and status = 'open' and data->>'action' = 'join'
+          and fingerprint <> all(${joins.map((j) => joinFingerprint(spaceId, j))})`;
+    }
+  }
 
   let keys = [...subjects.keys()].sort();
   if (o.subjects) keys = keys.filter((k) => o.subjects!.includes(k));
@@ -189,17 +358,20 @@ export async function promoteSpace(sql: Sql, pages: PageStore, spaceId: string, 
   for (const key of batch) {
     const s = subjects.get(key)!;
     res.subjects++;
-    if (rectified.has(bySubject.get(key)?.id ?? "")) {
-      res.unchanged++;
+    const prev = bySubject.get(key);
+    if (prev && rectified.has(prev.id)) {
+      if (await tightenRectified(sql, pages, prev.id, s.claims)) res.written++;
+      else res.unchanged++;
       continue;
     }
     const out = await buildPage(sql, spaceId, key, s, minConfidence);
     res.conflicts += out.conflicts;
     res.decided += out.decided;
-    const prev = bySubject.get(key);
-    const w = await pages.upsert({ vaultId: spaceId, markdown: out.markdown, path: prev?.path ?? `hive/${slugify(s.title)}.md`, ...(prev ? { id: prev.id } : {}), author: "dream:promote" });
+    const before = prev ? await PageStore.get(sql, prev.id) : undefined;
+    const w = await pages.upsert({ vaultId: spaceId, frontmatter: out.frontmatter, body: out.body, path: prev?.path ?? `hive/${slugify(s.title)}.md`, ...(prev ? { id: prev.id } : {}), author: "dream:promote" });
     if (w.changed) res.written++;
     else res.unchanged++;
+    if (before && w.changed) await cleanHistory(sql, before.id, await withdrawn(sql, before.body), w.page.classification);
     metrics.inc("hive_promotions", { space: spaceId, outcome: w.changed ? "written" : "unchanged" });
     await sql`update curator_items set page_id = ${w.page.id} where space_id = ${spaceId} and subject = ${key} and page_id is null`;
   }
@@ -217,14 +389,14 @@ export async function promoteSpace(sql: Sql, pages: PageStore, spaceId: string, 
         action: "remove",
         subjects: list,
         total: existing.length,
-      });
+      }, Math.max(...gone.map((e) => e.classification)));
       // a request of an earlier night with another list is out of date
-      await sql`update curator_items set status = 'superseded' where space_id = ${spaceId} and kind = 'mass_change' and status = 'open' and fingerprint <> ${fingerprint}`;
+      await sql`update curator_items set status = 'superseded' where space_id = ${spaceId} and kind = 'mass_change' and status = 'open' and data->>'action' = 'remove' and fingerprint <> ${fingerprint}`;
       metrics.inc("hive_mass_change_held", { space: spaceId });
       res.held = gone.length;
       gone = [];
     } else if (!o.subjects) {
-      await sql`update curator_items set status = 'superseded' where space_id = ${spaceId} and kind = 'mass_change' and status = 'open'`;
+      await sql`update curator_items set status = 'superseded' where space_id = ${spaceId} and kind = 'mass_change' and status = 'open' and data->>'action' = 'remove'`;
     }
     for (const e of gone) {
       await pages.delete(e.id);
@@ -241,7 +413,7 @@ async function buildPage(
   key: string,
   s: { title: string; claims: ClaimRow[]; aliases: Set<string> },
   minConfidence: number,
-): Promise<{ markdown: string; conflicts: number; decided: number }> {
+): Promise<{ frontmatter: Record<string, unknown>; body: string; conflicts: number; decided: number }> {
   const byPredicate = new Map<string, Map<string, ValueGroup>>();
   for (const c of s.claims) {
     const m = byPredicate.get(c.predicate) ?? new Map<string, ValueGroup>();
@@ -256,6 +428,8 @@ async function buildPage(
   const refsOf = (g: ValueGroup) => [...new Map(g.claims.map((c) => [`${c.pageId}#${c.blockId}`, c])).values()];
   const sources = (g: ValueGroup) => new Set(g.claims.map((c) => c.pageId)).size;
   const lowConf = (g: ValueGroup) => g.claims.every((c) => c.confidence !== null && c.confidence < minConfidence);
+
+  const classification = Math.max(...s.claims.map((c) => c.classification));
 
   const current: string[] = [];
   const conflictBlocks: string[] = [];
@@ -273,7 +447,7 @@ async function buildPage(
       if (lowConf(g)) {
         const low = claimHash(`${spaceId}|${key}|${p}|${g.valueNorm}|low`);
         currentItems.push(low);
-        await upsertItem(sql, spaceId, "low_confidence", low, key, p, { title: s.title, value: g.value, confidence: g.claims[0]!.confidence });
+        await upsertItem(sql, spaceId, "low_confidence", low, key, p, { title: s.title, value: g.value, confidence: g.claims[0]!.confidence }, classification);
       }
       continue;
     }
@@ -284,7 +458,7 @@ async function buildPage(
       valueNorm: g.valueNorm,
       refs: refsOf(g).map((c) => ({ pageId: c.pageId, blockId: c.blockId, vault: c.vaultId, vaultName: c.vaultName, observedAt: c.observedAt })),
     }));
-    const item = await upsertItem(sql, spaceId, "conflict", fingerprint, key, p, { title: s.title, predicate: p, values: conflictValues });
+    const item = await upsertItem(sql, spaceId, "conflict", fingerprint, key, p, { title: s.title, predicate: p, values: conflictValues }, classification);
     currentItems.push(fingerprint);
     const r = item.status === "resolved" ? (item.resolution as Resolution | null) : null;
     if (r && "choice" in r && values.some((v) => v.valueNorm === r.choice)) {
@@ -292,7 +466,8 @@ async function buildPage(
       current.push(`- ${label(p)}: ${g.value} ${refsOf(g).map(ref).join(" ")} · deciso da un curatore`);
       decided++;
     } else if (r && "custom" in r) {
-      current.push(`- ${label(p)}: ${r.custom} · deciso da un curatore (${values.length} valori nelle celle)`);
+      // a person wrote it, no cell says it: one line, with the name of who decided
+      current.push(`- ${label(p)}: ${curatorText(r.custom)} · deciso da un curatore${item.by ? `, ${curatorText(item.by).replace(/[[\]]/g, "")}` : ""} (${values.length} valori nelle celle)`);
       decided++;
     } else if (r && "keepAll" in r) {
       current.push(`- ${label(p)}: ${values.map((g) => `${g.value} ${refsOf(g).map(ref).join(" ")}`).join(" · ")}`);
@@ -324,7 +499,6 @@ async function buildPage(
   const types = new Map<string, number>();
   for (const c of pagesIn) types.set(c.pageType, (types.get(c.pageType) ?? 0) + 1);
   const type = [...types.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]![0];
-  const classification = Math.max(...s.claims.map((c) => c.classification));
   const visibility = Math.min(...pagesIn.map((c) => c.visibility));
   const statements = preds.length + other.length;
 
@@ -340,9 +514,6 @@ async function buildPage(
     promoted_from: cells.map(([id]) => id).sort(),
     sources_count: pagesIn.length,
   };
-  const yaml = Object.entries(fm)
-    .map(([k, v]) => `${k}: ${Array.isArray(v) ? `[${v.map((x) => JSON.stringify(x)).join(", ")}]` : typeof v === "string" ? JSON.stringify(v) : v}`)
-    .join("\n");
   const body = [
     `# ${s.title}`,
     ``,
@@ -359,7 +530,8 @@ async function buildPage(
       .sort((a, b) => a.vaultName.localeCompare(b.vaultName) || a.pageTitle.localeCompare(b.pageTitle))
       .map((c) => `- ${c.vaultName} · «${c.pageTitle}» · aggiornata ${c.pageUpdated.toISOString().slice(0, 10)} ^[${c.pageId}]`),
   ].join("\n");
-  return { markdown: `---\n${yaml}\n---\n${body}\n`, conflicts, decided };
+  // as values, not as YAML text: a frontmatter that cannot be read again would lose the classification
+  return { frontmatter: fm, body: `${body}\n`, conflicts, decided };
 }
 
 /** Creates the item if new; returns its current status and resolution. */
@@ -371,17 +543,19 @@ async function upsertItem(
   subject: string,
   predicate: string | null,
   data: Record<string, unknown>,
-): Promise<{ id: string; status: string; resolution: unknown; created: boolean }> {
-  const [row] = await sql<{ id: string; status: string; resolution: unknown; created: boolean }[]>`
-    insert into curator_items (id, space_id, kind, fingerprint, subject, predicate, data)
-    values (${newId("cur")}, ${spaceId}, ${kind}, ${fingerprint}, ${subject}, ${predicate}, ${sql.json(data as never)})
+  /** Highest classification of what the item shows: a curator below it does not see the item. */
+  classification: number,
+): Promise<{ id: string; status: string; resolution: unknown; by: string | null; created: boolean }> {
+  const [row] = await sql<{ id: string; status: string; resolution: unknown; by: string | null; created: boolean }[]>`
+    insert into curator_items (id, space_id, kind, fingerprint, subject, predicate, data, classification)
+    values (${newId("cur")}, ${spaceId}, ${kind}, ${fingerprint}, ${subject}, ${predicate}, ${sql.json(data as never)}, ${classification})
     on conflict (space_id, fingerprint) do update
-      set data = excluded.data,
+      set data = excluded.data, classification = excluded.classification,
           -- an item superseded earlier comes back when the same values return; so does a removal
           -- confirmed before, when the same pages have to go again (it runs only when confirmed)
-          status = case when curator_items.status = 'superseded' or (curator_items.kind = 'mass_change' and curator_items.status = 'resolved')
+          status = case when curator_items.status = 'superseded' or (curator_items.kind = 'mass_change' and curator_items.status = 'resolved' and excluded.data->>'action' = 'remove')
                         then 'open' else curator_items.status end
-    returning id, status, resolution, (xmax = 0) as created`;
+    returning id, status, resolution, (select display_name from principals p where p.id = resolved_by) as by, (xmax = 0) as created`;
   return row!;
 }
 

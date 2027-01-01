@@ -297,7 +297,7 @@ export function workspaceRoutes(app: FastifyInstance, sql: Sql, auth: AuthServic
       if (r.changed && gen) {
         // the wrong data comes from the cited pages and documents: they must be corrected too
         const targets = await rectificationTargets(sql, [cur.body, r.page.body]);
-        const itemId = await openRectification(sql, { id: r.page.id, vaultId: cur.vaultId, title: r.page.title, frontmatter: cur.frontmatter }, a.principal.id, targets);
+        const itemId = await openRectification(sql, { id: r.page.id, vaultId: cur.vaultId, title: r.page.title, classification: r.page.classification, frontmatter: cur.frontmatter }, a.principal.id, targets);
         rectification = { itemId, ...targets };
       }
       if (r.changed) {

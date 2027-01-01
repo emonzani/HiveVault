@@ -16,6 +16,7 @@ import type { Sql } from "@cb/db";
 import type { PageStore } from "@cb/brain";
 import { metrics } from "@cb/shared";
 import { defineTask, type TaskDefinition } from "@cb/tasks";
+import { isDataError } from "./claims.ts";
 import { crosslinkBatch, type CrosslinkCursor } from "./maintenance.ts";
 import { promoteSpace } from "./promote.ts";
 
@@ -97,8 +98,14 @@ export function defineLinkTask(d: LinkDeps): LinkTask {
           const cells = (await d.sql<{ c: string }[]>`select cell_id as c from hive_feeds where space_id = ${spaceId}`).map((x) => x.c);
           const subjects = await touchedSubjects(d.sql, vaultId, since, until, cells);
           if (!subjects.length) continue;
-          const p = await promoteSpace(d.sql, d.pages, spaceId, { subjects });
-          written += p.written;
+          try {
+            const p = await promoteSpace(d.sql, d.pages, spaceId, { subjects });
+            written += p.written;
+          } catch (e) {
+            // text the database refuses stays for the dream cycle: the other spaces and vaults go on
+            if (!isDataError(e)) throw e;
+            ctx.log.warn("promotion during the day skipped", { spaceId, vaultId, error: (e as Error).message.slice(0, 200) });
+          }
         }
         metrics.observe("links_vault_ms", Date.now() - t0);
         if (r.report["pagine modificate"] || written) {

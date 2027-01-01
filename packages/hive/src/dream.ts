@@ -302,7 +302,9 @@ export const STEPS: Step[] = [
           same = r.value?.same === true;
           confidence = Number(r.value?.confidence ?? 0);
         }
-        if (same && confidence >= 0.9) {
+        // only the same name merges by itself. The model reads summaries that come from documents: a
+        // text can tell it that two pages are one, so what it decides waits for a person
+        if (p.certain) {
           const [keep, drop] = await pickKeeper(deps.sql, p.a.id, p.b.id);
           try {
             await mergePages(deps.sql, deps.pages, keep, drop);
@@ -320,7 +322,7 @@ export const STEPS: Step[] = [
             b: p.b,
             similarity: Math.round(p.similarity * 100) / 100,
             confidence,
-          });
+          }, p.classification);
           queued++;
         }
       }
@@ -341,7 +343,7 @@ export const STEPS: Step[] = [
           a: p.a,
           b: p.b,
           similarity: p.similarity,
-        });
+        }, p.classification);
         // a pair already open is found again when one of its sources changes: counted once
         if (r.created) queued++;
       }

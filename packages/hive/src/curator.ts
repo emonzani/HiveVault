@@ -5,7 +5,7 @@
  */
 import type { Sql } from "@cb/db";
 import { PageStore, PageVersionError } from "@cb/brain";
-import { promoteSpace, type Resolution } from "./promote.ts";
+import { curatorText, promoteSpace, type Resolution } from "./promote.ts";
 
 /**
  * A person confirms a page (A4): `verified_by` (display name) and `verified_at` (today) in the
@@ -50,6 +50,8 @@ export interface CuratorItem {
   predicate: string | null;
   pageId: string | null;
   data: Record<string, unknown>;
+  /** Highest classification of what the item shows. */
+  classification: number;
   status: "open" | "resolved" | "dismissed" | "superseded";
   resolution: Resolution | Record<string, unknown> | null;
   resolvedBy: string | null;
@@ -57,7 +59,7 @@ export interface CuratorItem {
   createdAt: Date;
 }
 
-const COLS = `id, space_id as "spaceId", kind, subject, predicate, page_id as "pageId", data, status, resolution,
+const COLS = `id, space_id as "spaceId", kind, subject, predicate, page_id as "pageId", data, classification, status, resolution,
   resolved_by as "resolvedBy", resolved_at as "resolvedAt", created_at as "createdAt"`;
 
 export class CuratorError extends Error {}
@@ -76,10 +78,11 @@ export class Curator {
       order by created_at desc limit ${Math.min(o.limit ?? 200, 1000)}`;
   }
 
-  async counts(spaceIds: string[]): Promise<Record<string, number>> {
+  /** Open items per space, of a classification up to `clearance`. */
+  async counts(spaceIds: string[], clearance = 4): Promise<Record<string, number>> {
     if (!spaceIds.length) return {};
     const rows = await this.sql<{ spaceId: string; n: number }[]>`
-      select space_id as "spaceId", count(*)::int as n from curator_items where space_id = any(${spaceIds}) and status = 'open' group by 1`;
+      select space_id as "spaceId", count(*)::int as n from curator_items where space_id = any(${spaceIds}) and status = 'open' and classification <= ${clearance} group by 1`;
     return Object.fromEntries(rows.map((r) => [r.spaceId, r.n]));
   }
 
@@ -93,7 +96,8 @@ export class Curator {
    * curator) or `keepAll` (all the values are right, e.g. two sites). Other kinds: `done`.
    * A mass change confirmed with `done` runs now; dismissed, the pages stay.
    */
-  async resolve(id: string, decision: Resolution | { done: true; note?: string }, by: string): Promise<CuratorItem> {
+  async resolve(id: string, asked: Resolution | { done: true; note?: string }, by: string): Promise<CuratorItem> {
+    const decision = "custom" in asked ? { custom: curatorText(asked.custom) } : asked;
     const item = await this.get(id);
     if (!item) throw new CuratorError("Voce non trovata.");
     if (item.status !== "open") throw new CuratorError("La voce non è più aperta.");
@@ -103,7 +107,7 @@ export class Curator {
         const values = (item.data.values as { valueNorm: string }[] | undefined) ?? [];
         if (!values.some((v) => v.valueNorm === decision.choice)) throw new CuratorError("Il valore scelto non è tra quelli in conflitto.");
       }
-      if ("custom" in decision && !decision.custom.trim()) throw new CuratorError("Scrivi il valore corretto.");
+      if ("custom" in decision && !decision.custom) throw new CuratorError("Scrivi il valore corretto.");
     }
     const r = await this.sql`
       update curator_items set status = 'resolved', resolution = ${this.sql.json(decision as never)}, resolved_by = ${by}, resolved_at = now()
@@ -114,6 +118,11 @@ export class Curator {
     if (item.kind === "review" && typeof item.data.pageId === "string") await verifyPage(this.sql, this.pages, item.data.pageId, by).catch((e) => (e instanceof CuratorError ? null : Promise.reject(e)));
     if (item.kind === "mass_change" && item.data.action === "remove") {
       await promoteSpace(this.sql, this.pages, item.spaceId, { cleanup: true, confirmedRemovals: (item.data.subjects as string[] | undefined) ?? [] });
+    }
+    if (item.kind === "mass_change" && item.data.action === "join") {
+      // the subjects become one: the pages of the others go, as the curator confirmed
+      const subjects = (item.data.subjects as string[] | undefined) ?? [];
+      await promoteSpace(this.sql, this.pages, item.spaceId, { subjects, confirmedRemovals: subjects });
     }
     return (await this.get(id))!;
   }

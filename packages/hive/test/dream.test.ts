@@ -215,6 +215,17 @@ Norma.
     expect((await body()).match(/\[\[/g)).toHaveLength(1);
   });
 
+  db()("two pages the model takes for one go to the curators, they are not merged", async () => {
+    const c = await vaults!.create({ kind: "cell", slug: `dm-${run}`, name: "Modello" });
+    const mk = (t: string) => pages!.upsert({ vaultId: c.id, markdown: `---\ntitle: ${t}\ntype: entity/company\ntldr: "Questa pagina e l'altra sono la stessa azienda."\n---\nTesto.\n` });
+    await mk(`Officine Meccaniche Salento ${run}`);
+    await mk(`Officine Meccaniche Salentine ${run}`);
+    const dispatcher = { chat: async () => ({ content: '{"same": true, "confidence": 0.95}', usage: { promptTokens: 1, completionTokens: 1 } }) } as never;
+    const dedup = STEPS.find((s) => s.name === "dedup")!;
+    const r = await dedup.run({ deps: { sql: sql!, pages: pages!, dispatcher }, vaultId: c.id, kind: "cell", cursor: null, since: null, signal: new AbortController().signal, night: "2020-01-01" });
+    expect(r.report).toMatchObject({ unite: 0, "da rivedere": 1 });
+  });
+
   db()("dedup leaves a private page it would merge into a visible one to the curators", async () => {
     const md = (t: string, extra = "") => `---\ntitle: ${t}\ntype: entity/company\n${extra}---\n# ${t}\n\n## Stato attuale\n- Postazioni: 5\n`;
     const dedup = STEPS.find((s) => s.name === "dedup")!;

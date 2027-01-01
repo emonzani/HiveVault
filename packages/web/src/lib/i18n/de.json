@@ -1492,5 +1492,10 @@
   "Fatto quando": "Fertig wenn",
   "come si verifica che il passo è finito": "wie man prüft, dass der Schritt fertig ist",
   "Istruzioni del passo.": "Anweisungen für den Schritt.",
-  "{n} pagine mantengono la classificazione più alta che hanno ora.": "{n} Seiten behalten ihre jetzige höhere Einstufung."
+  "{n} pagine mantengono la classificazione più alta che hanno ora.": "{n} Seiten behalten ihre jetzige höhere Einstufung.",
+  "Una pagina di una cella usa come alias i nomi di argomenti di altre celle. Se confermi, l'alveare li unisce in una sola pagina, con la classificazione più alta. Altrimenti restano separati.": "Eine Seite einer Zelle verwendet die Namen von Themen anderer Zellen als Alias. Wenn Sie bestätigen, führt der Hive sie zu einer Seite mit der höchsten Klassifizierung zusammen. Andernfalls bleiben sie getrennt.",
+  "Argomenti uniti nell'alveare.": "Themen im Hive zusammengeführt.",
+  "Sono lo stesso argomento": "Es ist dasselbe Thema",
+  "Gli argomenti restano separati.": "Die Themen bleiben getrennt.",
+  "Tieni separati": "Getrennt lassen"
 }

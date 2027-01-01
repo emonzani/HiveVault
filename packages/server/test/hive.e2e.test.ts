@@ -89,11 +89,11 @@ describe("hive API", () => {
 
     expect((await reader.call("POST", `/api/curator/${items[0].id}/resolve`, { choice: "12" })).statusCode).toBe(404);
     expect((await cur.call("POST", `/api/curator/${items[0].id}/resolve`, {})).statusCode).toBe(400);
-    const ok = await cur.call("POST", `/api/curator/${items[0].id}/resolve`, { custom: "12 (contratto firmato)" });
+    const ok = await cur.call("POST", `/api/curator/${items[0].id}/resolve`, { custom: "12 (contratto\n- firmato) ^[pag_x]" });
     expect(ok.statusCode).toBe(200);
-    expect(ok.json()).toMatchObject({ status: "resolved", resolution: { custom: "12 (contratto firmato)" } });
+    expect(ok.json()).toMatchObject({ status: "resolved", resolution: { custom: "12 (contratto - firmato)" } });
     const [h] = await sql!<{ body: string }[]>`select body from pages where vault_id = ${space.id} and frontmatter ? 'hive_subject'`;
-    expect(h!.body).toContain("- Postazioni: 12 (contratto firmato) · deciso da un curatore");
+    expect(h!.body).toContain("- Postazioni: 12 (contratto - firmato) · deciso da un curatore, ");
     expect((await cur.call("POST", `/api/curator/${items[0].id}/resolve`, { choice: "10" })).statusCode).toBe(400);
     const [audit] = await sql!`select action from audit_log where resource = ${items[0].id}`;
     expect(audit).toMatchObject({ action: "curator.resolve" });
@@ -102,9 +102,9 @@ describe("hive API", () => {
     const x = await pages!.upsert({ vaultId: space.id, markdown: md(`Fornitore ${run}`, ["Sede: Milano"]) });
     const y = await pages!.upsert({ vaultId: space.id, markdown: md(`Fornitore ${run} Srl`, ["Sede: Milano"]) });
     const z = await pages!.upsert({ vaultId: space.id, markdown: `---\ntitle: Nota ${run}\n---\nVedi [[Fornitore ${run} Srl]].` });
-    const dup = await upsertCuratorItem(sql!, space.id, "duplicate", `dup-${run}`, `Fornitore ${run}`, null, { a: { id: x.page.id, title: x.page.title }, b: { id: y.page.id, title: y.page.title } });
+    const dup = await upsertCuratorItem(sql!, space.id, "duplicate", `dup-${run}`, `Fornitore ${run}`, null, { a: { id: x.page.id, title: x.page.title }, b: { id: y.page.id, title: y.page.title } }, 1);
     // a second candidate with the page that the merge removes
-    const dup2 = await upsertCuratorItem(sql!, space.id, "duplicate", `dup2-${run}`, `Fornitore ${run} Srl`, null, { a: { id: y.page.id, title: y.page.title }, b: { id: z.page.id, title: z.page.title } });
+    const dup2 = await upsertCuratorItem(sql!, space.id, "duplicate", `dup2-${run}`, `Fornitore ${run} Srl`, null, { a: { id: y.page.id, title: y.page.title }, b: { id: z.page.id, title: z.page.title } }, 1);
     expect((await cur.call("POST", `/api/curator/${dup.id}/merge`, { keep: z.page.id })).statusCode).toBe(400);
     const m = await cur.call("POST", `/api/curator/${dup.id}/merge`, { keep: x.page.id });
     expect(m.statusCode).toBe(200);
@@ -113,7 +113,7 @@ describe("hive API", () => {
     const [s2] = await sql!<{ status: string }[]>`select status from curator_items where id = ${dup2.id}`;
     expect(s2!.status).toBe("superseded");
     // a candidate whose page is gone: 409 and the item closes, never a 500
-    const dup3 = await upsertCuratorItem(sql!, space.id, "duplicate", `dup3-${run}`, `Fornitore ${run}`, null, { a: { id: x.page.id, title: x.page.title }, b: { id: y.page.id, title: y.page.title } });
+    const dup3 = await upsertCuratorItem(sql!, space.id, "duplicate", `dup3-${run}`, `Fornitore ${run}`, null, { a: { id: x.page.id, title: x.page.title }, b: { id: y.page.id, title: y.page.title } }, 1);
     expect((await cur.call("POST", `/api/curator/${dup3.id}/merge`, { keep: x.page.id })).statusCode).toBe(409);
     const [s3] = await sql!<{ status: string }[]>`select status from curator_items where id = ${dup3.id}`;
     expect(s3!.status).toBe("superseded");
@@ -123,7 +123,7 @@ describe("hive API", () => {
     // a private page is never merged into a visible one: 400, the item stays open; keeping the private page merges
     const pv = await pages!.upsert({ vaultId: space.id, markdown: md(`Sigma ${run}`, ["Sede: Bari"]) });
     const ps = await pages!.upsert({ vaultId: space.id, markdown: md(`Sigma ${run} Srl`, ["Margine: 40%"]).replace("---\n#", "visibility: privato\n---\n#") });
-    const dupP = await upsertCuratorItem(sql!, space.id, "duplicate", `dupp-${run}`, `Sigma ${run}`, null, { a: { id: pv.page.id, title: pv.page.title }, b: { id: ps.page.id, title: ps.page.title } });
+    const dupP = await upsertCuratorItem(sql!, space.id, "duplicate", `dupp-${run}`, `Sigma ${run}`, null, { a: { id: pv.page.id, title: pv.page.title }, b: { id: ps.page.id, title: ps.page.title } }, 1);
     const refused = await cur.call("POST", `/api/curator/${dupP.id}/merge`, { keep: pv.page.id });
     expect(refused.statusCode).toBe(400);
     expect(refused.json().error.message).toContain("privata");
@@ -208,9 +208,9 @@ describe("near-duplicate pairs in the curator queue", () => {
     const cur = await user("member", [[v.id, "curate"]]);
     const before = (await cur.call("GET", "/api/curator/counts")).json().byVault[v.id] ?? 0;
     // sources the caller cannot read (here: not in the vault at all)
-    const it = await upsertCuratorItem(sql!, v.id, "near_duplicate", `near|x-${run}`, "Contratto", null, { a: { id: `src_x1${run}` }, b: { id: `src_x2${run}` }, similarity: 0.9 });
+    const it = await upsertCuratorItem(sql!, v.id, "near_duplicate", `near|x-${run}`, "Contratto", null, { a: { id: `src_x1${run}` }, b: { id: `src_x2${run}` }, similarity: 0.9 }, 1);
     expect(it.created).toBe(true);
-    expect((await upsertCuratorItem(sql!, v.id, "near_duplicate", `near|x-${run}`, "Contratto", null, {})).created).toBe(false);
+    expect((await upsertCuratorItem(sql!, v.id, "near_duplicate", `near|x-${run}`, "Contratto", null, {}, 1)).created).toBe(false);
     expect((await cur.call("GET", `/api/curator?vault=${v.id}`)).json()).toHaveLength(0);
     expect((await cur.call("GET", "/api/curator/counts")).json().byVault[v.id] ?? 0).toBe(before);
     expect((await cur.call("POST", `/api/curator/${it.id}/dismiss`, {})).statusCode).toBe(404);
@@ -220,12 +220,26 @@ describe("near-duplicate pairs in the curator queue", () => {
     const v = await vaults!.create({ kind: "space", slug: `hct-${run}`, name: "CT" });
     const cur = await user("member", [[v.id, "curate"]]); // clearance 3
     const p = await pages!.upsert({ vaultId: v.id, markdown: md(`Riservata ${run}`, ["Sede: Bari"]) });
-    const it = await upsertCuratorItem(sql!, v.id, "review", `rev-${run}`, "Riservata", null, { pageId: p.page.id });
+    const it = await upsertCuratorItem(sql!, v.id, "review", `rev-${run}`, "Riservata", null, { pageId: p.page.id }, 1);
     await sql!`update curator_items set page_id = ${p.page.id} where id = ${it.id}`;
     const state = async () => [(await cur.call("GET", `/api/curator?vault=${v.id}`)).json().length, (await cur.call("GET", "/api/curator/counts")).json().byVault[v.id] ?? 0];
     expect(await state()).toEqual([1, 1]);
     await sql!`update principals set clearance = 1 where name like ${`h${run}-%`}`;
     await sql!`update pages set classification = 2 where id = ${p.page.id}`;
     expect(await state()).toEqual([0, 0]);
+  });
+
+  db()("an item keeps the level of what it shows: without a page, and after its page is gone", async () => {
+    const v = await vaults!.create({ kind: "space", slug: `hcl-${run}`, name: "CL" });
+    const cur = await user("member", [[v.id, "curate"]]);
+    await sql!`update principals set clearance = 1 where id = (select principal_id from vault_grants where vault_id = ${v.id})`;
+    const mass = await upsertCuratorItem(sql!, v.id, "mass_change", `mass-${run}`, "Rimozione", null, { action: "remove", subjects: ["titolo riservato"], total: 9 }, 2);
+    const p = await pages!.upsert({ vaultId: v.id, markdown: md(`Segreta ${run}`, ["Sede: Bari"]).replace("---\n#", "classification: segreto\n---\n#") });
+    const low = await upsertCuratorItem(sql!, v.id, "low_confidence", `low-${run}`, "Segreta", null, { title: p.page.title, value: "Bari" }, p.page.classification);
+    await sql!`update curator_items set page_id = ${p.page.id} where id = ${low.id}`;
+    await pages!.delete(p.page.id);
+    expect((await cur.call("GET", `/api/curator?vault=${v.id}`)).json()).toEqual([]);
+    expect((await cur.call("GET", "/api/curator/counts")).json().total).toBe(0);
+    for (const i of [mass, low]) expect((await cur.call("POST", `/api/curator/${i.id}/dismiss`, {})).statusCode).toBe(404);
   });
 });

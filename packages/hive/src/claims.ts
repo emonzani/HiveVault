@@ -14,7 +14,9 @@
 import { createHash } from "node:crypto";
 import type { Sql } from "@cb/db";
 import { extractCitations, maskCode, normalizeTitle, PERSONAL, sections, stripCitations } from "@cb/brain";
-import { newId } from "@cb/shared";
+import { createLogger, newId } from "@cb/shared";
+
+const log = createLogger("claims");
 
 export const NOTE = "_";
 
@@ -27,6 +29,14 @@ export interface ExtractedClaim {
   cites: string[];
   observedAt: string | null;
 }
+
+const LINE_BREAK = /[\n\r\u2028\u2029]/;
+/** Characters of a predicate and of a normalized value: both are in an index, whose entries have a limit. */
+const MAX_PREDICATE = 120;
+const MAX_NORM = 500;
+
+/** The value as compared and indexed: a long one is cut and keeps its hash, so two long values differ. */
+const indexed = (norm: string) => (norm.length <= MAX_NORM ? norm : `${norm.slice(0, MAX_NORM - 25)} ${claimHash(norm)}`);
 
 const CURRENT = /^(stato attuale|stato|current state|summary|sintesi)$/i;
 
@@ -106,8 +116,10 @@ export function extractClaims(body: string): ExtractedClaim[] {
   for (const s of sections(masked)) {
     if (!CURRENT.test(s.title)) continue;
     const text = body.slice(s.start, s.end);
-    for (const line of text.split("\n")) {
-      const m = /^\s*[-*+]\s+(?:\[[ xX]\]\s+)?(.+)$/.exec(line);
+    // every line break of a regex, so that "." takes the rest of the line at the first try: the
+    // spaces are not read again for each of them (linear time on a long run of spaces)
+    for (const line of text.split(LINE_BREAK)) {
+      const m = /^[-*+]\s+(?:\[[ xX]\]\s+)?(.+)$/.exec(line.trimStart());
       if (!m) continue;
       const raw = m[1]!;
       const cites = extractCitations(raw).map((c) => c.ref);
@@ -129,7 +141,8 @@ export function extractClaims(body: string): ExtractedClaim[] {
           value = c[1]!;
         }
       }
-      const valueNorm = normalizeValue(value);
+      predicate = predicate.slice(0, MAX_PREDICATE).trim();
+      const valueNorm = indexed(normalizeValue(value));
       if (!predicate || !valueNorm) continue;
       const key = `${predicate}\u0000${valueNorm}`;
       if (seen.has(key)) continue;
@@ -145,6 +158,13 @@ export interface SyncResult {
   added: number;
   retracted: number;
   kept: number;
+  /** Pages the database refused (e.g. a value it cannot store): logged, and tried again next time. */
+  failed: number;
+}
+
+/** An error the data causes, not the connection: bad value (22), constraint (23), limit such as an index entry too long (54). */
+export function isDataError(e: unknown): boolean {
+  return /^(22|23|54)[0-9A-Z]{3}$/.test(String((e as { code?: unknown } | null)?.code ?? ""));
 }
 
 /**
@@ -152,7 +172,7 @@ export interface SyncResult {
  * of the vaults changed since their last sync (`pages.claims_at`, partial index).
  */
 export async function syncClaims(sql: Sql, o: { vaultIds: string[]; pageIds?: string[]; limit?: number }): Promise<SyncResult> {
-  const res: SyncResult = { pages: 0, added: 0, retracted: 0, kept: 0 };
+  const res: SyncResult = { pages: 0, added: 0, retracted: 0, kept: 0, failed: 0 };
   type Row = { id: string; vaultId: string; title: string; body: string; classification: number; visibility: number; confidence: number | null; updatedAt: string };
   const pages = o.pageIds
     ? await sql<Row[]>`
@@ -174,7 +194,7 @@ export async function syncClaims(sql: Sql, o: { vaultIds: string[]; pageIds?: st
       continue;
     }
     const found = await withSourceDates(sql, extractClaims(p.body));
-    await sql.begin(async (tx) => {
+    const write = sql.begin(async (tx) => {
       const old = await tx<{ id: string; predicate: string; valueNorm: string; status: string }[]>`
         select id, predicate, value_norm as "valueNorm", status from claims where page_id = ${p.id}`;
       const byKey = new Map(old.map((c) => [`${c.predicate}\u0000${c.valueNorm}`, c]));
@@ -208,6 +228,14 @@ export async function syncClaims(sql: Sql, o: { vaultIds: string[]; pageIds?: st
       // the time goes back as text: a timestamptz parameter would pass through a JS Date and lose the microseconds
       await tx`update pages set claims_at = ${p.updatedAt}::text::timestamptz where id = ${p.id}`;
     });
+    try {
+      await write;
+    } catch (e) {
+      // the text of one page does not stop the others
+      if (!isDataError(e)) throw e;
+      res.failed++;
+      log.warn("claims of a page not written", { pageId: p.id, error: (e as Error).message.slice(0, 200) });
+    }
   }
   return res;
 }

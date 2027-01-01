@@ -34,7 +34,7 @@
     subject: string;
     predicate: string | null;
     pageId: string | null;
-    data: { title?: string; values?: Value[]; body?: string; before?: string; rationale?: string; by?: string; section?: string | null; a?: { id: string; title: string | null; tldr?: string; name?: string }; b?: { id: string; title: string | null; tldr?: string; name?: string }; similarity?: number; value?: string; confidence?: number; origin?: string; subjects?: string[]; total?: number; pages?: { id: string; title: string; vaultName: string }[]; sources?: { id: string; name: string; vaultName: string }[]; reviewAfter?: string };
+    data: { title?: string; values?: Value[]; body?: string; before?: string; rationale?: string; by?: string; section?: string | null; a?: { id: string; title: string | null; tldr?: string; name?: string }; b?: { id: string; title: string | null; tldr?: string; name?: string }; similarity?: number; value?: string; confidence?: number; origin?: string; action?: string; subjects?: string[]; total?: number; pages?: { id: string; title: string; vaultName: string }[]; sources?: { id: string; name: string; vaultName: string }[]; reviewAfter?: string };
     status: string;
     resolution: Record<string, unknown> | null;
     resolvedAt: string | null;
@@ -174,6 +174,15 @@
                 <div class="row">
                   <Button size="sm" variant="primary" busy={busy === it.id} onclick={() => act(it, "apply", {}, t("Modifica applicata alla pagina."))}>{t("Approva e applica")}</Button>
                   <Button size="sm" variant="quiet" busy={busy === it.id} onclick={() => act(it, "dismiss", {}, t("Proposta rifiutata."))}>{t("Rifiuta")}</Button>
+                </div>
+              {/if}
+            {:else if it.kind === "mass_change" && it.data.action === "join" && it.data.subjects}
+              <p class="small">{t("Una pagina di una cella usa come alias i nomi di argomenti di altre celle. Se confermi, l'alveare li unisce in una sola pagina, con la classificazione più alta. Altrimenti restano separati.")}</p>
+              <p class="dim small">{it.data.subjects.join(" · ")}</p>
+              {#if status === "open"}
+                <div class="row">
+                  <Button size="sm" busy={busy === it.id} onclick={() => act(it, "resolve", {}, t("Argomenti uniti nell'alveare."))}>{t("Sono lo stesso argomento")}</Button>
+                  <Button size="sm" variant="quiet" busy={busy === it.id} onclick={() => act(it, "dismiss", {}, t("Gli argomenti restano separati."))}>{t("Tieni separati")}</Button>
                 </div>
               {/if}
             {:else if it.kind === "mass_change" && it.data.subjects}

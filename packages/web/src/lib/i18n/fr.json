@@ -1492,5 +1492,10 @@
   "Fatto quando": "Terminé quand",
   "come si verifica che il passo è finito": "comment vérifier que l'étape est terminée",
   "Istruzioni del passo.": "Instructions de l'étape.",
-  "{n} pagine mantengono la classificazione più alta che hanno ora.": "{n} pages gardent la classification plus élevée qu'elles ont maintenant."
+  "{n} pagine mantengono la classificazione più alta che hanno ora.": "{n} pages gardent la classification plus élevée qu'elles ont maintenant.",
+  "Una pagina di una cella usa come alias i nomi di argomenti di altre celle. Se confermi, l'alveare li unisce in una sola pagina, con la classificazione più alta. Altrimenti restano separati.": "Une page d'une cellule utilise comme alias les noms de sujets d'autres cellules. Si vous confirmez, la ruche les réunit en une seule page, avec la classification la plus élevée. Sinon, ils restent séparés.",
+  "Argomenti uniti nell'alveare.": "Sujets réunis dans la ruche.",
+  "Sono lo stesso argomento": "C'est le même sujet",
+  "Gli argomenti restano separati.": "Les sujets restent séparés.",
+  "Tieni separati": "Garder séparés"
 }

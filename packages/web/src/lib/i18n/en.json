@@ -1492,5 +1492,10 @@
   "Fatto quando": "Done when",
   "come si verifica che il passo è finito": "how to check that the step is finished",
   "Istruzioni del passo.": "Instructions for the step.",
-  "{n} pagine mantengono la classificazione più alta che hanno ora.": "{n} pages keep the higher classification they have now."
+  "{n} pagine mantengono la classificazione più alta che hanno ora.": "{n} pages keep the higher classification they have now.",
+  "Una pagina di una cella usa come alias i nomi di argomenti di altre celle. Se confermi, l'alveare li unisce in una sola pagina, con la classificazione più alta. Altrimenti restano separati.": "A page of one cell uses the names of subjects of other cells as aliases. If you confirm, the hive joins them into one page with the highest classification. Otherwise they stay separate.",
+  "Argomenti uniti nell'alveare.": "Subjects joined in the hive.",
+  "Sono lo stesso argomento": "They are the same subject",
+  "Gli argomenti restano separati.": "The subjects stay separate.",
+  "Tieni separati": "Keep separate"
 }

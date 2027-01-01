@@ -44,7 +44,7 @@ export async function rectificationTargets(sql: Sql, bodies: string[]): Promise<
 /** Opens (or opens again) the curator item of a corrected page; returns its id. */
 export async function openRectification(
   sql: Sql,
-  page: { id: string; vaultId: string; title: string; frontmatter: Record<string, unknown> },
+  page: { id: string; vaultId: string; title: string; classification: number; frontmatter: Record<string, unknown> },
   by: string,
   targets: RectificationTargets,
 ): Promise<string> {
@@ -56,7 +56,7 @@ export async function openRectification(
     at: new Date().toISOString(),
     pages: targets.pages,
     sources: targets.sources,
-  });
+  }, page.classification);
   await sql`
     update curator_items set status = 'open', page_id = ${page.id}, resolution = null, resolved_by = null, resolved_at = null
     where id = ${item.id}`;

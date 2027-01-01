@@ -118,10 +118,11 @@ Photos and scanned PDFs go through OCR if the administrator configured an OCR mo
 If you are a curator of a space, the **Curator queue** shows:
 
 - **Conflicts**: two cells report different values. Pick the right value or enter a new one.
-- **Duplicates**: two pages describe the same subject. Pick the page to keep.
+- **Duplicates**: two pages seem to describe the same subject. The nightly cycle merges by itself only pages with the same name. Pick the page to keep.
 - **Near-duplicate documents**: two documents of the vault have at least 80% of their text in common, for example two versions of a contract. Open them. If one is out of date, delete it from its document page, then press **Handled**. Otherwise press **They are different documents**.
 - **Cloud agent proposals**: the cloud agent proposes an edit. Inspect the diff, then select **Approve and apply** or **Reject**.
 - **To review**: the page passed its review date. Read it, fix it if needed, then press **It is correct**.
+- **Subjects to join** (under mass changes): a page of one cell uses the names of subjects of other cells as aliases. Select **They are the same subject** to join them into one Hive page, or **Keep separate**.
 - **Mass changes**: the nightly cycle wants to remove many Hive pages at once (more than one fifth). This happens if a cell was unlinked or emptied by mistake. Select **Confirm removal** if it is intentional, or **Keep pages** otherwise.
 
 ## 10. My account

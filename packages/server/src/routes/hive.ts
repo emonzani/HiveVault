@@ -77,7 +77,7 @@ export function hiveRoutes(app: FastifyInstance, sql: Sql, auth: AuthService, d:
   async function item(req: FastifyRequest, id: string) {
     const a = requireUser(req);
     const it = await d.curator.get(id);
-    if (!it || !Access.can(a.ctx, "vault.curate", it.spaceId) || (await hiddenPairs(a, [it])).size) throw new AuthError("not_found", "Voce non trovata.");
+    if (!it || !Access.can(a.ctx, "vault.curate", it.spaceId) || it.classification > a.ctx.clearance || (await hiddenPairs(a, [it])).size) throw new AuthError("not_found", "Voce non trovata.");
     // as in the list: an item tied to a page the caller cannot read does not exist for them
     if (it.pageId && !(await withReader(sql, Access.toReader(a.ctx), (tx) => tx`select 1 from pages where id = ${it.pageId!}`)).length) throw new AuthError("not_found", "Voce non trovata.");
     return { a, it };
@@ -122,7 +122,7 @@ export function hiveRoutes(app: FastifyInstance, sql: Sql, auth: AuthService, d:
       );
       const only = (list: unknown) => ((list as Ref[] | undefined) ?? []).filter((r) => readable.has(r.id));
       return items
-        .filter((i) => !i.pageId || visible.has(i.pageId))
+        .filter((i) => i.classification <= a.ctx.clearance && (!i.pageId || visible.has(i.pageId)))
         .filter((i) => !hidden.has(i.id))
         .map((i) => ({
           ...i,
@@ -134,13 +134,13 @@ export function hiveRoutes(app: FastifyInstance, sql: Sql, auth: AuthService, d:
 
   app.get("/api/curator/counts", async (req) => {
     const { a, ids } = curated(req);
-    const counts = await d.curator.counts(ids);
+    const counts = await d.curator.counts(ids, a.ctx.clearance);
     // the open items the caller cannot read are not counted (the list hides them)
-    const pairs = (await Promise.all(PAIR_KINDS.map((kind) => d.curator.list(ids, { status: "open", kind, limit: 1000 })))).flat();
+    const pairs = (await Promise.all(PAIR_KINDS.map((kind) => d.curator.list(ids, { status: "open", kind, limit: 1000 })))).flat().filter((i) => i.classification <= a.ctx.clearance);
     const hidden = await hiddenPairs(a, pairs);
     // the same for items tied to a page: one above the caller's clearance is not in their list
     const tied = await sql<{ id: string; spaceId: string; pageId: string }[]>`
-      select id, space_id as "spaceId", page_id as "pageId" from curator_items where space_id = any(${ids}) and status = 'open' and page_id is not null`;
+      select id, space_id as "spaceId", page_id as "pageId" from curator_items where space_id = any(${ids}) and status = 'open' and page_id is not null and classification <= ${a.ctx.clearance}`;
     const tiedPages = [...new Set(tied.map((i) => i.pageId))];
     const visible = new Set(
       tiedPages.length ? (await withReader(sql, Access.toReader(a.ctx), (tx) => tx<{ id: string }[]>`select id from pages where id = any(${tiedPages})`)).map((r) => r.id) : [],

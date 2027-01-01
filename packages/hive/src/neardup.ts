@@ -130,6 +130,8 @@ export interface NearPair {
   a: { id: string; name: string; title: string | null };
   b: { id: string; name: string; title: string | null };
   similarity: number;
+  /** Highest classification of the two sources. */
+  classification: number;
 }
 
 /**
@@ -165,15 +167,18 @@ export async function findNearDuplicates(sql: Sql, vaultId: string, o: { since?:
       done.add(key);
       const sim = similarity(s.minhash, c.minhash);
       if (sim < NEAR_DUPLICATE) continue;
-      pairs.push({ a: { id: s.id, name: "", title: null }, b: { id: c.id, name: "", title: null }, similarity: Math.round(sim * 100) / 100 });
+      pairs.push({ a: { id: s.id, name: "", title: null }, b: { id: c.id, name: "", title: null }, similarity: Math.round(sim * 100) / 100, classification: 3 });
     }
   }
   if (pairs.length) {
     const ids = [...new Set(pairs.flatMap((p) => [p.a.id, p.b.id]))];
-    const rows = new Map((await sql<{ id: string; name: string; title: string | null }[]>`select id, name, title from sources where id = any(${ids})`).map((r) => [r.id, r]));
+    const rows = new Map((await sql<{ id: string; name: string; title: string | null; classification: number }[]>`select id, name, title, classification from sources where id = any(${ids})`).map((r) => [r.id, r]));
     for (const p of pairs) {
-      p.a = rows.get(p.a.id) ?? p.a;
-      p.b = rows.get(p.b.id) ?? p.b;
+      const [a, b] = [rows.get(p.a.id), rows.get(p.b.id)];
+      if (!a || !b) continue;
+      p.a = { id: a.id, name: a.name, title: a.title };
+      p.b = { id: b.id, name: b.name, title: b.title };
+      p.classification = Math.max(a.classification, b.classification);
     }
   }
   return { pairs, next: todo.length === limit ? todo[todo.length - 1]!.id : null };

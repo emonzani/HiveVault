@@ -6,7 +6,7 @@ import { PageStore, VaultStore } from "@cb/brain";
 import type { Sql } from "@cb/db";
 import { setupTestDb } from "@cb/db/testing";
 import { ulid } from "@cb/shared";
-import { Curator, mergePages, MergeVisibilityError, promoteSpace, setFeeds, syncClaims } from "../src/index.ts";
+import { Curator, extractClaims, mergePages, MergeVisibilityError, openRectification, promoteSpace, setFeeds, syncClaims } from "../src/index.ts";
 
 const sql: Sql | undefined = await setupTestDb();
 const run = ulid().slice(-6).toLowerCase();
@@ -203,6 +203,83 @@ describe("hive promotion", () => {
     expect((await syncClaims(sql!, { vaultIds: [a.id] })).pages).toBe(0);
     await pages!.upsert({ vaultId: a.id, id: p.page.id, markdown: page(`Eta ${run}`, ["Postazioni: 12"]) });
     expect(await syncClaims(sql!, { vaultIds: [a.id] })).toMatchObject({ pages: 1, added: 1, retracted: 1 });
+  });
+});
+
+describe("hostile cells", () => {
+  const cell = (slug: string) => vaults!.create({ kind: "cell", slug: `${slug}-${run}`, name: slug });
+  const space = async (slug: string, cells: string[]) => {
+    const s = await vaults!.create({ kind: "space", slug: `${slug}-${run}`, name: slug });
+    await setFeeds(sql!, s.id, cells.map((cellId) => ({ cellId })));
+    return s.id;
+  };
+  const hive = (spaceId: string) => sql!<{ id: string; title: string; body: string; classification: number }[]>`
+    select id, title, body, classification from pages where vault_id = ${spaceId} and frontmatter ? 'hive_subject' order by title`;
+
+  it("a bullet with a long run of spaces takes linear time", () => {
+    const sep = String.fromCharCode(0x2028);
+    const t0 = performance.now();
+    extractClaims(`## Stato attuale\n- ${" ".repeat(200_000)}x${sep}x\n-${" ".repeat(200_000)}\n- Sede: ${" ".repeat(200_000)}x${sep}x\n`);
+    expect(performance.now() - t0).toBeLessThan(500);
+  });
+
+  db()("one page with the names of two subjects as aliases does not join them until a curator confirms", async () => {
+    const [a, b, x] = [await cell("ja"), await cell("jb"), await cell("jx")];
+    const s = await space("js", [a.id, b.id, x.id]);
+    const [acme, beta] = [`Acme ${run}`, `Beta ${run}`];
+    await pages!.upsert({ vaultId: a.id, markdown: page(acme, ["Sede: Bari"]) });
+    await pages!.upsert({ vaultId: b.id, markdown: page(beta, ["Sede: Lecce"]) });
+    await promoteSpace(sql!, pages!, s);
+    await pages!.upsert({ vaultId: x.id, markdown: page(`Ponte ${run}`, ["Nota: ponte"], `aliases: [${acme}, ${beta}]\nclassification: segreto\n`) });
+    // the page of the third cell under the name of one subject, with the other as alias: the same
+    await pages!.upsert({ vaultId: x.id, markdown: page(beta, ["Nota: ponte"], `aliases: [${acme}]\nclassification: segreto\n`), path: "altro/beta.md" });
+    await promoteSpace(sql!, pages!, s);
+    const now = await hive(s);
+    expect(now.map((p) => p.title)).toEqual([acme, beta, `Ponte ${run}`]);
+    expect(now[0]!.classification).toBe(1);
+    const curator = new Curator(sql!, pages!);
+    const open = await curator.list([s], { kind: "mass_change" });
+    expect(open).toHaveLength(2);
+    expect(open[0]).toMatchObject({ classification: 3, data: { action: "join" } });
+    // confirmed: one subject
+    await curator.resolve(open.find((i) => (i.data.subjects as string[])[0]!.startsWith("ponte"))!.id, { done: true }, curatorId);
+    expect((await hive(s)).length).toBe(1);
+    await promoteSpace(sql!, pages!, s);
+    expect((await hive(s)).length).toBe(1);
+  });
+
+  db()("a value too long for the index does not stop the other pages", async () => {
+    const a = await cell("la");
+    const s = await space("ls2", [a.id]);
+    let seed = 1;
+    const noise = Array.from({ length: 8000 }, () => String.fromCharCode(97 + ((seed = (seed * 48271) % 2147483647) % 26))).join("");
+    await pages!.upsert({ vaultId: a.id, markdown: page(`Lunga ${run}`, [`Nota: ${noise}`, `${"1"} ${noise}`]) });
+    await pages!.upsert({ vaultId: a.id, markdown: page(`Breve ${run}`, ["Sede: Bari"]) });
+    expect(await syncClaims(sql!, { vaultIds: [a.id] })).toMatchObject({ pages: 2, added: 3, failed: 0 });
+    await promoteSpace(sql!, pages!, s);
+    expect((await hive(s)).length).toBe(2);
+  });
+
+  db()("a rectified page loses what the cells withdraw, in its history too, and takes a higher level", async () => {
+    const [a, b] = [await cell("ra1"), await cell("rb1")];
+    const s = await space("rs1", [a.id, b.id]);
+    const name = `Rettificata ${run}`;
+    const pa = await pages!.upsert({ vaultId: a.id, markdown: page(name, ["Sede: Bari"]) });
+    const pb = await pages!.upsert({ vaultId: b.id, markdown: page(name, ["Margine: 40%"]) });
+    await promoteSpace(sql!, pages!, s);
+    const [h] = await hive(s);
+    const full = (await PageStore.get(sql!, h!.id))!;
+    const fixed = await pages!.upsert({ vaultId: s, id: h!.id, path: full.path, frontmatter: full.frontmatter, body: full.body.replace("Bari", "Taranto") });
+    await openRectification(sql!, fixed.page, curatorId, { pages: [], sources: [] });
+    await pages!.upsert({ vaultId: b.id, id: pb.page.id, markdown: page(name, ["Margine: 40%"], "visibility: privato\n") });
+    await pages!.upsert({ vaultId: a.id, id: pa.page.id, markdown: page(name, ["Sede: Bari"], "classification: riservato\n") });
+    await promoteSpace(sql!, pages!, s);
+    const [after] = await hive(s);
+    expect(after!.body).toContain("Taranto");
+    expect(after!.body).not.toContain("40%");
+    expect(after!.classification).toBe(2);
+    const versions = await sql!<{ body: string; classification: number }[]>`select body, classification from page_versions where page_id = ${h!.id}`;
+    expect(versions.filter((v) => v.body.includes("40%") || v.classification < 2)).toEqual([]);
   });
 });
 

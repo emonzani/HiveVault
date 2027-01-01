@@ -26,6 +26,7 @@ import {
   sections,
   slugify,
   START_PAGE_PATH,
+  withoutTitle,
   withReader,
   type Principal,
   type Reliability,
@@ -164,7 +165,7 @@ export async function brainOverview(ctx: ToolContext): Promise<string> {
         lines.push(``, `### ${st.name} \`${st.vault}\``, `Oltre il budget della panoramica: brain_read ${st.id}.`);
         continue;
       }
-      const { text, cut } = clipTokens(st.body.replace(/^#\s+.*\n+/, "").trim(), st.tokens, budget);
+      const { text, cut } = clipTokens(withoutTitle(st.body).trim(), st.tokens, budget);
       left -= Math.min(st.tokens, budget);
       lines.push(``, `### ${st.name} \`${st.vault}\` [${st.id}]`, ``, text, ...(cut ? [``, `(continua: brain_read ${st.id})`] : []));
     }
@@ -1039,7 +1040,7 @@ export async function brainProposeEdit(
     rationale: a.rationale.slice(0, 1000),
     by: ctx.account.name,
     tokens: estimateTokens(body),
-  });
+  }, page.classification);
   await ctx.sql`update curator_items set page_id = ${page.id} where id = ${item.id}`;
   await ctx.audit?.writeNow({ principalId: ctx.account.id, action: "mcp.propose_edit", resource: page.id, ...ctx.meta, data: { item: item.id, section: a.section ?? null } });
   return `Proposta registrata per [${page.id}] «${page.title}». Una persona con il permesso di cura la approva o la rifiuta nella coda dei curatori; finché non è approvata la pagina non cambia.`;

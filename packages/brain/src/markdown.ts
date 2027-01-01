@@ -31,6 +31,18 @@ export function parseDocument(raw: string): ParsedDocument {
   return typeof fm === "object" && fm !== null && !Array.isArray(fm) ? { frontmatter: fm as Record<string, unknown>, body } : { frontmatter: {}, body, invalid: true };
 }
 
+/**
+ * The body without the title line ("# …") it starts with, and the empty lines after it. By
+ * position instead of a regex: "#" and a long run of spaces takes a backtracking regex a time
+ * that grows with the square of the run.
+ */
+export function withoutTitle(body: string): string {
+  const text = body.trimStart();
+  if (!/^#\s/.test(text)) return body;
+  const nl = text.indexOf("\n");
+  return nl < 0 ? body : text.slice(nl).replace(/^\n+/, "");
+}
+
 export function serializeDocument(frontmatter: Record<string, unknown>, body: string): string {
   const clean = Object.fromEntries(Object.entries(frontmatter).filter(([, v]) => v !== undefined && v !== null && !(Array.isArray(v) && v.length === 0)));
   if (Object.keys(clean).length === 0) return body;

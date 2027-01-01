@@ -186,8 +186,9 @@ export interface MergeOutput {
   events: number;
 }
 
-const BULLET = /^(\s*[-*+]\s+)(.+)$/;
-const KV = /^([^:[\]]{2,60}?):\s+(.+)$/;
+// "\S" after the spaces and "." for every character: no second try over a long run of spaces
+const BULLET = /^(\s*[-*+]\s+)(\S.*)$/s;
+const KV = /^([^:[\]]{2,60}?):\s+(\S.*)$/s;
 /** A citation; its "]" is optional and checked by the caller (linear time, see `extractCitations`). */
 const CITE = /\^\[([^\]\n]+)(\])?/g;
 

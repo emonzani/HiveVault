@@ -1492,5 +1492,10 @@
   "Fatto quando": "Terminado cuando",
   "come si verifica che il passo è finito": "cómo se comprueba que el paso ha terminado",
   "Istruzioni del passo.": "Instrucciones del paso.",
-  "{n} pagine mantengono la classificazione più alta che hanno ora.": "{n} páginas mantienen la clasificación más alta que tienen ahora."
+  "{n} pagine mantengono la classificazione più alta che hanno ora.": "{n} páginas mantienen la clasificación más alta que tienen ahora.",
+  "Una pagina di una cella usa come alias i nomi di argomenti di altre celle. Se confermi, l'alveare li unisce in una sola pagina, con la classificazione più alta. Altrimenti restano separati.": "Una página de una celda usa como alias los nombres de temas de otras celdas. Si confirmas, la colmena los une en una sola página, con la clasificación más alta. Si no, siguen separados.",
+  "Argomenti uniti nell'alveare.": "Temas unidos en la colmena.",
+  "Sono lo stesso argomento": "Son el mismo tema",
+  "Gli argomenti restano separati.": "Los temas siguen separados.",
+  "Tieni separati": "Mantener separados"
 }

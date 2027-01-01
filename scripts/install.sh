@@ -239,7 +239,7 @@ SC="sudo systemctl"; [ "$SYSTEMD" = user ] && SC="systemctl --user"
 cat <<EOF
 Prossimi passi (docs/guides/installation.md):
   1. Primo amministratore:   npm run cb -- admin create <nome> --name "Nome Cognome"
-                             npm run cb -- enroll <codice di attivazione>
+                             npm run cb -- enroll   (chiede il codice di attivazione)
   2. Copia FUORI dal server, in un posto sicuro:
        - ${DATA}/.master-key            (senza di essa i documenti originali non si leggono)
        - PGBACKREST_CIPHER_PASS in .env (senza di essa i backup non si ripristinano; non serve con database esterno)

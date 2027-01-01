@@ -108,10 +108,10 @@ Run these commands as a user with `sudo`.
 
    ```bash
    npm run cb -- admin create first.last --name "First Last"
-   npm run cb -- enroll <activation code>
+   npm run cb -- enroll
    ```
 
-   The second command shows a QR code. Scan it with your authenticator app. Save the recovery codes in a safe place. The first administrator is a person appointed by the company.
+   The second command asks for the activation code from the first one, then shows a QR code. Do not put the code on the command line: other users of the server can read it there. Scan it with your authenticator app. Save the recovery codes in a safe place. The first administrator is a person appointed by the company.
 
 ## 5. Copy the keys off the server
 

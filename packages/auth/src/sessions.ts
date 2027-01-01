@@ -25,6 +25,8 @@ export interface SessionInfo {
   createdAt: Date;
   lastSeenAt: Date;
   expiresAt: Date;
+  /** Opened with a key that an administrator added: no "personale" content, no new credentials. */
+  delegated: boolean;
 }
 
 export type LoginMethod = "totp" | "recovery" | "passkey" | "signature";
@@ -35,8 +37,10 @@ export type LoginMethod = "totp" | "recovery" | "passkey" | "signature";
  * (which revokes the sessions first) finds the new credential, or the credential is not added.
  */
 export async function requireLiveSession(tx: TransactionSql, id: string): Promise<void> {
-  const [s] = await tx`select 1 from sessions where id = ${id} and revoked_at is null and expires_at > now() for share`;
+  const [s] = await tx<{ delegated: boolean }[]>`select delegated from sessions where id = ${id} and revoked_at is null and expires_at > now() for share`;
   if (!s) throw new AuthError("unauthenticated", "Accesso richiesto.");
+  // or whoever holds the key would give itself a credential without the limits of this one
+  if (s.delegated) throw new AuthError("forbidden", "Hai effettuato l'accesso con una chiave aggiunta da un amministratore: per aggiungere un modo di accesso entra con l'app di autenticazione o una passkey.");
 }
 
 export class Sessions {
@@ -51,14 +55,14 @@ export class Sessions {
     this.maxMs = o.maxMs ?? 7 * 24 * 3600_000;
   }
 
-  async create(principalId: string, method: LoginMethod, meta: { ip?: string | null; userAgent?: string | null } = {}): Promise<{ token: string; csrf: string; expiresAt: Date; id: string }> {
+  async create(principalId: string, method: LoginMethod, meta: { ip?: string | null; userAgent?: string | null } = {}, delegated = false): Promise<{ token: string; csrf: string; expiresAt: Date; id: string }> {
     const token = randomToken(32);
     const csrf = randomToken(24);
     const id = sha256hex(token);
     const expiresAt = new Date(Date.now() + this.maxMs);
     await this.sql`
-      insert into sessions (id, principal_id, method, csrf, ip, user_agent, expires_at)
-      values (${id}, ${principalId}, ${method}, ${csrf}, ${meta.ip ?? null}, ${meta.userAgent?.slice(0, 300) ?? null}, ${expiresAt})`;
+      insert into sessions (id, principal_id, method, csrf, ip, user_agent, expires_at, delegated)
+      values (${id}, ${principalId}, ${method}, ${csrf}, ${meta.ip ?? null}, ${meta.userAgent?.slice(0, 300) ?? null}, ${expiresAt}, ${delegated})`;
     await this.sql`update principals set last_seen_at = now() where id = ${principalId}`;
     return { token, csrf, expiresAt, id };
   }
@@ -70,7 +74,7 @@ export class Sessions {
     const [row] = await this.sql<(PrincipalRow & { s: SessionInfo })[]>`
       select ${this.sql.unsafe(principalCols("p"))},
              json_build_object('id', s.id, 'principalId', s.principal_id, 'method', s.method, 'csrf', s.csrf, 'ip', host(s.ip),
-                               'userAgent', s.user_agent, 'createdAt', s.created_at, 'lastSeenAt', s.last_seen_at, 'expiresAt', s.expires_at) as s
+                               'userAgent', s.user_agent, 'createdAt', s.created_at, 'lastSeenAt', s.last_seen_at, 'expiresAt', s.expires_at, 'delegated', s.delegated) as s
       from sessions s join principals p on p.id = s.principal_id
       where s.id = ${id} and s.revoked_at is null and s.expires_at > now()
         and s.last_seen_at > now() - ${this.idleMs} * interval '1 millisecond'`;
@@ -107,7 +111,7 @@ export class Sessions {
   async list(principalId?: string): Promise<SessionInfo[]> {
     return this.sql<SessionInfo[]>`
       select id, principal_id as "principalId", method, '' as csrf, host(ip) as ip, user_agent as "userAgent",
-             created_at as "createdAt", last_seen_at as "lastSeenAt", expires_at as "expiresAt"
+             created_at as "createdAt", last_seen_at as "lastSeenAt", expires_at as "expiresAt", delegated
       from sessions
       where revoked_at is null and expires_at > now() and last_seen_at > now() - ${this.idleMs} * interval '1 millisecond'
         and (${principalId ?? null}::text is null or principal_id = ${principalId ?? null})

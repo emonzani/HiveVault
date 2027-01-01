@@ -16,8 +16,9 @@ export const CSRF_HEADER = "x-cb-csrf";
 
 /** Time to send a whole body. Uploads (multipart) have only the request timeout of the server. */
 export const BODY_TIMEOUT_MS = 60_000;
-/** Characters of a body that the server reads from a caller without credentials. */
-const PUBLIC_BODY_LIMIT = 64 * 1024;
+/** Bytes of a body that the server reads from a caller without credentials: a login, or a message to the bot. */
+const LOGIN_BODY_LIMIT = 16 * 1024;
+const BOT_BODY_LIMIT = 64 * 1024;
 /** Routes that read a body before they know the caller: logins, and the bot (its token is in the form). */
 const readsAnonymousBody = (route: string) => route.startsWith("/api/auth/") || route === "/api/bots/mattermost";
 const hasBody = (req: FastifyRequest) => req.headers["transfer-encoding"] !== undefined || Number(req.headers["content-length"] ?? 0) > 0;
@@ -98,7 +99,7 @@ export function installHttp(app: FastifyInstance, auth: AuthService, o: HttpOpti
   app.decorateRequest("auth", null);
 
   app.addHook("onRoute", (r) => {
-    if (readsAnonymousBody(r.url)) r.bodyLimit ??= PUBLIC_BODY_LIMIT;
+    if (readsAnonymousBody(r.url)) r.bodyLimit ??= r.url.startsWith("/api/auth/") ? LOGIN_BODY_LIMIT : BOT_BODY_LIMIT;
   });
 
   // Security headers on every response

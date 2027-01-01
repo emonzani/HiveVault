@@ -114,8 +114,12 @@ export class SignatureLogin {
     this.origins = [...new Set(origins.map(originOrNull).filter((o): o is string => o !== null))];
   }
 
-  /** `session`: id of the session that asks for it; it must still be open when the key is stored. */
-  async addKey(principalId: string, pem: string, name = "Chiave", session?: string): Promise<PublicKeyInfo> {
+  /**
+   * `session`: id of the session that asks for it; it must still be open when the key is stored.
+   * `by`: who adds it, when it is not the person: its sessions do not read "personale" content
+   * until the person adds the same key.
+   */
+  async addKey(principalId: string, pem: string, name = "Chiave", session?: string, by?: string): Promise<PublicKeyInfo> {
     let kind: PublicKeyInfo["kind"];
     let spki: Buffer;
     let notAfter: Date | null = null;
@@ -136,20 +140,19 @@ export class SignatureLogin {
       if (e instanceof AuthError) throw e;
       throw new AuthError("invalid_request", "Chiave o certificato non leggibile (formato PEM).");
     }
-    try {
-      return await this.sql.begin(async (tx) => {
-        if (session) await requireLiveSession(tx, session);
-        const [row] = await tx<PublicKeyInfo[]>`
-          insert into public_keys (id, principal_id, kind, pem, fingerprint, not_after, name)
-          values (${newId("key")}, ${principalId}, ${kind}, ${pem.trim()}, ${sha256hex(spki)}, ${notAfter}, ${name})
-          returning id, principal_id as "principalId", kind, fingerprint, name, not_after as "notAfter", revoked_at as "revokedAt",
-                    created_at as "createdAt", last_used_at as "lastUsedAt"`;
-        return row!;
-      });
-    } catch (e) {
-      if ((e as { code?: string }).code === "23505") throw new AuthError("conflict", "Questa chiave è già registrata.");
-      throw e;
-    }
+    return this.sql.begin(async (tx) => {
+      if (session) await requireLiveSession(tx, session);
+      const [row] = await tx<PublicKeyInfo[]>`
+        insert into public_keys (id, principal_id, kind, pem, fingerprint, not_after, name, added_by)
+        values (${newId("key")}, ${principalId}, ${kind}, ${pem.trim()}, ${sha256hex(spki)}, ${notAfter}, ${name}, ${by && by !== principalId ? by : null})
+        on conflict (fingerprint) do update set added_by = null
+          where public_keys.principal_id = excluded.principal_id and public_keys.revoked_at is null
+            and public_keys.added_by is not null and excluded.added_by is null
+        returning id, principal_id as "principalId", kind, fingerprint, name, not_after as "notAfter", revoked_at as "revokedAt",
+                  created_at as "createdAt", last_used_at as "lastUsedAt"`;
+      if (!row) throw new AuthError("conflict", "Questa chiave è già registrata.");
+      return row;
+    });
   }
 
   private checkCertificate(cert: X509Certificate, now = new Date()): void {
@@ -194,7 +197,7 @@ export class SignatureLogin {
     ts: number;
     signature: string;
     origin?: string;
-  }): Promise<{ principalId: string; keyId: string } | SignatureRefusal | null> {
+  }): Promise<{ principalId: string; keyId: string; delegated: boolean } | SignatureRefusal | null> {
     const [ch] = await this.sql<{ principal_id: string | null; challenge: string }[]>`
       update auth_challenges set used_at = now()
       where id = ${input.challengeId} and purpose = 'signature-login' and used_at is null and expires_at > now()
@@ -215,8 +218,8 @@ export class SignatureLogin {
     const claimed = originOrNull(input.origin);
     const foreign = claimed && !this.origins.includes(claimed) ? { origin: claimed, msg: signatureMessage(claimed, owner.name, ch.challenge, input.ts) } : null;
     let refusal: SignatureRefusal | null = null;
-    const keys = await this.sql<{ id: string; kind: string; pem: string }[]>`
-      select id, kind, pem from public_keys where principal_id = ${ch.principal_id} and revoked_at is null`;
+    const keys = await this.sql<{ id: string; kind: string; pem: string; delegated: boolean }[]>`
+      select id, kind, pem, added_by is not null as delegated from public_keys where principal_id = ${ch.principal_id} and revoked_at is null`;
     for (const k of keys) {
       let pub: KeyObject;
       try {
@@ -232,7 +235,7 @@ export class SignatureLogin {
       }
       if (accepted.some((m) => verifyWith(pub, m, sig))) {
         await this.sql`update public_keys set last_used_at = now() where id = ${k.id}`;
-        return { principalId: ch.principal_id, keyId: k.id };
+        return { principalId: ch.principal_id, keyId: k.id, delegated: k.delegated };
       }
       if (refusal) continue;
       if (verifyWith(pub, legacy, sig)) refusal = { refused: "outdated", ownerId: ch.principal_id, keyId: k.id };

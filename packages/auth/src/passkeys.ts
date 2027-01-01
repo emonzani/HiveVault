@@ -1,6 +1,7 @@
 /**
  * WebAuthn passkeys (plan §8.1). Registration needs a logged-in user (or an enrollment
  * session); login works with discoverable credentials (no username) or for a given user.
+ * The device must verify the person (PIN, fingerprint, face): a stolen security key is not enough.
  * Attestation "none": we trust the user's device, we do not certify its brand.
  */
 import {
@@ -14,6 +15,7 @@ import {
   type PublicKeyCredentialRequestOptionsJSON,
   type RegistrationResponseJSON,
 } from "@simplewebauthn/server";
+import { decodeAttestationObject, isoBase64URL } from "@simplewebauthn/server/helpers";
 import type { Sql } from "@cb/db";
 import { newId } from "@cb/shared";
 import type { KeyedHash } from "./crypto.ts";
@@ -43,6 +45,23 @@ const TTL_MS = 5 * 60_000;
 const SHOWN = 5;
 /** Lengths of real credential ids (platform and phone authenticators, security keys). */
 const ID_BYTES = [16, 20, 32, 32, 48, 64];
+
+/**
+ * Only what this server asks for: no attestation, or the self attestation some devices send
+ * ("packed" without certificates). To check the other formats the library downloads the revocation
+ * list named in the certificate, an address chosen by whoever registers.
+ */
+function checkAttestation(response: RegistrationResponseJSON): void {
+  let ok = false;
+  try {
+    const o = decodeAttestationObject(isoBase64URL.toBuffer(response.response.attestationObject));
+    const fmt = o.get("fmt");
+    ok = fmt === "none" || (fmt === "packed" && o.get("attStmt").get("x5c") === undefined);
+  } catch {
+    // not readable: refused below
+  }
+  if (!ok) throw new AuthError("invalid_request", "La passkey non è stata accettata dal server.");
+}
 
 export class Passkeys {
   constructor(
@@ -77,7 +96,7 @@ export class Passkeys {
       userDisplayName: principal.displayName,
       attestationType: "none",
       excludeCredentials: existing.map((c) => ({ id: c.id, transports: c.transports as AuthenticatorTransportFuture[] })),
-      authenticatorSelection: { residentKey: "preferred", userVerification: "preferred" },
+      authenticatorSelection: { residentKey: "preferred", userVerification: "required" },
     });
     return { challengeId: await this.saveChallenge("passkey-register", principal.id, options.challenge), options };
   }
@@ -86,6 +105,7 @@ export class Passkeys {
   async verifyRegistration(principalId: string, challengeId: string, response: RegistrationResponseJSON, name = "Passkey", session?: string): Promise<PasskeyInfo> {
     const ch = await this.consumeChallenge(challengeId, "passkey-register");
     if (!ch || ch.principalId !== principalId) throw new AuthError("expired", "Richiesta scaduta: avvia di nuovo la registrazione della passkey.");
+    checkAttestation(response);
     let v;
     try {
       v = await verifyRegistrationResponse({
@@ -93,7 +113,7 @@ export class Passkeys {
         expectedChallenge: ch.challenge,
         expectedOrigin: this.cfg.origins,
         expectedRPID: this.cfg.rpId,
-        requireUserVerification: false,
+        requireUserVerification: true,
       });
     } catch {
       throw new AuthError("invalid_request", "La passkey non è stata accettata dal server.");
@@ -125,9 +145,8 @@ export class Passkeys {
       const name = username.trim().toLowerCase();
       const [p] = await this.sql<{ id: string }[]>`select id from principals where name = ${name}`;
       principalId = p?.id ?? null;
-      if (p) {
-        allow = await this.sql<{ id: string }[]>`select id from passkeys where principal_id = ${p.id}`;
-      }
+      // also for a name nobody has: the time of the answer does not say which names exist
+      allow = await this.sql<{ id: string }[]>`select id from passkeys where principal_id = ${p?.id ?? ""}`;
       // the answer is public: credentials that do not exist (always the same ones for a name) fill
       // the list, so it does not say who has an account or how many passkeys. No transports, which
       // would tell the real ones apart, and an order that depends only on the ids.
@@ -136,7 +155,7 @@ export class Passkeys {
       const order = new Map(allow.map((c) => [c.id, this.decoy.hex(`order:${c.id}`)]));
       allow.sort((a, b) => (order.get(a.id)! < order.get(b.id)! ? -1 : 1));
     }
-    const options = await generateAuthenticationOptions({ rpID: this.cfg.rpId, allowCredentials: allow, userVerification: "preferred" });
+    const options = await generateAuthenticationOptions({ rpID: this.cfg.rpId, allowCredentials: allow, userVerification: "required" });
     return { challengeId: await this.saveChallenge("passkey-login", principalId, options.challenge), options };
   }
 
@@ -161,7 +180,7 @@ export class Passkeys {
         expectedOrigin: this.cfg.origins,
         expectedRPID: this.cfg.rpId,
         credential: { id: pk.id, publicKey: new Uint8Array(pk.public_key), counter: Number(pk.counter), transports: pk.transports as AuthenticatorTransportFuture[] },
-        requireUserVerification: false,
+        requireUserVerification: true,
       });
     } catch {
       return null;

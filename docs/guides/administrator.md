@@ -50,6 +50,8 @@ If the person belongs to only one team, that team is preselected. If they belong
 
 A script or edge device signs in with a private key: Ed25519, ECDSA P-256, or a certificate from the company CA. Register the user's public key on the server (`POST /api/admin/principals/<id>/public-keys`). The console lists registered keys under **Signing keys**.
 
+A session opened with a key that an administrator registered does not read the user's "personal" content and cannot add passkeys or keys. To remove the limit, the user signs in another way and registers the same key from their own account (`POST /api/me/public-keys`).
+
 The client signs the message `cb-auth-v2|<origin>|<username>|<nonce>|<ts>`. The origin is the scheme, host, and port of the server URL, for example `https://brain.company.local`. The client takes the origin from its own configuration, never from the server. The server accepts only the origin in `PUBLIC_URL` and origins listed in `WEBAUTHN_EXTRA_ORIGINS`. This ensures a signature is valid only for the exact server the client intends to reach.
 
 From the command line, pass the server's public URL:

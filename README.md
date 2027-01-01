@@ -262,7 +262,7 @@ Create a real administrator from scratch (instead of the demo seed):
 
 ```bash
 npm run cb -- admin create <username> --name "First Last"
-npm run cb -- enroll <activation-code>
+npm run cb -- enroll   # asks for the activation code
 npm start
 ```
 

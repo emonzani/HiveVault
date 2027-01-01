@@ -100,7 +100,7 @@ describe("request bodies", () => {
 
   it("reads only a small body on the login routes", async () => {
     const a = await app();
-    const res = await a.inject({ method: "POST", url: "/api/auth/login/totp", payload: { username: "a".repeat(100_000), code: "000000" } });
+    const res = await a.inject({ method: "POST", url: "/api/auth/login/totp", payload: { username: "a".repeat(17_000), code: "000000" } });
     expect(res.statusCode).toBe(413);
   });
 });

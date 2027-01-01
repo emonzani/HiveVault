@@ -137,6 +137,12 @@ export class Access {
       // the key never reaches more than its user: the administration API neither
       if (owner.role !== "admin") empty.isAdmin = false;
       const o = await this.context(owner);
+      // a grant of the key gives at most what the user has now: it ends when the user loses the vault
+      for (const [id, p] of have) {
+        const users = o.vaults.get(id);
+        if (!users) have.delete(id);
+        else if (LEVEL[users] < LEVEL[p]) have.set(id, users);
+      }
       for (const [id, p] of o.vaults) if (!own.has(id)) inherited.add(id), raise(id, p);
       clearance = Math.min(clearance, owner.clearance);
     }

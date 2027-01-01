@@ -1,7 +1,8 @@
 // HiveVault command line: `npm run cb -- <command>`.
 //
 //   admin create <username> [--name "Nome Cognome"]   first administrator (only when there is none)
-//   enroll <code>                                     TOTP setup in the terminal (QR code + recovery codes)
+//   enroll                                            TOTP setup in the terminal (QR code + recovery codes); asks for the
+//                                                     activation code, which never goes on the command line
 //   key gen [--type ed25519|p256] [--out <dir>]       key pair for the challenge login
 //   login --user <username> --key <private.pem> [--url <server>]   challenge login, prints a session token
 //   api create <name> --scopes <a,b> [--clearance 0-3] [--user <username>]   API account and its key (bound
@@ -18,6 +19,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
+import { Writable } from "node:stream";
 import QRCode from "qrcode";
 import { copyFsToS3, createS3Client, FsBlobStore, loadBlobConfig, loadMasterKey, S3BlobStore } from "@cb/blobs";
 import { EgressGuard } from "@cb/shared";
@@ -37,7 +39,7 @@ const cfg = loadServerConfig();
 function usage(): never {
   console.log(`Uso:
   npm run cb -- admin create <username> [--name "Nome Cognome"]
-  npm run cb -- enroll <codice>
+  npm run cb -- enroll   (chiede il codice di attivazione)
   npm run cb -- key gen [--type ed25519|p256] [--out <cartella>]
   npm run cb -- login --user <username> --key <chiave-privata.pem> [--url ${cfg.publicUrl}]
   npm run cb -- api create <nome> --scopes ${SCOPES.join(",")} [--clearance 0-3] [--user <utente>]   (stampa solo la chiave; --user lega la chiave ai permessi di un utente)
@@ -48,10 +50,15 @@ function usage(): never {
   process.exit(2);
 }
 
-async function ask(q: string): Promise<string> {
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
+/** `hidden`: what is typed does not appear on the screen. */
+async function ask(q: string, hidden = false): Promise<string> {
+  const silent = new Writable({ write: (_chunk, _enc, done) => done() });
+  const rl = createInterface({ input: process.stdin, output: hidden ? silent : process.stdout, terminal: process.stdin.isTTY });
   try {
-    return (await rl.question(q)).trim();
+    if (hidden) process.stdout.write(q);
+    const answer = (await rl.question(hidden ? "" : q)).trim();
+    if (hidden) process.stdout.write("\n");
+    return answer;
   } finally {
     rl.close();
   }
@@ -85,7 +92,7 @@ try {
       const r = await s.auth.bootstrapAdmin(username, flag("name") ?? username);
       console.log(`\nAmministratore "${r.principal.name}" creato.`);
       console.log(`Codice di attivazione (valido fino a ${r.enrollment.expiresAt.toLocaleString("it-IT")}):\n\n    ${r.enrollment.code}\n`);
-      console.log(`Completa l'attivazione con:  npm run cb -- enroll ${r.enrollment.code}`);
+      console.log(`Completa l'attivazione con:  npm run cb -- enroll   (ti chiede il codice)`);
     } finally {
       await s.stop();
     }
@@ -109,7 +116,9 @@ try {
       await s.stop();
     }
   } else if (cmd === "enroll") {
-    const code = sub;
+    // the command line of a process is visible to every user of the machine
+    if (sub) throw new Error("il codice di attivazione non va sulla riga di comando: avvia `npm run cb -- enroll` e scrivilo quando viene chiesto.");
+    const code = await ask("Codice di attivazione (non viene mostrato): ", true);
     if (!code) usage();
     const s = await createServices(cfg, { models: false });
     try {

@@ -319,7 +319,7 @@ export function adminRoutes(app: FastifyInstance, auth: AuthService, vaults: Vau
     async (req, reply) => {
       const a = requireAction(req, "admin.users");
       if (!(await auth.principals.get(req.params.id))) throw new AuthError("not_found", "Account non trovato.");
-      const k = await auth.signature.addKey(req.params.id, req.body.pem, req.body.name, a.session?.id);
+      const k = await auth.signature.addKey(req.params.id, req.body.pem, req.body.name, a.session?.id, a.principal.id);
       await audit(req, "admin.key.add", req.params.id, { keyId: k.id, kind: k.kind, fingerprint: k.fingerprint });
       return reply.status(201).send(k);
     },

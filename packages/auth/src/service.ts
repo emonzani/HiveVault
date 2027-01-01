@@ -5,6 +5,7 @@
 import { BlockList, isIP } from "node:net";
 import type { AuthenticationResponseJSON } from "@simplewebauthn/server";
 import type { Sql } from "@cb/db";
+import { createLogger } from "@cb/shared";
 import { AuditLog } from "./audit.ts";
 import { Access, type AccessContext } from "./authz.ts";
 import { ApiKeys, TotpCredentials } from "./credentials.ts";
@@ -15,6 +16,8 @@ import { Passkeys, type WebAuthnConfig } from "./passkeys.ts";
 import { isUsable, Principals, type PrincipalRow } from "./principals.ts";
 import { Sessions, type LoginMethod, type SessionInfo, type SessionOptions } from "./sessions.ts";
 import { SignatureLogin } from "./signature.ts";
+
+const log = createLogger("auth");
 
 export interface AuthConfig {
   masterKey: Buffer;
@@ -87,38 +90,40 @@ export class AuthService {
   // ---------------------------------------------------------------------------
   // Logins
   // ---------------------------------------------------------------------------
-  private async guard(username: string, method: LoginMethod, meta: RequestMeta, verify: (p: PrincipalRow) => Promise<boolean>): Promise<LoginResult> {
+  private async guard(username: string, method: LoginMethod, meta: RequestMeta, verify: (p: PrincipalRow) => Promise<boolean | "delegated">): Promise<LoginResult> {
     const name = username.trim().toLowerCase();
     // Check and reservation are one atomic step per username: concurrent attempts each see
     // the ones before them, so no more than the threshold reach verification.
-    const lock = await this.lockout.reserve(name, meta.ip);
+    const lock = await this.lockout.reserve(name, meta.ip, method !== "totp");
     if (lock.locked) {
-      await this.audit.writeNow({ action: `login.${method}`, resource: name, outcome: "denied", ip: meta.ip, userAgent: meta.userAgent, data: { reason: "locked" } });
-      throw new AuthError("locked", `Troppi tentativi non riusciti. Riprova tra ${Math.ceil(lock.retryAfterMs / 60_000)} minuti.`, lock.retryAfterMs);
+      await this.audit.writeNow({ action: `login.${method}`, resource: name, outcome: "denied", ip: meta.ip, userAgent: meta.userAgent, data: { reason: lock.global ? "global" : "locked" } });
+      if (lock.global) log.warn("many failed logins on different names: sign-in with a code is slowed down", { lastHour: lock.failures });
+      const other = method === "totp" ? " Puoi entrare subito con una passkey o un codice di recupero." : "";
+      throw new AuthError("locked", `Troppi tentativi non riusciti. Riprova tra ${Math.ceil(lock.retryAfterMs / 60_000)} minuti.${other}`, lock.retryAfterMs);
     }
     let p: PrincipalRow | undefined;
-    let ok: boolean;
+    let result: boolean | "delegated" = false;
     try {
       p = await this.principals.getByName(name);
-      ok = !!p && p.kind === "user" && isUsable(p) && (await verify(p));
+      if (p && p.kind === "user" && isUsable(p)) result = await verify(p);
     } catch (e) {
       // an error (not a wrong credential) is not recorded as a failure, as before the reservation
       await this.lockout.release(lock.id).catch(() => {});
       throw e;
     }
-    if (!ok) {
+    if (!result) {
       await this.lockout.fail(name, meta.ip, lock.id);
       await this.audit.writeNow({ principalId: p?.id ?? null, action: `login.${method}`, resource: name, outcome: "denied", ip: meta.ip, userAgent: meta.userAgent });
       throw new AuthError("invalid_credentials", LOGIN_FAILED);
     }
-    return this.open(p!, method, meta, lock.ownIp);
+    return this.open(p!, method, meta, lock.ownIp, result === "delegated");
   }
 
   /** `ownIp`: the name stays locked for the other addresses, or every login would give an attacker new attempts. */
-  private async open(p: PrincipalRow, method: LoginMethod, meta: RequestMeta, ownIp = false): Promise<LoginResult> {
+  private async open(p: PrincipalRow, method: LoginMethod, meta: RequestMeta, ownIp = false, delegated = false): Promise<LoginResult> {
     await this.lockout.clear(p.name, ownIp ? meta.ip : null);
-    const session = await this.sessions.create(p.id, method, meta);
-    await this.audit.writeNow({ principalId: p.id, action: `login.${method}`, resource: p.name, ip: meta.ip, userAgent: meta.userAgent });
+    const session = await this.sessions.create(p.id, method, meta, delegated);
+    await this.audit.writeNow({ principalId: p.id, action: `login.${method}`, resource: p.name, ip: meta.ip, userAgent: meta.userAgent, ...(delegated ? { data: { delegated } } : {}) });
     return { principal: p, session };
   }
 
@@ -139,7 +144,7 @@ export class AuthService {
     return this.guard(input.username, "signature", meta, async (p) => {
       const r = await this.signature.verify(input);
       if (!r) return false;
-      if (!("refused" in r)) return r.principalId === p.id;
+      if (!("refused" in r)) return r.principalId === p.id && (r.delegated ? "delegated" : true);
       if (r.ownerId !== p.id) return false;
       const outdated = r.refused === "outdated";
       await this.audit.writeNow({
@@ -231,7 +236,10 @@ export class AuthService {
     if (input.sessionToken) {
       const r = await this.sessions.resolve(input.sessionToken);
       if (!r) return null;
-      return { principal: r.principal, ctx: await this.access.context(r.principal), via: "session", session: r.session };
+      const ctx = await this.access.context(r.principal);
+      // a key added by an administrator does not open the "personale" content of the person
+      if (r.session.delegated) ctx.personal = [];
+      return { principal: r.principal, ctx, via: "session", session: r.session };
     }
     return null;
   }

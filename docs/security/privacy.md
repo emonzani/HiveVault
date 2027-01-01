@@ -131,6 +131,7 @@ The software protects data inside the application and database. Certain people c
 
 - Anyone with OS root access, database superuser access, or the master key (`data/.master-key`) can read all data — including "personal" content — and disable audit triggers. Keep this group as small as possible, formally appoint them as system administrators, and ship the application log containing the audit chain head off-server.
 - An administrator can reset a user's credentials and sign in as that user. The action is logged in the audit log and locks out the real user, who discovers it on their next login attempt. Prohibit this in internal policy except at the user's explicit request.
+- A signing key that an administrator registers for a user does not open the user's "personal" content.
 - Backups also contain "personal" content, encrypted with the same keys.
 - The system does not automatically detect personal data inside uploaded documents: the person uploading chooses the classification.
 

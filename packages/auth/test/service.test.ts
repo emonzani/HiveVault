@@ -6,7 +6,7 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import type { Sql } from "@cb/db";
 import { setupTestDb } from "@cb/db/testing";
 import { ulid } from "@cb/shared";
-import { Access, apiCap, AuthError, AuthService, base32Decode, ipAllowed, requireLiveSession, sha256hex, signLogin, totp } from "../src/index.ts";
+import { Access, apiCap, AuthError, AuthService, base32Decode, ipAllowed, Lockout, requireLiveSession, sha256hex, signLogin, totp } from "../src/index.ts";
 import { SoftAuthenticator } from "./soft-authenticator.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -79,6 +79,30 @@ describe("TOTP login", () => {
     // the known address has its own limit
     for (let i = 0; i < 5; i++) await auth!.loginTotp(p.name, "000000", home).catch(() => {});
     expect(((await auth!.loginTotp(p.name, "000000", home).catch((e) => e)) as AuthError).code).toBe("locked");
+  });
+
+  db()("a locked name still opens with a recovery code, and wrong ones are counted per address", async () => {
+    const { p, recovery } = await enrolledUser();
+    for (let i = 0; i < 5; i++) await auth!.loginTotp(p.name, "000000", { ip: "10.3.0.1" }).catch(() => {});
+    const locked = (await auth!.loginTotp(p.name, "000000", { ip: "10.3.0.2" }).catch((e) => e)) as AuthError;
+    expect(locked.code).toBe("locked");
+    expect(locked.message).toContain("codice di recupero");
+    expect((await auth!.loginRecovery(p.name, recovery[0]!, { ip: "10.3.0.2" })).principal.id).toBe(p.id);
+    for (let i = 0; i < 5; i++) await auth!.loginRecovery(p.name, "aaaa-aaaa", { ip: "10.3.0.4" }).catch(() => {});
+    expect(((await auth!.loginRecovery(p.name, recovery[1]!, { ip: "10.3.0.4" }).catch((e) => e)) as AuthError).code).toBe("locked");
+  });
+
+  db()("failures spread over many names slow down the addresses not known for a name", async () => {
+    const { p } = await enrolledUser();
+    await auth!.audit.writeNow({ principalId: p.id, action: "login.totp", resource: p.name, ip: "10.4.0.1" });
+    const limit = new Lockout(sql!, { globalThreshold: 50 });
+    const few = new Lockout(sql!, { globalThreshold: 6 });
+    for (let i = 0; i < 6; i++) await limit.fail(`molti-${run}-${i}`, "10.4.0.9");
+    const s = await few.check(p.name, "10.4.0.2");
+    expect(s).toMatchObject({ locked: true, global: true });
+    expect(s.retryAfterMs).toBeGreaterThan(0);
+    expect((await few.check(p.name, "10.4.0.1")).locked).toBe(false);
+    await sql!`delete from auth_failures where username like ${`molti-${run}-%`}`;
   });
 
   db()("concurrent wrong codes: only the first 5 reach verification, the rest are locked", async () => {
@@ -360,6 +384,46 @@ describe("passkeys", () => {
     expect(await auth!.passkeys.list(p.id)).toEqual([]);
   });
 
+  db()("refuses a passkey that does not verify the person, and attestations with certificates", async () => {
+    const { p } = await enrolledUser();
+    const o = await auth!.passkeys.registrationOptions(p);
+    expect(o.options.authenticatorSelection?.userVerification).toBe("required");
+    const noPin = new SoftAuthenticator(ORIGIN, "localhost", { verifiesUser: false });
+    await expect(auth!.passkeys.verifyRegistration(p.id, o.challengeId, noPin.register(o.options))).rejects.toMatchObject({ code: "invalid_request" });
+    const fetched = vi.spyOn(globalThis, "fetch");
+    for (const fmt of ["packed", "android-key", "fido-u2f", "tpm"]) {
+      const r = await auth!.passkeys.registrationOptions(p);
+      await expect(auth!.passkeys.verifyRegistration(p.id, r.challengeId, new SoftAuthenticator(ORIGIN, "localhost", { fmt }).register(r.options))).rejects.toMatchObject({ code: "invalid_request" });
+    }
+    expect(fetched).not.toHaveBeenCalled();
+    fetched.mockRestore();
+    expect(await auth!.passkeys.list(p.id)).toEqual([]);
+  });
+
+  db()("a key added by somebody else opens no personal content and adds no credential, until the person confirms it", async () => {
+    const { p, secret } = await enrolledUser();
+    const admin = (await enrolledUser("admin")).p;
+    const vault = ulid();
+    await sql!`insert into vaults (id, kind, slug, name, owner, chunks_partition) values (${vault}, 'cell', ${`pers-${run}`}, 'Personale', ${`user:${p.id}`}, ${`chunks_pers_${run}`})`;
+    const kp = generateKeyPairSync("ed25519");
+    const pem = kp.publicKey.export({ type: "spki", format: "pem" }).toString();
+    await auth!.signature.addKey(p.id, pem, "Aggiunta", undefined, admin.id);
+    const enter = async () => {
+      const ch = await auth!.signature.challenge(p.name);
+      const r = await auth!.loginSignature({ username: p.name, challengeId: ch.challengeId, ...signLogin(kp.privateKey.export({ type: "pkcs8", format: "pem" }).toString(), ORIGIN, p.name, ch.nonce) });
+      return { id: sha256hex(r.session.token), a: (await auth!.authenticate({ sessionToken: r.session.token }))! };
+    };
+    const first = await enter();
+    expect(first.a.ctx.personal).toEqual([]);
+    const other = generateKeyPairSync("ed25519").publicKey.export({ type: "spki", format: "pem" }).toString();
+    await expect(auth!.signature.addKey(p.id, other, "Altra", first.id)).rejects.toMatchObject({ code: "forbidden" });
+    await expect(auth!.signature.addKey(p.id, pem, "Stessa", first.id)).rejects.toMatchObject({ code: "forbidden" });
+    const own = await auth!.loginTotp(p.name, totp(secret, Date.now() + 30_000));
+    await auth!.signature.addKey(p.id, pem, "Confermata", sha256hex(own.session.token));
+    expect((await enter()).a.ctx.personal).toEqual([vault]);
+    await expect(auth!.signature.addKey(admin.id, pem)).rejects.toMatchObject({ code: "conflict" });
+  });
+
   db()("registers a passkey and logs in with it, with and without username", async () => {
     const { p } = await enrolledUser();
     const device = new SoftAuthenticator(ORIGIN, "localhost");
@@ -427,6 +491,12 @@ describe("authorization", () => {
     expect(Access.toReader(await auth!.access.context(agent)).vaults).toEqual([]);
     const reader = await auth!.principals.createApiAccount({ name: `agent-r-${run}`, scopes: ["read", "projects"], userId: member.id });
     expect(Access.toReader(await auth!.access.context(reader)).vaults).toEqual([v1!.id]);
+    // a grant of its own gives no more than the member has now, and ends with the access of the member
+    await auth!.access.grant(reader.id, v1!.id, "curate", null);
+    await auth!.access.grant(reader.id, v2!.id, "read", null);
+    expect(Access.toReader(await auth!.access.context(reader)).vaults).toEqual([v1!.id]);
+    await sql!`delete from vault_grants where vault_id = ${v1!.id} and principal_id <> ${reader.id}`;
+    expect(Access.toReader(await auth!.access.context(reader)).vaults).toEqual([]);
   });
 
   it("the projects scope writes project vaults and gives nothing elsewhere without read", () => {

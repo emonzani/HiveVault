@@ -52,12 +52,12 @@ There are no passwords: users sign in with TOTP (RFC 6238), passkeys (WebAuthn),
 | Requirement | Status | Evidence |
 |---|---|---|
 | 2.1 Passwords | N/A | Passwordless architecture |
-| 2.2.1 Brute-force protection | OK | Progressive lockout per username in Postgres: 5 failures in 24 h → 15 min, then 30 min, doubling up to 24 h (`lockout.ts`); an address the person signed in from during the last 30 days is locked only by its own failures; per-IP rate limiting on login routes (`LOGIN_RATE_LIMIT_PER_MIN`) |
+| 2.2.1 Brute-force protection | OK | Progressive lockout per username in Postgres: 5 failures in 24 h → 15 min, then 30 min, doubling up to 24 h (`lockout.ts`); an address the person signed in from during the last 30 days is locked only by its own failures; recovery codes, signatures, and passkeys still work while the name is locked; 50 failures in one hour across all names slow down code sign-in from unknown addresses; per-IP rate limiting on login routes (`LOGIN_RATE_LIMIT_PER_MIN`) |
 | 2.2.3 Security event logging | OK | Every login, failure, reset, and credential change is written immediately to the audit log (Invariant 11) |
 | 2.5.4 No shared or default accounts | OK | First administrator created via CLI (`cb admin create`); no default accounts |
 | 2.5.6 Secure recovery | OK | 10 single-use recovery codes stored as hashes; a reset requires an administrator, closes all sessions and removes passkeys, signing keys and the linked Mattermost account |
 | 2.7/2.8 One-time codes (TOTP) | OK | ±1 time step window; each code is single-use (`lastStep`, `totp.ts`); secret encrypted with AES-256-GCM |
-| 2.9 Cryptographic authentication | OK | Passkeys verify origin and counter; signature login verifies a single-use random challenge |
+| 2.9 Cryptographic authentication | OK | Passkeys verify origin, counter, and the person (PIN or biometrics); signature login verifies a single-use random challenge |
 | 2.10 Service credentials | OK | 256-bit random API keys stored as SHA-256 hashes with constant-time comparison; expiry, IP allowlists, per-account rate limits; key shown once |
 
 ## V3 — Sessions

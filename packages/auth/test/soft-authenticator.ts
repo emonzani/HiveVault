@@ -19,6 +19,8 @@ export class SoftAuthenticator {
   constructor(
     readonly origin: string,
     readonly rpId: string,
+    /** What the device declares: the person was verified (PIN, fingerprint), and the attestation format. */
+    private readonly o: { verifiesUser?: boolean; fmt?: string } = {},
   ) {
     const kp = generateKeyPairSync("ec", { namedCurve: "P-256" });
     this.privateKey = kp.privateKey;
@@ -43,6 +45,7 @@ export class SoftAuthenticator {
   }
 
   private authData(flags: number, attested?: Uint8Array): Buffer {
+    if (this.o.verifiesUser === false) flags &= ~0x04;
     const count = Buffer.alloc(4);
     count.writeUInt32BE(this.counter);
     const parts = [sha256(this.rpId), Buffer.from([flags]), count];
@@ -57,7 +60,7 @@ export class SoftAuthenticator {
     idLen.writeUInt16BE(this.credentialId.length);
     const attested = Buffer.concat([Buffer.alloc(16), idLen, this.credentialId, Buffer.from(this.cosePublicKey())]);
     const authData = this.authData(0x45, attested); // UP | UV | AT
-    const attestationObject = isoCBOR.encode(new Map<string, unknown>([["fmt", "none"], ["attStmt", new Map()], ["authData", authData]]) as never);
+    const attestationObject = isoCBOR.encode(new Map<string, unknown>([["fmt", this.o.fmt ?? "none"], ["attStmt", this.o.fmt ? new Map([["x5c", [Buffer.from("x")]]]) : new Map()], ["authData", authData]]) as never);
     return {
       id: this.id,
       rawId: this.id,

@@ -34,7 +34,7 @@
     subject: string;
     predicate: string | null;
     pageId: string | null;
-    data: { title?: string; values?: Value[]; body?: string; before?: string; rationale?: string; by?: string; section?: string | null; a?: { id: string; title: string | null; tldr?: string; name?: string }; b?: { id: string; title: string | null; tldr?: string; name?: string }; similarity?: number; value?: string; confidence?: number; origin?: string; action?: string; subjects?: string[]; total?: number; pages?: { id: string; title: string; vaultName: string }[]; sources?: { id: string; name: string; vaultName: string }[]; reviewAfter?: string };
+    data: { title?: string; values?: Value[]; body?: string; before?: string; rationale?: string; by?: string; section?: string | null; a?: { id: string; title: string | null; tldr?: string; name?: string }; b?: { id: string; title: string | null; tldr?: string; name?: string }; similarity?: number; value?: string; confidence?: number; origin?: string; action?: string; name?: string; sourceId?: string; count?: number; subjects?: string[]; total?: number; pages?: { id: string; title: string; vaultName: string }[]; sources?: { id: string; name: string; vaultName: string }[]; reviewAfter?: string };
     status: string;
     resolution: Record<string, unknown> | null;
     resolvedAt: string | null;
@@ -194,6 +194,25 @@
                 <div class="row">
                   <Button size="sm" variant="danger" busy={busy === it.id} onclick={() => act(it, "resolve", {}, t("Pagine rimosse dall'alveare."))}>{t("Conferma la rimozione")}</Button>
                   <Button size="sm" variant="quiet" busy={busy === it.id} onclick={() => act(it, "dismiss", {}, t("Le pagine restano."))}>{t("Tieni le pagine")}</Button>
+                </div>
+              {/if}
+            {:else if it.kind === "mass_change" && it.data.action === "link"}
+              <p class="small">{t("Il nome «{name}» è un alias di questa pagina. Il ciclo notturno lo trasformerebbe in un collegamento in {n} pagine su {total}. Conferma solo se il nome indica sempre questa pagina.", { name: it.data.name ?? "", n: it.data.count ?? 0, total: it.data.total ?? 0 })}</p>
+              {#if status === "open"}
+                <div class="row">
+                  <Button size="sm" busy={busy === it.id} onclick={() => act(it, "resolve", {}, t("I collegamenti arrivano con il prossimo ciclo."))}>{t("Aggiungi i collegamenti")}</Button>
+                  <Button size="sm" variant="quiet" busy={busy === it.id} onclick={() => act(it, "dismiss", {}, t("Il nome non viene collegato."))}>{t("Non collegare")}</Button>
+                </div>
+              {/if}
+            {:else if it.kind === "lint" && (it.data.action === "retract" || it.data.action === "source_gone")}
+              <p class="small">
+                {#if it.data.action === "retract"}{t("Una persona ha chiesto di ritirare questo documento, ma lo citano {n} pagine che non può leggere. Se la richiesta è giusta, apri il documento e ritiralo.", { n: it.data.total ?? 0 })}
+                {:else}{t("Un documento citato da questa pagina non esiste più nel suo vault. Controlla le frasi che lo citano.")}{/if}
+              </p>
+              {#if status === "open"}
+                <div class="row">
+                  <Button size="sm" busy={busy === it.id} onclick={() => act(it, "resolve", {}, t("Segnato come verificato."))}>{t("Verificato")}</Button>
+                  <Button size="sm" variant="quiet" busy={busy === it.id} onclick={() => act(it, "dismiss", {}, t("Voce ignorata."))}>{t("Ignora")}</Button>
                 </div>
               {/if}
             {:else if it.kind === "rectification"}

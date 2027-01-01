@@ -176,7 +176,13 @@ describe("bulk import", () => {
     const [{ n }] = (await sql!`select count(*)::int as n from sources where vault_id = ${v.id} and origin = 'import' and path like 'sotto/%'`) as unknown as [{ n: number }];
     expect(n).toBe(1);
 
+    // the log names no folder of the server and has the level of the job
+    const logs = await sql!<{ title: string; c: number }[]>`select title, classification as c from vault_log where vault_id = ${v.id} and kind = 'import'`;
+    expect(logs.map((l) => l.c)).toEqual([job.classification]);
+    expect(logs[0]!.title).not.toContain(share);
+
     // rescan: one changed file and one new file are the only ones read again
+    await sql!`update sources set classification = 3 where vault_id = ${v.id} and path = 'md/nota-1.md'`;
     await writeFile(path.join(share, "md", "nota-1.md"), "# Nota cambiata\n\nNuovo contenuto " + run);
     await utimes(path.join(share, "md", "nota-1.md"), new Date(), new Date(Date.now() + 5000));
     await writeFile(path.join(share, "nuovo.txt"), "File aggiunto dopo " + run);
@@ -187,6 +193,8 @@ describe("bulk import", () => {
       where f.job_id = ${job.id} and s.created_at > ${done.finishedAt!}`;
     expect(changed.map((c) => c.rel_path).sort()).toEqual(["md/nota-1.md", "nuovo.txt"]);
     expect(again.stats.scanned).toBe(28);
+    // a level somebody raised stays on the changed file
+    expect([...(await sql!`select distinct classification as c from sources where vault_id = ${v.id} and path = 'md/nota-1.md'`)]).toEqual([{ c: 3 }]);
     await waitIngest(v.id);
   }, 120_000);
 

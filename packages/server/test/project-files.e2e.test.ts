@@ -85,7 +85,9 @@ describe("repository files of a project vault", () => {
 
     // a new version replaces the old source
     await idle(v.id);
+    await sql!`update sources set classification = 2 where id = ${w1.json().sourceId}`; // raised by an administrator
     const w2 = await call("PUT", url, { path: "docs/guida.md", content: b64("# Guida\n\nSeconda versione.\n") });
+    expect((await sql!`select classification as c from sources where id = ${w2.json().sourceId}`)[0]).toEqual({ c: 2 });
     expect(w2.json()).toMatchObject({ created: true, removed: 1 });
     const files = (await call("GET", url)).json().files;
     expect(files).toHaveLength(1);

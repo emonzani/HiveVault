@@ -259,7 +259,7 @@ export function sourceRoutes(app: FastifyInstance, sql: Sql, auth: AuthService, 
     async (req, reply) => {
       const { a, vaultId } = await owned(req, req.params.id);
       let refused: unknown = null;
-      const r = await ingest.retract(req.params.id, { confirm: req.body?.confirm === true, by: a.principal.id }).catch((e) => {
+      const r = await ingest.retract(req.params.id, { confirm: req.body?.confirm === true, by: a.principal.id, reader: Access.toReader(a.ctx, [vaultId]) }).catch((e) => {
         refused = e;
         return null;
       });

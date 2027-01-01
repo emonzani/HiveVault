@@ -61,6 +61,13 @@ export interface NewSource {
 /** A new or known source; `source: null` is a known source the caller may not read. */
 export type CreatedSource = { source: Source; created: boolean } | { source: null; created: false };
 
+/** Parsers of email files. */
+export const EMAIL_PARSERS = new Set(["eml", "msg", "mbox", "pst"]);
+/** Lowest classification of an email and of its attachments: riservato. */
+export const EMAIL_MIN_CLASSIFICATION = 2;
+/** Files of mail programs by name: the level is set before the first read of the content. */
+const MAIL_FILE = /\.(?:eml|msg|mbox|pst|ost)$/i;
+
 /** Max nesting of attachments (an email with a ZIP with an email with ...). */
 export const MAX_DEPTH = 4;
 /** Most that one uploaded file may become (archives, mailboxes, attachments, at every level): files and bytes. */
@@ -86,12 +93,15 @@ export class SourceStore {
   async create(data: Readable | Buffer, s: NewSource, reader: Principal | "system"): Promise<CreatedSource> {
     const [vault] = await this.sql<{ dc: number; owner: string | null }[]>`select default_classification as dc, owner from vaults where id = ${s.vaultId}`;
     if (!vault) throw new Error(`vault ${s.vaultId} not found`);
-    if ((s.classification ?? vault.dc) === PERSONAL && !isPersonalOwner(vault.owner)) throw new PersonalClassificationError();
+    const asked = s.classification ?? vault.dc;
+    // from the first moment: until the parser runs, or when it fails, the original can be downloaded
+    const classification = MAIL_FILE.test(s.name) ? Math.max(asked, EMAIL_MIN_CLASSIFICATION) : asked;
+    if (classification === PERSONAL && !isPersonalOwner(vault.owner)) throw new PersonalClassificationError();
     const put = await this.blobs.put(s.vaultId, data);
     const insert = () => this.sql<Source[]>`
       insert into sources (id, vault_id, sha256, name, mime, size, origin, path, parent_id, classification, priority, compile, created_by, meta)
       values (${newId("src")}, ${s.vaultId}, ${put.sha256}, ${s.name.slice(0, 500)}, 'application/octet-stream', ${put.size}, ${s.origin},
-              ${s.path ?? null}, ${s.parentId ?? null}, ${s.classification ?? vault.dc}, ${s.priority ?? 1}, ${s.compile ?? false},
+              ${s.path ?? null}, ${s.parentId ?? null}, ${classification}, ${s.priority ?? 1}, ${s.compile ?? false},
               ${s.createdBy ?? null}, ${this.sql.json((s.meta ?? {}) as never)})
       on conflict (vault_id, sha256) do nothing
       returning ${this.sql.unsafe(COLS)}`;
@@ -122,6 +132,18 @@ export class SourceStore {
     const adopted = s.origin === "upload" && (existing!.origin === "import" || existing!.origin === "connector");
     if (adopted) await this.sql`update sources set origin = 'upload' where id = ${existing!.id}`;
     return { source: { ...existing!, compile: existing!.compile || !!s.compile, origin: adopted ? "upload" : existing!.origin }, created: false };
+  }
+
+  /**
+   * The level of a new version of a document: the one of its job (null: the default of the vault), and
+   * never below the version it replaces, which somebody can have raised.
+   */
+  async levelOver(vaultId: string, level: number | null | undefined, previous: string[]): Promise<number | undefined> {
+    if (!previous.length) return level ?? undefined;
+    const [r] = await this.sql<{ dc: number; prev: number | null }[]>`
+      select default_classification as dc, (select max(classification) from sources where vault_id = ${vaultId} and id = any(${previous})) as prev
+      from vaults where id = ${vaultId}`;
+    return Math.max(level ?? r?.dc ?? 0, r?.prev ?? 0);
   }
 
   async get(id: string): Promise<Source | undefined> {
@@ -290,7 +312,7 @@ export class SourceStore {
   }
 
   /** A row of the vault timeline; `classification`: of what the title names (readers see only what they may). */
-  async log(vaultId: string, kind: string, title: string, ref: string | null, data?: Record<string, unknown>, classification = 0): Promise<void> {
+  async log(vaultId: string, kind: string, title: string, ref: string | null, data: Record<string, unknown> | undefined, classification: number): Promise<void> {
     await this.sql`
       insert into vault_log (vault_id, kind, title, ref, data, classification)
       values (${vaultId}, ${kind}, ${title.slice(0, 300)}, ${ref}, ${data ? this.sql.json(data as never) : null}, ${classification})`;

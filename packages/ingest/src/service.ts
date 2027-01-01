@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import type { Readable } from "node:stream";
 import { CheckpointStore, isMassChange, PageStore, PageVersionError, PERSONAL, withReader, type Page, type Principal, type SearchHit } from "@cb/brain";
 import type { Sql } from "@cb/db";
+import { claimHash, upsertCuratorItem } from "@cb/hive";
 import type { EgressGuard } from "@cb/shared";
 import { createLogger } from "@cb/shared";
 import type { SubmitOptions, TaskEngine } from "@cb/tasks";
@@ -55,11 +56,12 @@ export interface CompileQueue {
 
 /**
  * A source that cannot be changed now: `busy` (a worker runs on it), `cited` (by other pages),
- * `duplicate` (the new content is a source the caller may not read).
+ * `duplicate` (the new content is a source the caller may not read), `review` (a retraction that
+ * would change pages the caller may not read: it is in the curator queue).
  */
 export class SourceError extends Error {
   constructor(
-    readonly code: "busy" | "cited" | "not_link" | "duplicate" | "mass_change" | "foreign",
+    readonly code: "busy" | "cited" | "not_link" | "duplicate" | "mass_change" | "review",
     message: string,
   ) {
     super(message);
@@ -254,7 +256,7 @@ export class IngestService {
     const old = await this.store.get(sourceId);
     if (!old) throw new Error("source not found");
     if (old.origin !== "link") throw new SourceError("not_link", "Solo i documenti aggiunti da un link hanno un indirizzo da cambiare.");
-    await this.removable([old.id], reader);
+    await this.removable(old.vaultId, [old.id], reader);
     const r = await this.link(old.vaultId, url, by, reader, { classification: old.classification, compile: old.compile });
     // the new address gives the content of a source the caller may not read: the old link stays
     if (!r.source) throw new SourceError("duplicate", "Il contenuto di quel link è già nel vault. Il link resta com'era.");
@@ -272,14 +274,15 @@ export class IngestService {
 
   /**
    * Refuses when a worker runs on one of the sources or another page cites them. The refusal
-   * names only the pages `reader` may read; the others are counted.
+   * names only the pages `reader` may read; the others are counted. Pages of other vaults do not
+   * count: whoever can only read a document must not be able to keep it there.
    */
-  private async removable(ids: string[], reader: Principal | "system"): Promise<{ compiled: string[] }> {
+  private async removable(vaultId: string, ids: string[], reader: Principal | "system"): Promise<{ compiled: string[] }> {
     await this.notBusy(ids);
     const compiled = (await this.sql<{ p: string }[]>`select compiled_page as p from sources where id = any(${ids}) and compiled_page is not null`).map((r) => r.p);
     const cites = await this.sql<{ id: string; title: string }[]>`
       select id, title from pages
-      where id <> all(${compiled}) and body like any(${ids.map((id) => `%^[${id}%`)})
+      where vault_id = ${vaultId} and id <> all(${compiled}) and body like any(${ids.map((id) => `%^[${id}%`)})
       order by title`;
     if (cites.length) {
       const readable = reader === "system" ? null : new Set((await withReader(this.sql, reader, (tx) => tx<{ id: string }[]>`select id from pages where id = any(${cites.map((c) => c.id)})`)).map((r) => r.id));
@@ -299,7 +302,8 @@ export class IngestService {
     const src = await this.store.get(sourceId);
     if (!src) throw new Error("source not found");
     const ids = await this.tree(sourceId);
-    const { compiled } = await this.removable(ids, reader);
+    const { compiled } = await this.removable(src.vaultId, ids, reader);
+    await this.tellElsewhere(src.vaultId, ids);
     const r = await this.drop(src, ids, compiled);
     await this.store.log(src.vaultId, "delete", `Eliminato: ${src.title ?? src.name}`, src.id, r, src.classification);
     log.info("source removed", { source: src.id, ...r });
@@ -316,21 +320,31 @@ export class IngestService {
    *
    * A retraction that would rewrite or delete more than a fifth of the vault (`isMassChange`)
    * needs `confirm` (SourceError "mass_change"); confirmed, it first saves a checkpoint.
+   *
+   * Only pages of the vault of the source change. A page of another vault keeps its text, and its
+   * curators are told that the document is gone. When `reader` may not read one of the pages to
+   * change, nothing changes: the request goes to the curators who can read them ("review").
    */
-  async retract(sourceId: string, o: { confirm?: boolean; by?: string | null } = {}): Promise<RetractResult> {
+  async retract(sourceId: string, o: { confirm?: boolean; by?: string | null; reader?: Principal | "system" } = {}): Promise<RetractResult> {
     const src = await this.store.get(sourceId);
     if (!src) throw new Error("source not found");
     const ids = await this.tree(sourceId);
     await this.notBusy(ids);
     const compiled = (await this.sql<{ p: string }[]>`select compiled_page as p from sources where id = any(${ids}) and compiled_page is not null`).map((r) => r.p);
-    const citing = await this.sql<{ id: string; vaultId: string }[]>`
-      select id, vault_id as "vaultId" from pages
-      where id <> all(${compiled}) and body like any(${ids.map((id) => `%^[${id}%`)})
+    const reader = o.reader ?? "system";
+    const citing = await this.sql<{ id: string; classification: number }[]>`
+      select id, classification from pages
+      where vault_id = ${src.vaultId} and id <> all(${compiled}) and body like any(${ids.map((id) => `%^[${id}%`)})
         and not (frontmatter ? 'hive_subject') and path not like '\\_inbox/%'
       order by id`;
-    // a retraction changes only the vault of the source: who retracts may not write the others
-    if (citing.some((c) => c.vaultId !== src.vaultId)) {
-      throw new SourceError("foreign", "Il documento è citato anche da pagine di altri vault: togli prima quelle citazioni.");
+    if (reader !== "system" && citing.length) {
+      const seen = new Set((await withReader(this.sql, reader, (tx) => tx<{ id: string }[]>`select id from pages where id = any(${citing.map((c) => c.id)})`)).map((r) => r.id));
+      const hidden = citing.filter((c) => !seen.has(c.id));
+      if (hidden.length) {
+        const name = (src.title ?? src.name).slice(0, 200);
+        await upsertCuratorItem(this.sql, src.vaultId, "lint", claimHash(`retract|${src.id}|${o.by ?? ""}`), name, null, { action: "retract", title: name, sourceId: src.id, total: hidden.length }, Math.max(src.classification, ...hidden.map((h) => h.classification)));
+        throw new SourceError("review", "Il documento è citato anche da pagine che non puoi leggere. La richiesta di ritiro è nella coda dei curatori di quelle pagine: il documento non è cambiato.");
+      }
     }
     const idSet = new Set(ids);
     const plan: { page: Page; body: string; remove: boolean; lines: number }[] = [];
@@ -388,11 +402,24 @@ export class IngestService {
     const versions = touched.length
       ? (await this.sql`delete from page_versions where page_id = any(${touched}) and body like any(${ids.map((id) => `%^[${id}%`)})`).count
       : 0;
+    await this.tellElsewhere(src.vaultId, ids);
     const r = await this.drop(src, ids, compiled);
     const result: RetractResult = { ...r, rewritten, deleted, lines, versions, checkpoint };
     await this.store.log(src.vaultId, "retract", `Ritirato: ${src.title ?? src.name}`, src.id, { ...result }, src.classification);
     log.info("source retracted", { source: src.id, ...result });
     return result;
+  }
+
+  /** Pages of other vaults that cite a source about to go: an item for the curators of each, without the name of the document. */
+  private async tellElsewhere(vaultId: string, ids: string[]): Promise<void> {
+    const pages = await this.sql<{ id: string; title: string; vaultId: string; classification: number }[]>`
+      select id, title, vault_id as "vaultId", classification from pages
+      where vault_id <> ${vaultId} and body like any(${ids.map((id) => `%^[${id}%`)})
+        and not (frontmatter ? 'hive_subject') and path not like '\\_inbox/%' order by id limit 500`;
+    for (const p of pages) {
+      const item = await upsertCuratorItem(this.sql, p.vaultId, "lint", claimHash(`source_gone|${ids[0]}|${p.id}`), p.title, null, { action: "source_gone", title: p.title }, p.classification);
+      await this.sql`update curator_items set page_id = ${p.id} where id = ${item.id}`;
+    }
   }
 
   private async notBusy(ids: string[]): Promise<void> {

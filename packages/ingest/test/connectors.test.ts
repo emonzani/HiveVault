@@ -13,7 +13,7 @@ import { setupTestDb } from "@cb/db/testing";
 import { parseFile } from "@cb/parsers";
 import { ulid } from "@cb/shared";
 import { TaskEngine } from "@cb/tasks";
-import { checkConnectorUrl, Compiler, ConnectorError, ConnectorService, davList, defineConnectorTask, defineIngestTask, smbTarget, smbUser, SourceStore, type FileShare, type MailClient, type MailMessage } from "../src/index.ts";
+import { checkConnectorUrl, Compiler, ConnectorError, ConnectorService, davGet, davList, defineConnectorTask, defineIngestTask, smbTarget, smbUser, SourceStore, type FileShare, type MailClient, type MailMessage } from "../src/index.ts";
 
 const sql: Sql | undefined = await setupTestDb();
 const run = ulid().slice(-6).toLowerCase();
@@ -236,6 +236,32 @@ it("a WebDAV address that cannot be decoded does not stop the listing", async ()
   expect(l.complete).toBe(false); // nothing is taken as deleted
 });
 
+it("a hostile WebDAV answer ends quickly and the password stays on the host of the connector", async () => {
+  const answer = (body: string) => (async () => new Response(body, { status: 207 })) as unknown as typeof fetch;
+  const t0 = Date.now();
+  await expect(davList("http://nas.azienda.lan/base/", "u", "p", { fetch: answer("<d:response>".repeat(90_000)) })).rejects.toThrow(/non valido/);
+  await expect(davList("http://nas.azienda.lan/base/", "u", "p", { fetch: answer("<d:href".repeat(150_000)) })).rejects.toThrow(/non valido/);
+  expect(Date.now() - t0).toBeLessThan(1000);
+  await expect(davList("http://nas.azienda.lan/base/", "u", "p", { fetch: answer("x".repeat(5000)), maxListing: 1000 })).rejects.toThrow("too_large");
+
+  // "//other:port/x" after the base: a path, never another host
+  const asked: string[] = [];
+  const fake = (async (u: URL | string) => {
+    asked.push(new URL(u).host);
+    const r = (href: string, inner: string) => `<d:response><d:href>${href}</d:href><d:propstat><d:prop>${inner}</d:prop></d:propstat></d:response>`;
+    return new Response(`<d:multistatus xmlns:d="DAV:">${r("http://nas.azienda.lan//127.0.0.1:9999/a.txt", "<d:resourcetype/>")}${r("http://nas.azienda.lan//127.0.0.1:9999/sub/", "<d:resourcetype><d:collection/></d:resourcetype>")}${r("http://altro.example/x.txt", "<d:resourcetype/>")}</d:multistatus>`, { status: 207 });
+  }) as unknown as typeof fetch;
+  const l = await davList("http://nas.azienda.lan/", "u", "p", { fetch: fake });
+  expect(l.files.every((f) => new URL(f.href).host === "nas.azienda.lan")).toBe(true);
+  await davGet("http://nas.azienda.lan/", l.files[0]!.href, "u", "p", 1e6, { fetch: fake });
+  expect(new Set(asked)).toEqual(new Set(["nas.azienda.lan"]));
+  await expect(davGet("http://nas.azienda.lan/", "//127.0.0.1:9999/a.txt", "u", "p", 1e6, { fetch: fake })).rejects.toThrow(/altro server/);
+
+  // the size is checked while the body arrives, whatever the header says
+  const endless = (async () => new Response(new ReadableStream({ pull: (c) => c.enqueue(new Uint8Array(65_536)) }))) as unknown as typeof fetch;
+  await expect(davGet("http://nas.azienda.lan/", "/f", "u", "p", 1e6, { fetch: endless })).rejects.toThrow("too_large");
+});
+
 describe("WebDAV connector", () => {
   it("lists a share recursively and stays below the base folder", async () => {
     files.clear();
@@ -261,6 +287,7 @@ describe("WebDAV connector", () => {
     const item = async (key: string) => (await sql!<{ source_id: string | null; status: string }[]>`select source_id, status from connector_items where connector_id = ${c.id} and key = ${key}`)[0]!;
     const before = await item("doc-0.md");
     const gone = await item("doc-1.md");
+    await sql!`update sources set classification = 3 where id = ${before.source_id}`; // raised by an administrator
     put("doc-0.md", `# Documento 0\n\nTesto rinnovato della prova ${run}.`, "v2-0");
     files.delete("/remote.php/dav/files/mario/Contratti/doc-1.md");
     t = Date.now();
@@ -268,6 +295,7 @@ describe("WebDAV connector", () => {
     s = await waitIdle(c.id, t);
     const after = await item("doc-0.md");
     expect(after.source_id).not.toBe(before.source_id);
+    expect((await store!.get(after.source_id!))!.classification).toBe(3);
     const [old] = await sql!<{ meta: { replacedBy?: string } }[]>`select meta from sources where id = ${before.source_id}`;
     expect(old!.meta.replacedBy).toBe(after.source_id);
     expect((await item("doc-1.md")).status).toBe("gone");

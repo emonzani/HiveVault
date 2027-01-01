@@ -14,12 +14,12 @@
 import { createHash } from "node:crypto";
 import type { EmbeddingIndexer, Principal } from "@cb/brain";
 import type { ParseResult } from "@cb/parsers";
-import { detectLang, UnsupportedFormatError } from "@cb/parsers";
+import { boundedMeta, detectLang, detectType, UnsupportedFormatError } from "@cb/parsers";
 import { createLogger, metrics } from "@cb/shared";
 import { writeSignature } from "@cb/hive";
 import { defineTask, type TaskDefinition } from "@cb/tasks";
 import type { Compiler } from "./compiler.ts";
-import { MAX_DEPTH, TREE_LIMITS, type Source, type SourceStore } from "./sources.ts";
+import { EMAIL_MIN_CLASSIFICATION, EMAIL_PARSERS, MAX_DEPTH, TREE_LIMITS, type Source, type SourceStore } from "./sources.ts";
 
 const log = createLogger("ingest");
 
@@ -83,10 +83,6 @@ export interface PipelineDeps {
 /** A reader that sees no source. */
 const NOBODY: Principal = { id: "", vaults: [], clearance: -1 };
 
-/** Parsers of email files. */
-export const EMAIL_PARSERS = new Set(["eml", "msg", "mbox", "pst"]);
-/** Lowest classification of an email and of its attachments: riservato. */
-export const EMAIL_MIN_CLASSIFICATION = 2;
 
 interface OcrState {
   /** Page numbers to read (1 for an image). */
@@ -152,8 +148,16 @@ export function defineIngestTask(d: PipelineDeps): IngestTask {
         if (!src) return c.fail("source deleted");
         await d.store.update(src.id, { task_id: c.task.id });
         let r: ParseResult;
+        const email = async () => {
+          if (src.classification >= EMAIL_MIN_CLASSIFICATION) return;
+          await d.store.setClassification(src.id, EMAIL_MIN_CLASSIFICATION);
+          src.classification = EMAIL_MIN_CLASSIFICATION; // attachments inherit it below
+        };
         try {
-          r = await d.parse(await d.store.readBlob(src.vaultId, src.sha256), src.name);
+          const data = await d.store.readBlob(src.vaultId, src.sha256);
+          // an email under another name: before the parser, which can fail
+          if (EMAIL_PARSERS.has((await detectType(data, src.name)).kind)) await email();
+          r = await d.parse(data, src.name);
         } catch (e) {
           if (permanent(e) || c.task.attempts >= 3) {
             const status = e instanceof UnsupportedFormatError ? "unsupported" : "failed";
@@ -171,10 +175,7 @@ export function defineIngestTask(d: PipelineDeps): IngestTask {
             await d.store.log(src.vaultId, "ingest", `${src.name}: unsupported`, src.id, undefined, src.classification);
             return c.done({ level: 0, status: "unsupported" });
           }
-          if (src.classification < EMAIL_MIN_CLASSIFICATION) {
-            await d.store.setClassification(src.id, EMAIL_MIN_CLASSIFICATION);
-            src.classification = EMAIL_MIN_CLASSIFICATION; // attachments inherit it below
-          }
+          await email();
         }
         metrics.inc("ingest_parsed", { format: r.parser, outcome: "ok" });
         metrics.inc("ingest_bytes", { format: r.parser }, src.size);
@@ -191,7 +192,7 @@ export function defineIngestTask(d: PipelineDeps): IngestTask {
             status: "parsed",
             error: null,
           },
-          { ...r.meta, warnings: r.warnings, lang: r.lang },
+          { ...(boundedMeta(r.meta) as Record<string, unknown>), warnings: r.warnings, lang: r.lang },
         );
         await d.store.keepBlob(src.vaultId, extracted.sha256, r.markdown);
         // attachments, archive members, mailbox messages: child sources with their own task

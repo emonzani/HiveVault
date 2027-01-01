@@ -123,6 +123,8 @@ If you are a curator of a space, the **Curator queue** shows:
 - **Cloud agent proposals**: the cloud agent proposes an edit. Inspect the diff, then select **Approve and apply** or **Reject**.
 - **To review**: the page passed its review date. Read it, fix it if needed, then press **It is correct**.
 - **Subjects to join** (under mass changes): a page of one cell uses the names of subjects of other cells as aliases. Select **They are the same subject** to join them into one Hive page, or **Keep separate**.
+- **Name to link** (under mass changes): an alias of a page occurs in more than one fifth of the pages of the vault. Select **Add the links** only if the name always means that page. Until then, the nightly cycle does not link it.
+- **Change proposed from an email**: an email gives a value that differs from the value in a page. The page changes only if you approve.
 - **Mass changes**: the nightly cycle wants to remove many Hive pages at once (more than one fifth). This happens if a cell was unlinked or emptied by mistake. Select **Confirm removal** if it is intentional, or **Keep pages** otherwise.
 
 ## 10. My account

@@ -225,9 +225,16 @@ describe("ops API", () => {
     const page = await pages!.upsert({ vaultId: v.id, markdown: `---\ntitle: Compilata ${run}\nclassification: interno\n---\nTesto compilato dalla sorgente.` });
     await sql!`update sources set compiled_page = ${page.page.id} where id = ${parent}`;
     await sql!`insert into chunks (vault_id, id, source_id, ord, text, tokens, hash, classification) values (${v.id}, ${`${child}:0`}, ${child}, 0, 'testo', 1, 'h', 1)`;
+    // another page with its facts, with an earlier version, and a line of the vault log
+    const citing = await pages!.upsert({ vaultId: v.id, markdown: `---\ntitle: Cita ${run}\nclassification: interno\n---\nFatto ^[${parent}#c0]. Prima.` });
+    await pages!.upsert({ vaultId: v.id, id: citing.page.id, markdown: `---\ntitle: Cita ${run}\nclassification: interno\n---\nFatto ^[${parent}#c0]. Dopo.` });
+    await sql!`insert into vault_log (vault_id, kind, title, ref, classification) values (${v.id}, 'ingest', 'Contratti', ${parent}, 1)`;
     const ed = await admin.call("PATCH", `/api/admin/sources/${parent}`, { title: `  Contratti ${run}  `, classification: 2 });
     expect(ed.statusCode, ed.body).toBe(200);
-    expect(ed.json()).toMatchObject({ classification: { from: 1, to: 2, sources: 2 }, pagesRaised: [page.page.id] });
+    expect(ed.json()).toMatchObject({ classification: { from: 1, to: 2, sources: 2 }, pagesRaised: [page.page.id, citing.page.id] });
+    expect((await sql!`select classification from pages where id = ${citing.page.id}`)[0]).toEqual({ classification: 2 });
+    expect([...(await sql!`select distinct classification from page_versions where page_id = ${citing.page.id}`)]).toEqual([{ classification: 2 }]);
+    expect([...(await sql!`select distinct classification from vault_log where ref = ${parent}`)]).toEqual([{ classification: 2 }]);
     expect(await sql!`select id, title, classification from sources where vault_id = ${v.id} order by id`).toEqual(
       [parent, child].sort().map((id) => ({ id, title: id === parent ? `Contratti ${run}` : null, classification: 2 })),
     );

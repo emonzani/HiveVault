@@ -1497,5 +1497,13 @@
   "Argomenti uniti nell'alveare.": "Subjects joined in the hive.",
   "Sono lo stesso argomento": "They are the same subject",
   "Gli argomenti restano separati.": "The subjects stay separate.",
-  "Tieni separati": "Keep separate"
+  "Tieni separati": "Keep separate",
+  "Il nome «{name}» è un alias di questa pagina. Il ciclo notturno lo trasformerebbe in un collegamento in {n} pagine su {total}. Conferma solo se il nome indica sempre questa pagina.": "The name “{name}” is an alias of this page. The nightly cycle would turn it into a link in {n} of {total} pages. Confirm only if the name always means this page.",
+  "I collegamenti arrivano con il prossimo ciclo.": "The links arrive with the next cycle.",
+  "Aggiungi i collegamenti": "Add the links",
+  "Il nome non viene collegato.": "The name is not linked.",
+  "Non collegare": "Do not link",
+  "Una persona ha chiesto di ritirare questo documento, ma lo citano {n} pagine che non può leggere. Se la richiesta è giusta, apri il documento e ritiralo.": "A person asked to retract this document, but {n} pages that they cannot read cite it. If the request is right, open the document and retract it.",
+  "Un documento citato da questa pagina non esiste più nel suo vault. Controlla le frasi che lo citano.": "A document cited by this page no longer exists in its vault. Check the sentences that cite it.",
+  "Con http:// la password e i file viaggiano in chiaro sulla rete. Usa https://.": "With http:// the password and the files travel unencrypted on the network. Use https://."
 }

@@ -6,7 +6,7 @@ import { PageStore, VaultStore } from "@cb/brain";
 import type { Sql } from "@cb/db";
 import { setupTestDb } from "@cb/db/testing";
 import { ulid } from "@cb/shared";
-import { Curator, extractClaims, mergePages, MergeVisibilityError, openRectification, promoteSpace, setFeeds, syncClaims } from "../src/index.ts";
+import { crosslinkBatch, Curator, extractClaims, mergePages, MergeVisibilityError, openRectification, promoteSpace, setFeeds, syncClaims } from "../src/index.ts";
 
 const sql: Sql | undefined = await setupTestDb();
 const run = ulid().slice(-6).toLowerCase();
@@ -320,5 +320,32 @@ describe("merge of duplicates", () => {
     await mergePages(sql!, pages!, p2.page.id, p3.page.id);
     expect(await state(p3.page.id)).toBeUndefined();
     expect((await state(p2.page.id))!.visibility).toBe(0);
+  });
+});
+
+describe("crosslink and aliases", () => {
+  db()("an alias that would link more than a fifth of the pages waits for a curator", async () => {
+    const v = await vaults!.create({ kind: "cell", slug: `hal-${run}`, name: "Alias" });
+    const t = await pages!.upsert({ vaultId: v.id, markdown: page(`Ditta ${run}`, ["Sede: Roma"], "aliases: [Contratto quadro]\n") });
+    for (let i = 0; i < 8; i++) await pages!.upsert({ vaultId: v.id, markdown: page(`Cliente ${i} ${run}`, [`Firma: il Contratto quadro del 202${i}`], "", "concept") });
+    const pass = async (since: string | null) => {
+      for (let c: Parameters<typeof crosslinkBatch>[3] = null; ; ) {
+        const r = await crosslinkBatch(sql!, pages!, v.id, c, since);
+        if (r.done) return r.cursor.until!;
+        c = r.cursor;
+      }
+    };
+    const linked = async () => (await sql!`select 1 from links where dst_page = ${t.page.id}`).length;
+    const until = await pass(null);
+    expect(await linked()).toBe(0);
+    const [item] = await sql!<{ id: string; kind: string; data: Record<string, unknown> }[]>`select id, kind, data from curator_items where space_id = ${v.id} and data->>'action' = 'link'`;
+    expect(item).toMatchObject({ kind: "mass_change", data: { name: "Contratto quadro", count: 8, total: 9 } });
+    // one changed page alone does not get the link either
+    await pages!.upsert({ vaultId: v.id, markdown: page(`Cliente nuovo ${run}`, ["Firma: il Contratto quadro"], "", "concept") });
+    const next = await pass(until);
+    expect(await linked()).toBe(0);
+    await new Curator(sql!, pages!).resolve(item!.id, { done: true }, curatorId);
+    await pass(next);
+    expect(await linked()).toBe(9);
   });
 });

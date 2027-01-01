@@ -49,6 +49,18 @@ export interface ParseOptions {
   ocr?: OcrProvider;
 }
 
+/** Characters of one metadata value (author, subject, …) and entries of a list: they stay in the row of the document. */
+const META_CHARS = 1000;
+const META_ITEMS = 200;
+
+/** Metadata comes from the file as the content does, and a few compressed bytes can become gigabytes. */
+export function boundedMeta(v: unknown, depth = 0): unknown {
+  if (typeof v === "string") return v.slice(0, META_CHARS);
+  if (Array.isArray(v)) return depth > 3 ? [] : v.slice(0, typeof v[0] === "number" ? 100_000 : META_ITEMS).map((x) => boundedMeta(x, depth + 1));
+  if (v instanceof Date || v === null || typeof v !== "object") return v;
+  return depth > 3 ? {} : Object.fromEntries(Object.entries(v).slice(0, META_ITEMS).map(([k, x]) => [k.slice(0, 100), boundedMeta(x, depth + 1)]));
+}
+
 /** Detects the format and parses in the current thread. The pool runs this in workers. */
 export async function parseFile(data: Buffer, name: string, o: ParseOptions = {}): Promise<ParseResult> {
   const d = await detectType(data, name);
@@ -60,6 +72,8 @@ export async function parseFile(data: Buffer, name: string, o: ParseOptions = {}
   const markdown = truncate(r.markdown.replace(/\u0000/g, ""), maxChars, warnings);
   return {
     ...r,
+    ...(r.title !== undefined ? { title: r.title.slice(0, META_CHARS) } : {}),
+    meta: boundedMeta(r.meta) as ParseResult["meta"],
     markdown,
     lang: r.lang ?? detectLang(markdown),
     warnings,

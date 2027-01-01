@@ -56,6 +56,8 @@ export interface ExtractedEntity {
 const oneLine = (s: unknown, max: number) =>
   String(s ?? "")
     .replace(/\^\[[^\]]*\]/g, "")
+    // one left open would close at the "]" of the real citation and hide it
+    .replace(/\^+\[/g, "[")
     .replace(/[\r\n]+/g, " ")
     .replace(/\s+/g, " ")
     .trim()

@@ -6,7 +6,7 @@
 import { createHash } from "node:crypto";
 import type { Sql, TransactionSql } from "@cb/db";
 import { createLogger } from "@cb/shared";
-import { CLASSIFICATIONS, PERSONAL, classificationLevel, documentCodes, extractCitations, maskCode, normalizeTitle, pageFolder, PageStore, parseProcess, processProblems, PageVersionError, reliability, shortForms, type Page, withoutTitle } from "@cb/brain";
+import { CLASSIFICATIONS, PERSONAL, classificationLevel, documentCodes, extractCitations, isMassChange, maskCode, normalizeTitle, pageFolder, PageStore, parseProcess, processProblems, PageVersionError, reliability, shortForms, type Page, withoutTitle } from "@cb/brain";
 import { claimHash, NOTE } from "./claims.ts";
 import { NameAutomaton } from "./matcher.ts";
 import { upsertCuratorItem } from "./promote.ts";
@@ -158,6 +158,8 @@ export interface LinkTarget {
    * of the document would stay on the document.
    */
   link?: string;
+  /** Not the title of its page: an alias or a short form, which one document can add. */
+  alias?: boolean;
   /** Classification of the target page; a target without one counts as the highest. */
   classification?: number;
 }
@@ -205,7 +207,7 @@ function pickTier(rows: TargetRow[], taken: Set<string>): { targets: LinkTarget[
         if (!worthLinking(n) || !linkable(n) || !linkable(link ?? r.title)) continue;
         const k = n.toLowerCase();
         const list = byName.get(k) ?? [];
-        if (!list.some((t) => t.pageId === r.id)) list.push({ name: n, title: r.title, pageId: r.id, ...(link ? { link } : {}), ...(r.classification !== undefined ? { classification: r.classification } : {}) });
+        if (!list.some((t) => t.pageId === r.id)) list.push({ name: n, title: r.title, pageId: r.id, ...(k !== r.title.trim().toLowerCase() ? { alias: true } : {}), ...(link ? { link } : {}), ...(r.classification !== undefined ? { classification: r.classification } : {}) });
         byName.set(k, list);
       }
     }
@@ -314,10 +316,11 @@ export function crosslinkBody(
   max = 20,
   index?: TargetIndex,
   ceiling = PERSONAL,
-): { body: string; added: number } {
-  const allowed = (t: LinkTarget) => t.pageId !== selfId && !linked.has(t.pageId) && (t.classification ?? PERSONAL) <= ceiling;
+  accept: (t: LinkTarget) => boolean = () => true,
+): { body: string; added: number; names: string[] } {
+  const allowed = (t: LinkTarget) => accept(t) && t.pageId !== selfId && !linked.has(t.pageId) && (t.classification ?? PERSONAL) <= ceiling;
   const candidates = targets.filter(allowed);
-  if (!candidates.length) return { body, added: 0 };
+  if (!candidates.length) return { body, added: 0, names: [] };
   // positions that must not change: code, [[links]], [md](links), ^[citations], headings, callout markers
   let masked = maskCode(body);
   const blank = (re: RegExp) => (masked = masked.replace(re, (m) => " ".repeat(m.length)));
@@ -333,6 +336,7 @@ export function crosslinkBody(
   const byLower = new Map(candidates.map((t) => [t.name.toLowerCase(), t]));
   const edits: { at: number; len: number; text: string }[] = [];
   const done = new Set<string>();
+  const names: string[] = [];
   for (const m of mentions(masked, candidates, index, allowed)) {
     const t = byLower.get(m[0].toLowerCase());
     if (!t || done.has(t.pageId)) continue;
@@ -342,11 +346,12 @@ export function crosslinkBody(
     const dest = t.link ?? t.title;
     edits.push({ at: m.index!, len: m[0].length, text: original === dest ? `[[${dest}]]` : `[[${dest}|${original}]]` });
     done.add(t.pageId);
+    names.push(t.name);
     if (edits.length >= max) break;
   }
   let out = body;
   for (const e of edits.sort((a, b) => b.at - a.at)) out = out.slice(0, e.at) + e.text + out.slice(e.at + e.len);
-  return { body: out, added: edits.length };
+  return { body: out, added: edits.length, names };
 }
 
 /**
@@ -383,6 +388,41 @@ export interface CrosslinkCursor {
   names?: string;
   /** Every page written up to here is seen by this pass (`safeNow`): the next pass starts here. */
   until?: string;
+  /** Aliases a curator has not confirmed (lower case): they would change too many pages at once. */
+  held?: string[];
+}
+
+/**
+ * Invariant 17 for the crosslink: an alias that would put links in more than a fifth of the vault
+ * waits for a curator (item "mass_change", action "link"). One document can add an alias, and a
+ * common word would send the readers of every page to the page of its author. Titles are not
+ * held. Returns the names to leave alone.
+ */
+async function holdAliases(sql: Sql, vaultId: string, index: TargetIndex, batch: (after: string, limit: number) => Promise<{ id: string }[]>, ceilingOf: (p: Page) => number, decided: { name: string; status: string }[]): Promise<string[]> {
+  const waiting = new Set(decided.filter((d) => d.status !== "resolved").map((d) => d.name.toLowerCase()));
+  const confirmed = new Set(decided.filter((d) => d.status === "resolved").map((d) => d.name.toLowerCase()));
+  const open = (t: LinkTarget) => !!t.alias && !waiting.has(t.name.toLowerCase()) && !confirmed.has(t.name.toLowerCase());
+  if (!index.targets.some(open)) return [...waiting];
+  const [{ total }] = (await sql`select count(*)::int as total from pages where vault_id = ${vaultId} and not (frontmatter ? 'hive_subject') and path not like '\\_inbox/%'`) as unknown as [{ total: number }];
+  const count = new Map<string, number>();
+  for (let after = ""; ; ) {
+    const rows = await batch(after, 100);
+    for (const r of rows) {
+      const page = await PageStore.get(sql, r.id);
+      if (!page) continue;
+      const linked = new Set((await sql<{ dst: string }[]>`select dst_page as dst from links where src_page = ${page.id} and dst_page is not null`).map((x) => x.dst));
+      for (const n of crosslinkBody(page.body, page.id, index.targets, linked, Infinity, index, ceilingOf(page), open).names) count.set(n, (count.get(n) ?? 0) + 1);
+    }
+    if (rows.length < 100) break;
+    after = rows.at(-1)!.id;
+  }
+  for (const [name, n] of count) {
+    if (!isMassChange(total, n)) continue;
+    const t = index.targets.find((x) => x.name === name)!;
+    await upsertCuratorItem(sql, vaultId, "mass_change", claimHash(`link|${name.toLowerCase()}`), t.title, null, { action: "link", title: t.title, name, pageId: t.pageId, total, count: n }, t.classification ?? PERSONAL);
+    waiting.add(name.toLowerCase());
+  }
+  return [...waiting];
 }
 
 /**
@@ -411,28 +451,36 @@ export async function crosslinkBatch(
   const index = await targetsOfPass(sql, vaultId, names);
   const { targets, ambiguous } = index;
   // pages changed since the last pass, and older pages that write a name new since then
+  const decided = await sql<{ name: string; status: string; recent: boolean }[]>`
+    select data->>'name' as name, status, coalesce(resolved_at > ${since}::timestamptz, false) as recent from curator_items
+    where space_id = ${vaultId} and kind = 'mass_change' and data->>'action' = 'link'`;
   const fresh = since
-    ? newNames(targets, await sql<{ id: string }[]>`
-        select id from pages where vault_id = ${vaultId} and updated_at > ${since}::timestamptz and updated_at <= ${names}::timestamptz`)
+    ? [...new Set([...newNames(targets, await sql<{ id: string }[]>`
+        select id from pages where vault_id = ${vaultId} and updated_at > ${since}::timestamptz and updated_at <= ${names}::timestamptz`),
+        // an alias a curator confirmed since then
+        ...decided.filter((d) => d.status === "resolved" && d.recent).map((d) => d.name)])]
     : [];
   const rescanAll = !since || fresh.length > 500;
-  const rows = await sql<{ id: string }[]>`
+  const batch = (after: string, limit: number) => sql<{ id: string }[]>`
     select id from pages
     where vault_id = ${vaultId} and split_part(type, '/', 1) = any(${[...EDITABLE, "source"]}) and not (frontmatter ? 'hive_subject') and path not like '\\_inbox/%'
-      and (${rescanAll} or updated_at > ${since}::timestamptz or body ilike any(${fresh.map(likeAny)})) and id > ${c.after}
-    order by id limit 100`;
+      and (${rescanAll} or updated_at > ${since}::timestamptz or body ilike any(${fresh.map(likeAny)})) and id > ${after}
+    order by id limit ${limit}`;
+  const [vault] = await sql<{ dc: number }[]>`select default_classification as dc from vaults where id = ${vaultId}`;
+  // no title of a page classified above this one: its classification now, or the one this
+  // write gives it (PageStore.upsert: the vault default when the frontmatter has none)
+  const ceilingOf = (page: Page) => Math.min(page.classification, classificationLevel(page.frontmatter.classification, vault?.dc ?? page.classification));
+  const held = c.held ?? (await holdAliases(sql, vaultId, index, batch, ceilingOf, decided));
+  const skip = new Set(held);
+  const rows = await batch(c.after, 100);
   let added = 0;
   let changed = 0;
   let skipped = 0;
-  const [vault] = await sql<{ dc: number }[]>`select default_classification as dc from vaults where id = ${vaultId}`;
   for (const r of rows) {
     const page = await PageStore.get(sql, r.id);
     if (!page) continue;
     const linked = new Set((await sql<{ dst: string }[]>`select dst_page as dst from links where src_page = ${page.id} and dst_page is not null`).map((x) => x.dst));
-    // no title of a page classified above this one: its classification now, or the one this
-    // write gives it (PageStore.upsert: the vault default when the frontmatter has none)
-    const ceiling = Math.min(page.classification, classificationLevel(page.frontmatter.classification, vault?.dc ?? page.classification));
-    const out = crosslinkBody(page.body, page.id, targets, linked, 20, index, ceiling);
+    const out = crosslinkBody(page.body, page.id, targets, linked, 20, index, ceilingOf(page), (t) => !t.alias || !skip.has(t.name.toLowerCase()));
     if (!out.added) continue;
     try {
       await pages.upsert({ vaultId, id: page.id, path: page.path, frontmatter: page.frontmatter, body: out.body, author: "dream:crosslink", ifVersion: page.version });
@@ -447,8 +495,8 @@ export async function crosslinkBatch(
   if (rows.length < 100) passTargets.delete(`${vaultId}|${names}`);
   return {
     done: rows.length < 100,
-    cursor: { after: rows.at(-1)?.id ?? c.after, aliases, names, until },
-    report: { "link aggiunti": added, "pagine modificate": changed, ambigui: ambiguous, "codici dei documenti": aliases, ...(skipped ? { "cambiate nel frattempo": skipped } : {}) },
+    cursor: { after: rows.at(-1)?.id ?? c.after, aliases, names, until, held },
+    report: { "link aggiunti": added, "pagine modificate": changed, ambigui: ambiguous, ...(held.length ? { "nomi in attesa di conferma": held.length } : {}), "codici dei documenti": aliases, ...(skipped ? { "cambiate nel frattempo": skipped } : {}) },
   };
 }
 

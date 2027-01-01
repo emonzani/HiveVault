@@ -169,6 +169,7 @@
         <label class="field"><span class="label">{t("Nome")}</span><input class="input" required maxlength="120" bind:value={nc.name} /></label>
         <label class="field wide"><span class="label">{t("Indirizzo")}</span>
           <input class="input mono" required bind:value={nc.url} placeholder={PLACEHOLDER[nc.kind]} />
+          {#if nc.url.trim().toLowerCase().startsWith("http://")}<span class="hint">{t("Con http:// la password e i file viaggiano in chiaro sulla rete. Usa https://.")}</span>{/if}
         </label>
         <label class="field"><span class="label">{t("Utente")}</span><input class="input" required autocomplete="off" bind:value={nc.username} placeholder={nc.kind === "smb" ? "AZIENDA\\utente" : ""} /></label>
         <label class="field"><span class="label">{t("Password")}</span><input class="input" type="password" required autocomplete="new-password" bind:value={nc.password} /></label>

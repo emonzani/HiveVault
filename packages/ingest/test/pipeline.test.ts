@@ -10,7 +10,7 @@ import { EmbeddingIndexer, PageStore, SearchEngine, VaultStore } from "@cb/brain
 import type { Sql } from "@cb/db";
 import { setupTestDb } from "@cb/db/testing";
 import { MockEndpoint, ModelDispatcher, MOCK_EMBED_MODEL, type ChatRequest } from "@cb/models";
-import { parseFile } from "@cb/parsers";
+import { parseFile, UnsupportedFormatError } from "@cb/parsers";
 import { ulid } from "@cb/shared";
 import { TaskEngine } from "@cb/tasks";
 import { generateFormats } from "../../../bench/corpus/formats.ts";
@@ -151,6 +151,24 @@ describe("ingestion pipeline", () => {
       await settle(w.id);
       expect(await store!.get(s.source.id)).toMatchObject({ status: "unsupported", error: expect.stringContaining("email") });
       expect(await sql!`select 1 from sources where parent_id = ${s.source.id}`).toHaveLength(0);
+    } finally {
+      await engine2.stop();
+    }
+  });
+
+  db()("an email is riservato before it is parsed and when the parser fails, also under another name", async () => {
+    const v = await vault("ing-mailfail");
+    const eml = await readFile(path.join(corpus, "eml", "messaggio-0.eml"));
+    const { source } = await store!.create(eml, { vaultId: v.id, name: "Posta.EML", origin: "upload", classification: 1 }, "system");
+    expect(source!.classification).toBe(2);
+    const broken = defineIngestTask({ store: store!, parse: async () => { throw new UnsupportedFormatError("x"); }, indexer: () => null, compiler: compiler!, name: `ingest-broken-${run}` });
+    const engine2 = new TaskEngine(sql!, { pollMs: 50 }).register(broken);
+    await engine2.start();
+    try {
+      const w = await vault("ing-mailname");
+      const s = await new IngestService(sql!, store!, engine2, broken, undefined, { compileUploads: false }).upload(w.id, eml, "documento.bin", null, "system", { classification: 1 });
+      await settle(w.id);
+      expect(await store!.get(s.source!.id)).toMatchObject({ status: "unsupported", classification: 2 });
     } finally {
       await engine2.stop();
     }
@@ -448,5 +466,26 @@ describe("sources after a failure or a change", () => {
     const seen = await msg({ id: "u", vaults: [v.id], clearance: 1 });
     expect(seen).toContain("citato");
     expect(seen).not.toContain("Operazione Segreta");
+
+    // A retraction does not change a page its caller cannot read, it asks the curators
+    const [p] = await sql!<{ id: string; version: number }[]>`select id, version from pages where vault_id = ${v.id} and title like 'Operazione%'`;
+    await expect(service!.retract(source.id, { by: "u", reader: { id: "u", vaults: [v.id], clearance: 1 } })).rejects.toMatchObject({ code: "review" });
+    expect((await PageStore.get(sql!, p!.id))!.version).toBe(p!.version);
+    const items = await sql!`select kind, classification, data->>'action' as action from curator_items where space_id = ${v.id}`;
+    expect([...items]).toEqual([{ kind: "lint", classification: 3, action: "retract" }]);
+    expect(await service!.retract(source.id, { by: "c", reader: { id: "c", vaults: [v.id], clearance: 3 } })).toMatchObject({ rewritten: 1 });
+  });
+
+  db()("a citation in another vault does not keep a document: the curators of that vault are told", async () => {
+    const a = await vault("ing-own");
+    const b = await vault("ing-other");
+    const { source } = await service!.upload(a.id, Buffer.from(`# Propria ${run}\n\nTesto.`), "propria.md", null, "system");
+    await settle(a.id);
+    const other = await pages!.upsert({ vaultId: b.id, markdown: `---\ntitle: Altrui ${run}\ntype: note\n---\nFatto ^[${source!.id}#c0].` });
+    await service!.remove(source!.id, { id: "u", vaults: [a.id], clearance: 1 });
+    expect(await store!.get(source!.id)).toBeUndefined();
+    expect((await PageStore.get(sql!, other.page.id))!.version).toBe(other.page.version);
+    const items = await sql!`select page_id as "pageId", data->>'action' as action from curator_items where space_id = ${b.id}`;
+    expect([...items]).toEqual([{ pageId: other.page.id, action: "source_gone" }]);
   });
 });

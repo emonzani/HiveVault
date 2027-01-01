@@ -15,12 +15,13 @@
  *      the reason and can correct itself (plan §11: "una frase senza fonte è scartata").
  */
 import { EXTRACT_POOL, type ChatMessage, type ModelDispatcher, type ToolDefinition, type Priority } from "@cb/models";
-import { classificationLevel, documentCodes, extractCitations, firstParagraph, normalizeTitle, PageStore, pageFolder, PageVersionError, parseDocument, PERSONAL, readPage, SearchEngine, serializeDocument, slugify, START_PAGE_PATH, CLASSIFICATIONS, type Principal } from "@cb/brain";
+import { classificationLevel, documentCodes, extractCitations, firstParagraph, normalizeTitle, PageStore, pageFolder, PageVersionError, parseDocument, PERSONAL, readPage, SearchEngine, serializeDocument, slugify, START_PAGE_PATH, CLASSIFICATIONS, type Page, type Principal } from "@cb/brain";
 import type { Sql } from "@cb/db";
+import { claimHash, upsertCuratorItem } from "@cb/hive";
 import { createLogger, estimateTokens, metrics } from "@cb/shared";
 import { EXTRACT_SYSTEM, mergeEntities, mergePage, parseExtraction, parseSections, type ExtractedEntity } from "./extract.ts";
 import { VaultNames } from "./names.ts";
-import type { Source, SourceStore } from "./sources.ts";
+import { EMAIL_PARSERS, type Source, type SourceStore } from "./sources.ts";
 
 const log = createLogger("ingest.compiler");
 
@@ -437,8 +438,32 @@ export class Compiler {
    * old offer uploaded today is not newer than the contract it came before.
    */
   private async dateOf(sourceId: string): Promise<string | null> {
-    const [r] = await this.sql<{ d: string | null }[]>`select coalesce(meta->>'date', meta->>'created') as d from sources where id = ${sourceId}`;
-    return /^\d{4}-\d{2}-\d{2}/.exec(r?.d ?? "")?.[0] ?? null;
+    return (await this.datesOf([sourceId])).get(sourceId) ?? null;
+  }
+
+  /**
+   * The dates of some sources. A document writes its own date (an email header, file metadata): one
+   * after the day it arrived is not believed, or a date in 2099 would win over every other document.
+   */
+  private async datesOf(ids: string[]): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    if (!ids.length) return out;
+    for (const r of await this.sql<{ id: string; d: string | null; arrived: string }[]>`
+      select id, coalesce(meta->>'date', meta->>'created') as d, to_char(created_at, 'YYYY-MM-DD') as arrived from sources where id = any(${ids})`) {
+      const d = /^\d{4}-\d{2}-\d{2}/.exec(r.d ?? "")?.[0];
+      if (d) out.set(r.id, d > r.arrived ? r.arrived : d);
+    }
+    return out;
+  }
+
+  /** True for an email and for what is inside one: anybody outside the company can send it. */
+  private async fromEmail(src: Source): Promise<boolean> {
+    const [r] = await this.sql<{ mail: boolean }[]>`
+      with recursive up(id, parent_id, parser, d) as (
+        select id, parent_id, parser_version, 0 from sources where id = ${src.id}
+        union all select s.id, s.parent_id, s.parser_version, up.d + 1 from sources s join up on s.id = up.parent_id where up.d < 20)
+      select exists(select 1 from up where split_part(coalesce(parser, ''), '@', 1) = any(${[...EMAIL_PARSERS]})) as mail`;
+    return !!r?.mail;
   }
 
   /** Merges one entity into its page (found by title or alias) or into a new page. Null: refused. */
@@ -456,17 +481,23 @@ export class Compiler {
     const id = hit?.id ?? similar?.id;
     const page = id ? await PageStore.get(this.sql, id) : null;
     const cited = page ? [...new Set(extractCitations(page.body).map((c) => c.source))] : [];
-    const dates = new Map<string, string>();
-    if (cited.length) {
-      for (const r of await this.sql<{ id: string; d: string }[]>`select id, coalesce(meta->>'date', meta->>'created') as d from sources where id = any(${cited})`) {
-        const d = /^\d{4}-\d{2}-\d{2}/.exec(r.d)?.[0];
-        if (d) dates.set(r.id, d);
-      }
-    }
+    const dates = await this.datesOf(cited);
     const m = mergePage({ existing: page ? { frontmatter: page.frontmatter, body: page.body } : null, entity: e, sourceId: src.id, sourceDate, citedDates: dates, linkable });
     if (page && m.body === page.body && JSON.stringify(m.frontmatter) === JSON.stringify(page.frontmatter)) return page.id;
     await this.refreshLevel(src);
-    const markdown = this.atLeast(src, serializeDocument(m.frontmatter, m.body));
+    if (page && (await this.fromEmail(src))) {
+      // whoever writes an email does not decide who reads a page: its facts stay in the page of the email
+      if (page.classification < src.classification) {
+        metrics.inc("compile_email_kept_apart");
+        return null;
+      }
+      // nor does it change a value that the page has: a person decides
+      if (m.updated) {
+        await this.propose(src, page, m.body);
+        return null;
+      }
+    }
+    const markdown = this.atLeast(src, serializeDocument(m.frontmatter, m.body), page?.classification);
     const v = await this.validate(src, markdown);
     if (v.error) {
       log.info("extracted page refused", { source: src.id, error: v.error });
@@ -480,6 +511,23 @@ export class Compiler {
     });
     if (!m.frontmatter.tldr) metrics.inc("compile_no_tldr", { mode: "extract" });
     return w.page.id;
+  }
+
+  /** The page as an email would change it, in the curator queue: applied only when a person approves it. */
+  private async propose(src: Source, page: Page, body: string): Promise<void> {
+    const item = await upsertCuratorItem(this.sql, page.vaultId, "proposal", claimHash(`${page.id}|${page.version}|${body}`), normalizeTitle(page.title), null, {
+      title: page.title,
+      pageId: page.id,
+      baseVersion: page.version,
+      section: null,
+      body,
+      before: page.body,
+      rationale: `L'email «${(src.title ?? src.name).slice(0, 200)}» dice un valore diverso da quello della pagina.`,
+      by: "Compilatore",
+      tokens: estimateTokens(body),
+    }, Math.max(page.classification, src.classification));
+    await this.sql`update curator_items set page_id = ${page.id} where id = ${item.id}`;
+    metrics.inc("compile_email_proposals");
   }
 
   // ---------------------------------------------------------------------------
@@ -520,6 +568,7 @@ export class Compiler {
       { role: "system", content: system },
       { role: "user", content: `Nuova sorgente ${src.id}: "${src.title ?? src.name}" (${partsOf.length} parti, ${src.textTokens ?? 0} token). Compilala nel wiki.` },
     ];
+    const mail = await this.fromEmail(src);
     const pages = new Set<string>();
     let refused = 0;
     let writes = 0;
@@ -583,7 +632,7 @@ export class Compiler {
                 out = `Pagina rifiutata: ${v.error}`;
                 break;
               }
-              const target = await this.target(src, markdown, level);
+              const target = await this.target(src, markdown, level, mail);
               if (target === "taken") {
                 refused++;
                 out = "Pagina rifiutata: il titolo è già usato da una pagina che non puoi modificare: scegline uno diverso o lascia questi fatti nella sorgente.";
@@ -598,7 +647,7 @@ export class Compiler {
               }
               const w = await this.pages.upsert({
                 vaultId: src.vaultId,
-                markdown: this.atLeast(src, markdown),
+                markdown: this.atLeast(src, markdown, target?.classification),
                 author: `compiler:${src.id}`,
                 // a page raised or changed since it was chosen is not overwritten
                 ...(target ? { id: target.id, path: target.path, ifVersion: target.version } : {}),
@@ -632,15 +681,16 @@ export class Compiler {
    * The page a write of the agent goes to: the one of the same kind with this title, or the one at
    * the path the title gives. Null: a new page. "taken": a page that the agent may not change, above
    * the level it reads, or written by a person (start page) or by the dream cycle (hive, inbox).
+   * `mail`: an email only adds new pages, it does not rewrite or raise the ones there are.
    */
-  private async target(src: Source, markdown: string, level: number): Promise<{ id: string; path: string; version: number } | "taken" | null> {
+  private async target(src: Source, markdown: string, level: number, mail: boolean): Promise<{ id: string; path: string; version: number; classification: number } | "taken" | null> {
     const { frontmatter } = parseDocument(markdown);
     const title = String(frontmatter.title ?? "").trim();
     const type = String(frontmatter.type ?? "").trim();
     const personal = src.classification === PERSONAL;
-    const rows = await this.sql<{ id: string; path: string; version: number; open: boolean }[]>`
-      select p.id, p.path, p.version,
-             (p.classification <= ${level} and split_part(p.type, '/', 1) = any(${ALLOWED_KINDS}) and not (p.frontmatter ? 'hive_subject')
+    const rows = await this.sql<{ id: string; path: string; version: number; classification: number; open: boolean }[]>`
+      select p.id, p.path, p.version, p.classification,
+             (not ${mail}::boolean and p.classification <= ${level} and split_part(p.type, '/', 1) = any(${ALLOWED_KINDS}) and not (p.frontmatter ? 'hive_subject')
               and p.path not like '\\_inbox/%' and p.path <> ${START_PAGE_PATH}) as open
       from pages p
       where p.vault_id = ${src.vaultId} and (p.classification = ${PERSONAL}) = ${personal}
@@ -671,11 +721,12 @@ export class Compiler {
   /**
    * A page written from a source is at least as restricted as the source: facts of a
    * "riservato" document do not become "interno", facts of a "personale" one stay personal.
+   * `current`: the level the page has now, which its frontmatter may not say.
    */
-  atLeast(src: Source, markdown: string): string {
+  atLeast(src: Source, markdown: string, current = 0): string {
     const doc = parseDocument(markdown);
-    const level = classificationLevel(doc.frontmatter.classification, 0);
-    if (doc.frontmatter.classification !== undefined && level >= src.classification) return markdown;
+    const level = Math.max(current, classificationLevel(doc.frontmatter.classification, 0));
+    if (doc.frontmatter.classification !== undefined && classificationLevel(doc.frontmatter.classification, 0) >= Math.max(current, src.classification)) return markdown;
     return serializeDocument({ ...doc.frontmatter, classification: CLASSIFICATIONS[Math.max(level, src.classification)] }, doc.body);
   }
 

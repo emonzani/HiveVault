@@ -1497,5 +1497,13 @@
   "Argomenti uniti nell'alveare.": "Assuntos unidos na colmeia.",
   "Sono lo stesso argomento": "São o mesmo assunto",
   "Gli argomenti restano separati.": "Os assuntos continuam separados.",
-  "Tieni separati": "Manter separados"
+  "Tieni separati": "Manter separados",
+  "Il nome «{name}» è un alias di questa pagina. Il ciclo notturno lo trasformerebbe in un collegamento in {n} pagine su {total}. Conferma solo se il nome indica sempre questa pagina.": "O nome «{name}» é um alias desta página. O ciclo noturno transformá-lo-ia numa ligação em {n} de {total} páginas. Confirme apenas se o nome indicar sempre esta página.",
+  "I collegamenti arrivano con il prossimo ciclo.": "As ligações chegam com o próximo ciclo.",
+  "Aggiungi i collegamenti": "Adicionar as ligações",
+  "Il nome non viene collegato.": "O nome não é ligado.",
+  "Non collegare": "Não ligar",
+  "Una persona ha chiesto di ritirare questo documento, ma lo citano {n} pagine che non può leggere. Se la richiesta è giusta, apri il documento e ritiralo.": "Uma pessoa pediu para retirar este documento, mas {n} páginas que não pode ler citam-no. Se o pedido estiver certo, abra o documento e retire-o.",
+  "Un documento citato da questa pagina non esiste più nel suo vault. Controlla le frasi che lo citano.": "Um documento citado por esta página já não existe no seu vault. Verifique as frases que o citam.",
+  "Con http:// la password e i file viaggiano in chiaro sulla rete. Usa https://.": "Com http:// a palavra-passe e os ficheiros circulam sem cifra na rede. Use https://."
 }

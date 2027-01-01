@@ -309,7 +309,10 @@ export function projectRoutes(app: FastifyInstance, sql: Sql, auth: AuthService,
       const data = Buffer.from(req.body.content, "base64");
       if (!data.length) throw new AuthError("invalid_request", "Il file è vuoto.");
       const name = req.body.path.split("/").pop()!;
-      const r = await svc.upload(v.id, data, name, a.principal.id, Access.toReader(a.ctx, [v.id]), { compile: true });
+      // a level somebody raised stays on the next version of the file
+      const before = (await fileSources(v.id)).filter((s) => s.path === req.body.path).map((s) => s.id);
+      const classification = before.length ? await svc.store.levelOver(v.id, null, before) : undefined;
+      const r = await svc.upload(v.id, data, name, a.principal.id, Access.toReader(a.ctx, [v.id]), { compile: true, ...(classification !== undefined ? { classification } : {}) });
       // the same bytes as a source the caller may not read: nothing about it, nothing written
       if (!r.source) return { path: req.body.path, removed: 0, duplicate: true };
       const owner = r.source.meta?.projectFile;

@@ -1497,5 +1497,13 @@
   "Argomenti uniti nell'alveare.": "Sujets réunis dans la ruche.",
   "Sono lo stesso argomento": "C'est le même sujet",
   "Gli argomenti restano separati.": "Les sujets restent séparés.",
-  "Tieni separati": "Garder séparés"
+  "Tieni separati": "Garder séparés",
+  "Il nome «{name}» è un alias di questa pagina. Il ciclo notturno lo trasformerebbe in un collegamento in {n} pagine su {total}. Conferma solo se il nome indica sempre questa pagina.": "Le nom « {name} » est un alias de cette page. Le cycle nocturne en ferait un lien dans {n} pages sur {total}. Confirmez seulement si le nom désigne toujours cette page.",
+  "I collegamenti arrivano con il prossimo ciclo.": "Les liens arrivent avec le prochain cycle.",
+  "Aggiungi i collegamenti": "Ajouter les liens",
+  "Il nome non viene collegato.": "Le nom n'est pas lié.",
+  "Non collegare": "Ne pas lier",
+  "Una persona ha chiesto di ritirare questo documento, ma lo citano {n} pagine che non può leggere. Se la richiesta è giusta, apri il documento e ritiralo.": "Une personne a demandé de retirer ce document, mais {n} pages qu'elle ne peut pas lire le citent. Si la demande est justifiée, ouvrez le document et retirez-le.",
+  "Un documento citato da questa pagina non esiste più nel suo vault. Controlla le frasi che lo citano.": "Un document cité par cette page n'existe plus dans son vault. Vérifiez les phrases qui le citent.",
+  "Con http:// la password e i file viaggiano in chiaro sulla rete. Usa https://.": "Avec http://, le mot de passe et les fichiers circulent en clair sur le réseau. Utilisez https://."
 }

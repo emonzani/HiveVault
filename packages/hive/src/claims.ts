@@ -251,7 +251,7 @@ export async function withSourceDates(sql: Sql, claims: ExtractedClaim[]): Promi
   const ids = [...new Set(claims.filter((c) => !c.observedAt).flatMap((c) => c.cites.map((r) => r.split("#")[0]!).filter((r) => r.startsWith("src_"))))];
   if (!ids.length) return claims;
   const dates = new Map<string, string>();
-  for (const r of await sql<{ id: string; d: string | null }[]>`select id, coalesce(meta->>'date', meta->>'created') as d from sources where id = any(${ids})`) {
+  for (const r of await sql<{ id: string; d: string | null }[]>`select id, least(coalesce(meta->>'date', meta->>'created'), to_char(created_at, 'YYYY-MM-DD')) as d from sources where id = any(${ids})`) {
     const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(r.d ?? "");
     const d = m && realDate(m[1]!, m[2]!, m[3]!);
     if (d) dates.set(r.id, d);

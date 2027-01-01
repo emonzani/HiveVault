@@ -42,6 +42,11 @@ describe("parseExtraction", () => {
     expect(out[1]!.type).toBe("concept");
   });
 
+  it("an unclosed citation in a value does not hide the real one", () => {
+    const r = parseExtraction(JSON.stringify({ entities: [{ title: "Beta S.r.l.", type: "entity/company", tldr: "", facts: [{ label: "Sede", value: "Roma ^[src_falso#c0", chunk: 1 }, { label: "Capitale", value: "1 ^^[x][ milione", chunk: 1 }], events: [] }] }), new Set([1]))!;
+    for (const f of r[0]!.facts) expect(f.value).not.toContain("^[");
+  });
+
   it("returns null when the answer is not JSON", () => {
     expect(parseExtraction("Non so.", new Set([0]))).toBeNull();
     expect(parseExtraction('{"entities": "no"}', new Set([0]))).toBeNull();
@@ -173,5 +178,36 @@ describe("compiler, extract mode", () => {
     expect(page.body).toContain(`- Postazioni: 975 ^[${second.id}#c`);
     expect(page.body).toContain(`- 2025-08-08 · Postazioni: 800 → 975 ^[${second.id}#c`);
     expect(page.body).not.toContain("- Postazioni: 800");
+
+    // A document dated in the future is as old as the day it arrived
+    const today = new Date().toISOString().slice(0, 10);
+    const future = await source("futuro.md", "2099-01-01T10:00:00.000Z", `# Futuro\n\n${company} passa a 1 postazioni.`);
+    await compiler.compile(future, { useModel: true });
+    const f = (await PageStore.get(sql!, page.id))!;
+    expect(f.body).not.toContain("2099");
+    expect(f.body).toContain(`- ${today} · Postazioni: 975 → 1 ^[${future.id}#c`);
+
+    // A page raised by hand, whose frontmatter does not say it, is not lowered
+    await sql!`update pages set classification = 3, frontmatter = frontmatter - 'classification' where id = ${page.id}`;
+    const third = await source("terzo.md", "2025-09-01T10:00:00.000Z", `# Terzo\n\n${company} passa a 7 postazioni.`);
+    await compiler.compile(third, { useModel: true });
+    expect((await PageStore.get(sql!, page.id))!.classification).toBe(3);
+
+    // An email does not change a value of a page, it proposes; nor does it raise a page
+    const mail = async (name: string, n: number) => {
+      const s = await source(name, `${today}T10:00:00.000Z`, `# Email\n\n${company} passa a ${n} postazioni.`);
+      await sql!`update sources set parser_version = 'eml@2', classification = 2 where id = ${s.id}`;
+      return (await store.get(s.id))!;
+    };
+    await sql!`update sources set created_at = created_at - interval '40 days', meta = meta || '{"date":"2025-01-01"}' where vault_id = ${vault.id}`;
+    const before = (await PageStore.get(sql!, page.id))!;
+    await compiler.compile(await mail("a.eml", 5), { useModel: true });
+    expect((await PageStore.get(sql!, page.id))!.version).toBe(before.version);
+    const items = await sql!<{ kind: string; pageId: string }[]>`select kind, page_id as "pageId" from curator_items where space_id = ${vault.id}`;
+    expect(items).toEqual([{ kind: "proposal", pageId: page.id }]);
+    await pages.upsert({ vaultId: vault.id, id: page.id, path: page.path, frontmatter: { ...before.frontmatter, classification: "interno" }, body: before.body });
+    await sql!`update pages set classification = 1 where id = ${page.id}`;
+    await compiler.compile(await mail("b.eml", 6), { useModel: true });
+    expect((await PageStore.get(sql!, page.id))!.classification).toBe(1);
   });
 });

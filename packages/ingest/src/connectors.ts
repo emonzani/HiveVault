@@ -159,42 +159,130 @@ export interface DavFile {
 }
 
 const PROPFIND = `<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getetag/><d:getcontentlength/><d:getlastmodified/></d:prop></d:propfind>`;
-const tag = (xml: string, name: string) => new RegExp(`<(?:[\\w-]+:)?${name}\\b[^>]*>([\\s\\S]*?)</(?:[\\w-]+:)?${name}>`, "i").exec(xml)?.[1]?.trim();
 const xmlText = (s: string) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&");
 const basic = (user: string, pass: string) => `Basic ${Buffer.from(`${user}:${pass}`, "utf8").toString("base64")}`;
+
+/** Most bytes of the listing of one folder (about 100 000 files). */
+const MAX_LISTING = 64 * 1024 ** 2;
+
+/** The body of an answer, refused as soon as it is over `max`: the server decides its length, not its header. */
+async function readBody(res: Response, max: number): Promise<Buffer> {
+  if (Number(res.headers.get("content-length") ?? 0) > max) {
+    await res.body?.cancel().catch(() => {});
+    throw new Error("too_large");
+  }
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  // leaving the loop cancels the download
+  for await (const part of (res.body ?? []) as AsyncIterable<Uint8Array>) {
+    size += part.length;
+    if (size > max) throw new Error("too_large");
+    parts.push(part);
+  }
+  return Buffer.concat(parts);
+}
+
+interface DavEntry {
+  folder: boolean;
+  href?: string;
+  getetag?: string;
+  getlastmodified?: string;
+  getcontentlength?: string;
+}
+
+/**
+ * The entries of a PROPFIND answer. Reads every tag once, in linear time: the server of a
+ * connector is not trusted to send well-formed XML. Entities of a DTD are never expanded.
+ * Null when the document does not end: a cut listing must not look like deleted files.
+ */
+export function davEntries(xml: string): DavEntry[] | null {
+  const out: DavEntry[] = [];
+  let cur: DavEntry | null = null;
+  let field: "href" | "getetag" | "getlastmodified" | "getcontentlength" | null = null;
+  let text = "";
+  for (let at = 0; ; ) {
+    const lt = xml.indexOf("<", at);
+    if (lt < 0) return null;
+    if (field) text += xmlText(xml.slice(at, lt));
+    const special = xml.startsWith("<!--", lt) ? "-->" : xml.startsWith("<![CDATA[", lt) ? "]]>" : null;
+    if (special) {
+      const end = xml.indexOf(special, lt + 4);
+      if (end < 0) return null;
+      if (field && special === "]]>") text += xml.slice(lt + 9, end);
+      at = end + 3;
+      continue;
+    }
+    const gt = xml.indexOf(">", lt);
+    if (gt < 0) return null;
+    at = gt + 1;
+    const m = /^<(\/?)(?:[\w-]{1,100}:)?([\w-]{1,100})/.exec(xml.slice(lt, Math.min(gt, lt + 250)));
+    if (!m) continue;
+    const closing = m[1] === "/";
+    const name = m[2]!.toLowerCase();
+    if (name === "multistatus" && closing) return out;
+    if (name === "response") {
+      if (closing && cur) out.push(cur);
+      cur = closing ? null : { folder: false };
+      field = null;
+    } else if (!cur) {
+      continue;
+    } else if (name === "collection") {
+      cur.folder = true;
+    } else if (name === "href" || name === "getetag" || name === "getlastmodified" || name === "getcontentlength") {
+      if (closing && field === name) {
+        cur[name] = text.trim();
+        field = null;
+      } else if (!closing && xml[gt - 1] !== "/" && cur[name] === undefined) {
+        field = name;
+        text = "";
+      }
+    }
+  }
+}
 
 /**
  * Lists the files below `base` (folders read one level at a time, as Depth: infinity is often
  * refused). `complete` is false when a folder could not be read or the limit was reached: then
- * nothing may be taken as deleted.
+ * nothing may be taken as deleted. Every address stays on the host of `base`: the password of
+ * the connector goes nowhere else, whatever the server answers.
  */
-export async function davList(base: string, username: string, password: string, o: { maxFiles?: number; fetch?: typeof fetch } = {}): Promise<{ files: DavFile[]; complete: boolean }> {
+export async function davList(base: string, username: string, password: string, o: { maxFiles?: number; maxListing?: number; fetch?: typeof fetch } = {}): Promise<{ files: DavFile[]; complete: boolean }> {
   const f = o.fetch ?? fetch;
   const root = new URL(base.endsWith("/") ? base : `${base}/`);
   const rootPath = decodeURIComponent(root.pathname);
+  const max = o.maxFiles ?? 100_000;
+  /** The address of a path on the host of the connector ("//other/x" stays a path). */
+  const here = (pathname: string) => {
+    const u = new URL(root.origin);
+    u.pathname = pathname;
+    return u;
+  };
   const files: DavFile[] = [];
   const queue = [root.pathname];
-  const seen = new Set<string>();
+  const seen = new Set<string>(queue);
   let complete = true;
-  while (queue.length) {
-    const dir = queue.shift()!;
-    if (seen.has(dir)) continue;
-    seen.add(dir);
-    const res = await f(new URL(dir, root), { method: "PROPFIND", headers: { Depth: "1", Authorization: basic(username, password), "Content-Type": "application/xml; charset=utf-8" }, body: PROPFIND, redirect: "error" });
+  for (let next = 0; next < queue.length; next++) {
+    const dir = queue[next]!;
+    const res = await f(here(dir), { method: "PROPFIND", headers: { Depth: "1", Authorization: basic(username, password), "Content-Type": "application/xml; charset=utf-8" }, body: PROPFIND, redirect: "error" });
     if (res.status !== 207) {
+      await res.body?.cancel().catch(() => {});
       if (dir === root.pathname) throw new Error(`WebDAV: risposta ${res.status} da ${root.host}`);
       complete = false;
       log.warn("webdav folder not readable", { status: res.status });
       continue;
     }
-    const xml = await res.text();
-    for (const m of xml.matchAll(/<(?:[\w-]+:)?response\b[\s\S]*?<\/(?:[\w-]+:)?response>/gi)) {
-      const href = tag(m[0], "href");
-      if (!href) continue;
+    const entries = davEntries((await readBody(res, o.maxListing ?? MAX_LISTING)).toString("utf8"));
+    if (!entries) {
+      if (dir === root.pathname) throw new Error(`WebDAV: elenco non valido da ${root.host}`);
+      complete = false;
+      continue;
+    }
+    for (const e of entries) {
+      if (!e.href) continue;
       let url: URL;
       let decoded: string;
       try {
-        url = new URL(xmlText(href), root);
+        url = new URL(e.href, here(dir));
         decoded = decodeURIComponent(url.pathname);
       } catch {
         complete = false; // an address that cannot be read: one file, not the whole share
@@ -203,29 +291,34 @@ export async function davList(base: string, username: string, password: string, 
       if (url.host !== root.host) continue;
       // the folder itself, and anything outside the base folder
       if (url.pathname === dir || !decoded.startsWith(rootPath) || decoded === rootPath) continue;
-      if (/<(?:[\w-]+:)?collection\b/i.test(tag(m[0], "resourcetype") ?? "")) {
-        queue.push(url.pathname.endsWith("/") ? url.pathname : `${url.pathname}/`);
+      if (e.folder) {
+        const sub = url.pathname.endsWith("/") ? url.pathname : `${url.pathname}/`;
+        if (seen.has(sub)) continue;
+        if (seen.size >= max) {
+          complete = false;
+          continue;
+        }
+        seen.add(sub);
+        queue.push(sub);
         continue;
       }
-      if (files.length >= (o.maxFiles ?? 100_000)) {
-        complete = false;
-        break;
-      }
-      const etag = xmlText(tag(m[0], "getetag") ?? "").replace(/^W\//, "").replace(/"/g, "");
-      files.push({ path: decoded.slice(rootPath.length), href: url.pathname, etag: etag || xmlText(tag(m[0], "getlastmodified") ?? ""), size: Number(tag(m[0], "getcontentlength") ?? 0) });
+      if (files.length >= max) return { files, complete: false };
+      const etag = (e.getetag ?? "").replace(/^W\//, "").replace(/"/g, "");
+      files.push({ path: decoded.slice(rootPath.length), href: here(url.pathname).toString(), etag: etag || (e.getlastmodified ?? ""), size: Number(e.getcontentlength || 0) || 0 });
     }
   }
   return { files, complete };
 }
 
 export async function davGet(base: string, href: string, username: string, password: string, maxBytes: number, o: { fetch?: typeof fetch } = {}): Promise<Buffer> {
-  const res = await (o.fetch ?? fetch)(new URL(href, base), { headers: { Authorization: basic(username, password) }, redirect: "error" });
-  if (!res.ok) throw new Error(`WebDAV: risposta ${res.status}`);
-  const len = Number(res.headers.get("content-length") ?? 0);
-  if (len > maxBytes) throw new Error("too_large");
-  const buf = Buffer.from(await res.arrayBuffer());
-  if (buf.length > maxBytes) throw new Error("too_large");
-  return buf;
+  const url = new URL(href, base);
+  if (url.origin !== new URL(base).origin) throw new Error("WebDAV: indirizzo di un altro server");
+  const res = await (o.fetch ?? fetch)(url, { headers: { Authorization: basic(username, password) }, redirect: "error" });
+  if (!res.ok) {
+    await res.body?.cancel().catch(() => {});
+    throw new Error(`WebDAV: risposta ${res.status}`);
+  }
+  return readBody(res, maxBytes);
 }
 
 // ---------------------------------------------------------------------------
@@ -389,7 +482,7 @@ export function defineConnectorTask(d: ConnectorDeps): ConnectorTask {
   async function storeItem(c: Connector, item: { key: string; version: string | null; name: string; path: string; prev: string | null }, data: Buffer): Promise<"stored" | "duplicate"> {
     const { source, created } = await d.store.create(
       data,
-      { vaultId: c.vaultId, name: item.name, origin: "connector", path: item.path, classification: c.classification, priority: 2, compile: false, createdBy: c.createdBy, meta: { connector: c.id } },
+      { vaultId: c.vaultId, name: item.name, origin: "connector", path: item.path, classification: await d.store.levelOver(c.vaultId, c.classification, item.prev ? [item.prev] : []), priority: 2, compile: false, createdBy: c.createdBy, meta: { connector: c.id } },
       "system",
     );
     if (created || (source.level === 0 && !source.taskId)) { // no task: a crash came right after the creation

@@ -101,8 +101,8 @@ describe("crosslink and classification", () => {
 
   it("never writes the title of a page classified above the page", () => {
     expect(targets.find((t) => t.name === "Phoenix")).toMatchObject({ title: "Acquisizione Beta S.r.l.", classification: 3 });
-    expect(link("Il progetto Phoenix parte.", 1)).toEqual({ body: "Il progetto Phoenix parte.", added: 0 });
-    expect(link("Visto Acquisizione Beta S.r.l. oggi.", 2)).toEqual({ body: "Visto Acquisizione Beta S.r.l. oggi.", added: 0 });
+    expect(link("Il progetto Phoenix parte.", 1)).toMatchObject({ body: "Il progetto Phoenix parte.", added: 0 });
+    expect(link("Visto Acquisizione Beta S.r.l. oggi.", 2)).toMatchObject({ body: "Visto Acquisizione Beta S.r.l. oggi.", added: 0 });
     // a page at the same classification links it as before
     expect(link("Il progetto Phoenix parte.", 3).body).toBe("Il progetto [[Acquisizione Beta S.r.l.|Phoenix]] parte.");
   });
@@ -110,8 +110,8 @@ describe("crosslink and classification", () => {
   it("keeps the links to pages at or below the classification of the page", () => {
     const body = "Phoenix usa Orbit Analytics nel Progetto Orione.";
     expect(crosslinkBody(body, "self", targets, new Set()).body).toBe("[[Acquisizione Beta S.r.l.|Phoenix]] usa [[Orbit Analytics]] nel [[Progetto Orione]].");
-    expect(link(body, 1)).toEqual({ body: "Phoenix usa [[Orbit Analytics]] nel [[Progetto Orione]].", added: 2 });
-    expect(link(body, 0)).toEqual({ body: "Phoenix usa Orbit Analytics nel [[Progetto Orione]].", added: 1 });
+    expect(link(body, 1)).toMatchObject({ body: "Phoenix usa [[Orbit Analytics]] nel [[Progetto Orione]].", added: 2 });
+    expect(link(body, 0)).toMatchObject({ body: "Phoenix usa Orbit Analytics nel [[Progetto Orione]].", added: 1 });
   });
 
   it("a target without a classification is linked only without a ceiling", () => {

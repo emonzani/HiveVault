@@ -339,8 +339,8 @@ export function opsRoutes(app: FastifyInstance, d: OpsDeps): void {
 
   /**
    * Title and classification of a source. The classification goes to the files inside it and
-   * to their chunks (search and RLS read the chunks); a compiled page is raised when the source
-   * becomes more restricted, never lowered (its text stays as it was written).
+   * to their chunks (search and RLS read the chunks); the compiled pages and every page that cites
+   * the source are raised when it becomes more restricted, never lowered (their text stays as it was written).
    */
   app.patch<{ Params: { id: string }; Body: { title?: string | null; classification?: number } }>(
     "/api/admin/sources/:id",
@@ -376,7 +376,14 @@ export function opsRoutes(app: FastifyInstance, d: OpsDeps): void {
           await tx`update sources set classification = ${classification}, updated_at = now() where id = any(${ids})`;
           await tx`update chunks set classification = ${classification} where vault_id = ${src.vaultId} and source_id = any(${ids})`;
           await tx`update vaults set version = version + 1 where id = ${src.vaultId}`; // drops cached searches
-          raised = [...new Set(tree.map((r) => r.page).filter((p): p is string => !!p))];
+          // the pages that carry its facts too, in every vault, and what the logs say of it
+          const citing = classification > src.classification
+            ? await tx<{ id: string }[]>`
+                select id from pages where body like any(${ids.map((id) => `%^[${id}%`)}) and classification < ${classification}
+                  and not (frontmatter ? 'hive_subject') and path not like '\\_inbox/%'`
+            : [];
+          raised = [...new Set([...tree.map((r) => r.page), ...citing.map((c) => c.id)].filter((p): p is string => !!p))];
+          await tx`update vault_log set classification = ${classification} where ref = any(${[...ids, ...raised]}) and classification < ${classification}`;
           changes.classification = { from: src.classification, to: classification, sources: ids.length };
         }
       });
@@ -398,7 +405,11 @@ export function opsRoutes(app: FastifyInstance, d: OpsDeps): void {
             }
           }
         }
-        if (pagesRaised.length) changes.pagesRaised = pagesRaised;
+        // their earlier versions say the same facts
+        if (pagesRaised.length) {
+          await sql`update page_versions set classification = ${classification} where page_id = any(${pagesRaised}) and (classification is null or classification < ${classification})`;
+          changes.pagesRaised = pagesRaised;
+        }
       }
       if (Object.keys(changes).length) await audit(req, "admin.source.update", src.id, changes);
       return { ok: true, ...changes };

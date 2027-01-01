@@ -246,7 +246,7 @@ export async function removeMissing(
   const [{ total }] = (await sql`select count(*)::int as total from sources where vault_id = ${j.vaultId} and parent_id is null`) as unknown as [{ total: number }];
   if (isMassChange(total, gone.length)) {
     if (!o.confirm) return { removed: 0, kept: 0, held: gone.length };
-    await new CheckpointStore(sql, new PageStore(sql)).create(j.vaultId, `Prima di togliere ${gone.length} file non più presenti in ${j.root}`.slice(0, 200), { by: o.by ?? null, kind: "auto" });
+    await new CheckpointStore(sql, new PageStore(sql)).create(j.vaultId, `Prima di togliere ${gone.length} file non più presenti nella cartella importata`, { by: o.by ?? null, kind: "auto" });
   }
   let removed = 0;
   let kept = 0;
@@ -388,8 +388,8 @@ export function defineImportTask(d: ImportDeps): ImportTask {
           });
           const end = await sql`update import_jobs set status = 'done', finished_at = now(), updated_at = now() where id = ${j.id} and status not in ('paused', 'cancelled')`;
           if (!end.count) return c.next("store", c.task.state); // paused or cancelled just now
-          await d.store.log(j.vaultId, "import", `Import completato: ${j.root}`, j.id, { ...by, ...removal });
-          if (removal.held) await d.store.log(j.vaultId, "import", `${removal.held} file non più presenti in ${j.root}: la rimozione aspetta la conferma di un amministratore`, j.id, { held: removal.held });
+          await d.store.log(j.vaultId, "import", "Import completato", j.id, { ...by, ...removal }, j.classification);
+          if (removal.held) await d.store.log(j.vaultId, "import", `${removal.held} file non più presenti nella cartella importata: la rimozione aspetta la conferma di un amministratore`, j.id, { held: removal.held }, j.classification);
           // sync: the same task scans again later (cancel ends it: the scan finds the job cancelled)
           if (nextSync) return c.sleepUntil(nextSync, "scan", {});
           return c.done({ stored: by.stored ?? 0 });
@@ -415,7 +415,7 @@ export function defineImportTask(d: ImportDeps): ImportTask {
               name: path.basename(f.rel_path),
               origin: "import",
               path: f.rel_path,
-              classification: j.classification,
+              classification: await d.store.levelOver(j.vaultId, j.classification, f.prev ? [f.prev] : []),
               priority: 2,
               compile: j.compile,
               createdBy: j.createdBy,

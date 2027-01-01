@@ -6,7 +6,7 @@ import JSZip from "jszip";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { generateFormats, type FormatFile } from "../../../bench/corpus/formats.ts";
 import { elementText } from "../src/formats/office.ts";
-import { detectType, parseFile, ParserPool, parseTimeout, stripQuotes, UnsupportedFormatError } from "../src/index.ts";
+import { boundedMeta, detectType, parseFile, ParserPool, parseTimeout, stripQuotes, UnsupportedFormatError } from "../src/index.ts";
 
 let dir = "";
 let files: FormatFile[] = [];
@@ -400,4 +400,11 @@ describe("ParserPool", () => {
       await pool.close();
     }
   }, 60_000);
+});
+
+it("metadata from a file is bounded: a few compressed bytes cannot become a huge row", () => {
+  const big = "a".repeat(5_000_000);
+  const m = boundedMeta({ author: big, [big]: 1, sheets: [{ name: big }], pages: 3, names: Array.from({ length: 5000 }, () => "x"), deep: { a: { b: { c: { d: { e: big } } } } } });
+  expect(JSON.stringify(m).length).toBeLessThan(10_000);
+  expect(m).toMatchObject({ pages: 3, author: "a".repeat(1000) });
 });
